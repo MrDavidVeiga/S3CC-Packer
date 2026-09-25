@@ -1,0 +1,55 @@
+name: Save Game integration CI
+
+on:
+  push:
+    branches: [feature/cc-links-catalog]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: savegame-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: veiga-s3cc-packer/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        working-directory: veiga-s3cc-packer
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: veiga-s3cc-packer
+        run: npm run build
+
+      - name: Run Rust tests
+        run: cargo test --workspace
+
+      - name: Build Windows test executable
+        working-directory: veiga-s3cc-packer
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Upload Windows test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Veiga-S3CC-Packer-CC-Links-Test
+          if-no-files-found: error
+          path: |
+            target/release/veiga-s3cc-packer.exe
+            target/release/bundle/nsis/*.exe
+            veiga-s3cc-packer/src-tauri/target/release/veiga-s3cc-packer.exe
+            veiga-s3cc-packer/src-tauri/target/release/bundle/nsis/*.exe
