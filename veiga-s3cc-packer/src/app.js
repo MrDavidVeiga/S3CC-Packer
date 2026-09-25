@@ -1,0 +1,1760 @@
+import "@fortawesome/fontawesome-free/css/all.min.css";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open } from "@tauri-apps/plugin-dialog";
+import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import noPreviewImage from "./assets/no-preview.png";
+import exportIcon from "./assets/icons/export.png";
+import zipIcon from "./assets/icons/zip.png";
+import clearIcon from "./assets/icons/clear.png";
+import linkIcon from "./assets/icons/link.png";
+import {
+  CONTENT_FILTERS,
+  availableContentFilters,
+  contentFilterCounts,
+  primaryContentCategory,
+  visibleItemsForFilter,
+} from "./filter-logic.js";
+
+const I18N = {
+  en: {
+    langLabel: "Language:",
+    chooseFile: "Choose Sim or Lot",
+    chooseFileTip: "Select .sim, .sims3pack or .package format",
+    modeStandard: "S3CC Packer",
+    modeSave: "Save Game",
+    chooseSave: "Choose Save Game",
+    chooseSaveTip: "Select a The Sims 3 save folder (.sims3 or .sims3.backup)",
+    organizeByUsage: "Organize by Usage",
+    dropSaveHint: "Select or drag a .sims3 or .sims3.backup folder here",
+    modsFolder: "Mods",
+    modsFolderTip: "Where your .package files for the game are located",
+    sims3Pack: "Sims3Pack",
+    sims3PackTip: "Automatically detected The Sims 3 sources",
+    downloads: "Downloads",
+    dcbackup: "DCBackup",
+    dccache: "DCCache",
+    noSourceSelected: "No source selected",
+    oneSourceSelected: "1 source selected",
+    twoSourcesSelected: "2 sources selected",
+    threeSourcesSelected: "3 sources selected",
+    destFolder: "Destination",
+    verify: "Verify CCs",
+    export: "Copy CCs",
+    zip: "Pack CCs",
+    clear: "Clear",
+    verified: "Verified CCs ✔",
+    none: "No CC verified yet.",
+    rightHint: "The list appears here after verification.",
+    dropHint: "Select or drag here (.sim, .sims3pack or .package)",
+    scanning: "Scanning packages and matching compatible resources...",
+    zipPreparing: "Preparing files...",
+    selectAll: "Select all",
+    selectNone: "Select none",
+    contentFilter: "Filter",
+    filterAll: "All",
+    searchPlaceholder: "Search by file name, Instance ID or TGI",
+    categoryLabel: "Category",
+    sourceLabel: "Source",
+    instanceLabel: "Instance",
+    tgiLabel: "TGI",
+    selected: "selected",
+    preview: "Preview",
+    previewEmpty: "Select a package from the list to preview its thumb.",
+    found: "found:",
+    references: "references",
+    notFound: "not found",
+    simsDetected: "Sims",
+    worldsDetected: "worlds",
+    missingTgis: "Missing TGIs",
+    suppressedCandidates: "duplicates suppressed",
+    ccLinks: "CC Links",
+    ccLinksBack: "Back to CCs",
+    ccLinksTitle: "CC Links",
+    ccLinksSubtitle: "Match the selected CCs against your personal master catalog.",
+    ccLinksMaster: "Master Catalog",
+    ccLinksChooseMaster: "Choose spreadsheet",
+    ccLinksMasterHint: "CSV and XLSX catalogs can be edited and saved here. XLS, XLSB and ODS remain read-only. A backup is created before every save.",
+    ccLinksSaveMaster: "Save changes",
+    ccLinksSavingMaster: "Saving...",
+    ccLinksReadOnlyMaster: "This format is read-only.",
+    ccLinksSavedMaster: "Master catalog updated.",
+    ccLinksUpdated: "Updated",
+    ccLinksAdded: "Added",
+    ccLinksBackup: "Backup",
+    exportFolderDialog: "Choose where to save the exported folder",
+    exportSaveFolderDialog: "Choose where to save the Save Game folder",
+    exportZipDialog: "Choose where to save the ZIP",
+    exportSaveZipDialog: "Choose where to save the Save Game ZIP",
+    ccLinksMatched: "Matched",
+    ccLinksPossible: "Possible",
+    ccLinksMissing: "Missing",
+    ccLinksCreator: "Creator",
+    ccLinksItem: "Item",
+    ccLinksUrl: "URL",
+    ccLinksUsedBy: "Used By",
+    ccLinksTumblrHandle: "Tumblr @",
+    ccLinksEmpty: "Choose a master catalog to match the selected CCs.",
+    ccLinksLoading: "Reading the catalog and matching CCs...",
+    ccLinksDestination: "Export destination",
+    ccLinksUseMatch: "Use match",
+    ccLinksSearchGoogle: "Search Google",
+    ccLinksNoUrl: "No URL",
+    ccLinksMasterEntries: "catalog entries",
+    languageName: {
+      en: "English",
+      es: "Español",
+      pt: "Português",
+    },
+  },
+  es: {
+    langLabel: "Idioma:",
+    chooseFile: "Elegir Sim o Solar",
+    chooseFileTip: "Seleccionar en formato .sim, .sims3pack o .package",
+    modeStandard: "S3CC Packer",
+    modeSave: "Partida guardada",
+    chooseSave: "Elegir partida guardada",
+    chooseSaveTip: "Selecciona una carpeta de partida de Los Sims 3 (.sims3 o .sims3.backup)",
+    organizeByUsage: "Organizar por uso",
+    dropSaveHint: "Selecciona o arrastra aquí una carpeta .sims3 o .sims3.backup",
+    modsFolder: "Mods",
+    modsFolderTip: "Dónde están tus archivos .package para el juego",
+    sims3Pack: "Sims3Pack",
+    sims3PackTip: "Fuentes de Los Sims 3 detectadas automáticamente",
+    downloads: "Downloads",
+    dcbackup: "DCBackup",
+    dccache: "DCCache",
+    noSourceSelected: "Ninguna fuente seleccionada",
+    oneSourceSelected: "1 fuente seleccionada",
+    twoSourcesSelected: "2 fuentes seleccionadas",
+    threeSourcesSelected: "3 fuentes seleccionadas",
+    destFolder: "Destino",
+    verify: "Verificar CCs",
+    export: "Copiar CCs",
+    zip: "Empaquetar CCs",
+    clear: "Limpiar",
+    verified: "CCs Verificados ✔",
+    none: "Ningún CC verificado aún.",
+    rightHint: "La lista aparece aquí después de la verificación.",
+    dropHint: "Selecciona o arrastra aquí (.sim, .sims3pack o .package)",
+    scanning: "Analizando packages y cruzando recursos compatibles...",
+    zipPreparing: "Preparando archivos...",
+    selectAll: "Seleccionar todo",
+    selectNone: "Seleccionar ninguno",
+    contentFilter: "Filtro",
+    filterAll: "Todos",
+    searchPlaceholder: "Buscar por nombre de archivo, Instance ID o TGI",
+    categoryLabel: "Categoría",
+    sourceLabel: "Fuente",
+    instanceLabel: "Instance",
+    tgiLabel: "TGI",
+    selected: "seleccionados",
+    preview: "Vista previa",
+    previewEmpty: "Seleccione un package de la lista para ver el thumb.",
+    found: "encontrados:",
+    references: "referencias",
+    notFound: "no encontradas",
+    simsDetected: "Sims",
+    worldsDetected: "mundos",
+    missingTgis: "TGIs no encontrados",
+    suppressedCandidates: "duplicados suprimidos",
+    ccLinks: "CC Links",
+    ccLinksBack: "Volver a los CC",
+    ccLinksTitle: "CC Links",
+    ccLinksSubtitle: "Relaciona los CC seleccionados con tu catálogo maestro personal.",
+    ccLinksMaster: "Catálogo maestro",
+    ccLinksChooseMaster: "Elegir hoja de cálculo",
+    ccLinksMasterHint: "Los catálogos CSV y XLSX se pueden editar y guardar aquí. XLS, XLSB y ODS siguen siendo de solo lectura. Se crea una copia de seguridad antes de cada guardado.",
+    ccLinksSaveMaster: "Guardar cambios",
+    ccLinksSavingMaster: "Guardando...",
+    ccLinksReadOnlyMaster: "Este formato es de solo lectura.",
+    ccLinksSavedMaster: "Catálogo maestro actualizado.",
+    ccLinksUpdated: "Actualizados",
+    ccLinksAdded: "Añadidos",
+    ccLinksBackup: "Copia de seguridad",
+    exportFolderDialog: "Elige dónde guardar la carpeta exportada",
+    exportSaveFolderDialog: "Elige dónde guardar la carpeta de la partida",
+    exportZipDialog: "Elige dónde guardar el ZIP",
+    exportSaveZipDialog: "Elige dónde guardar el ZIP de la partida",
+    ccLinksMatched: "Encontrados",
+    ccLinksPossible: "Posibles",
+    ccLinksMissing: "Sin identificar",
+    ccLinksCreator: "Creador",
+    ccLinksItem: "Elemento",
+    ccLinksUrl: "URL",
+    ccLinksUsedBy: "Usado por",
+    ccLinksTumblrHandle: "Tumblr @",
+    ccLinksEmpty: "Elige un catálogo maestro para relacionar los CC seleccionados.",
+    ccLinksLoading: "Leyendo el catálogo y relacionando CC...",
+    ccLinksDestination: "Destino de exportación",
+    ccLinksUseMatch: "Usar coincidencia",
+    ccLinksSearchGoogle: "Buscar en Google",
+    ccLinksNoUrl: "Sin URL",
+    ccLinksMasterEntries: "entradas del catálogo",
+    languageName: {
+      en: "English",
+      es: "Español",
+      pt: "Português",
+    },
+  },
+  pt: {
+    langLabel: "Idioma:",
+    chooseFile: "Escolher Sim ou Lote",
+    chooseFileTip: "Selecionar no formato .sim, .sims3pack ou .package",
+    modeStandard: "S3CC Packer",
+    modeSave: "Save Game",
+    chooseSave: "Escolher Save Game",
+    chooseSaveTip: "Selecione uma pasta de save do The Sims 3 (.sims3 ou .sims3.backup)",
+    organizeByUsage: "Organizar por Uso",
+    dropSaveHint: "Selecione ou arraste aqui uma pasta .sims3 ou .sims3.backup",
+    modsFolder: "Mods",
+    modsFolderTip: "Onde contém seus arquivos em .package para o jogo",
+    sims3Pack: "Sims3Pack",
+    sims3PackTip: "Fontes do The Sims 3 detectadas automaticamente",
+    downloads: "Downloads",
+    dcbackup: "DCBackup",
+    dccache: "DCCache",
+    noSourceSelected: "Nenhuma fonte selecionada",
+    oneSourceSelected: "1 fonte selecionada",
+    twoSourcesSelected: "2 fontes selecionadas",
+    threeSourcesSelected: "3 fontes selecionadas",
+    destFolder: "Destino",
+    verify: "Verificar CCs",
+    export: "Copiar CCs",
+    zip: "Empacotar CCs",
+    clear: "Limpar",
+    verified: "CCs Verificados ✔",
+    none: "Nenhum CC verificado ainda.",
+    rightHint: "A lista aparece aqui depois da verificação.",
+    dropHint: "Selecione ou arraste aqui (.sim, .sims3pack ou .package)",
+    scanning: "Analisando packages e cruzando recursos compatíveis...",
+    zipPreparing: "Preparando arquivos...",
+    selectAll: "Selecionar todos",
+    selectNone: "Selecionar nenhum",
+    contentFilter: "Filtro",
+    filterAll: "Todos",
+    searchPlaceholder: "Buscar por nome do arquivo, Instance ID ou TGI",
+    categoryLabel: "Categoria",
+    sourceLabel: "Fonte",
+    instanceLabel: "Instance",
+    tgiLabel: "TGI",
+    selected: "selecionados",
+    preview: "Preview",
+    previewEmpty: "Selecione um package da lista para visualizar o thumb.",
+    found: "encontrados:",
+    references: "referências",
+    notFound: "não encontradas",
+    simsDetected: "Sims",
+    worldsDetected: "mundos",
+    missingTgis: "TGIs não encontrados",
+    suppressedCandidates: "duplicados suprimidos",
+    ccLinks: "CC Links",
+    ccLinksBack: "Voltar aos CCs",
+    ccLinksTitle: "CC Links",
+    ccLinksSubtitle: "Relacione os CCs selecionados com sua planilha-mestra pessoal.",
+    ccLinksMaster: "Planilha-mestra",
+    ccLinksChooseMaster: "Escolher planilha",
+    ccLinksMasterHint: "Planilhas CSV e XLSX podem ser editadas e salvas aqui. XLS, XLSB e ODS continuam somente leitura. Um backup é criado antes de cada salvamento.",
+    ccLinksSaveMaster: "Salvar alterações",
+    ccLinksSavingMaster: "Salvando...",
+    ccLinksReadOnlyMaster: "Este formato é somente leitura.",
+    ccLinksSavedMaster: "Planilha-mestra atualizada.",
+    ccLinksUpdated: "Atualizados",
+    ccLinksAdded: "Adicionados",
+    ccLinksBackup: "Backup",
+    exportFolderDialog: "Escolha onde salvar a pasta exportada",
+    exportSaveFolderDialog: "Escolha onde salvar a pasta do Save Game",
+    exportZipDialog: "Escolha onde salvar o ZIP",
+    exportSaveZipDialog: "Escolha onde salvar o ZIP do Save Game",
+    ccLinksMatched: "Encontrados",
+    ccLinksPossible: "Possíveis",
+    ccLinksMissing: "Não identificados",
+    ccLinksCreator: "Criador",
+    ccLinksItem: "Item",
+    ccLinksUrl: "URL",
+    ccLinksUsedBy: "Usado por",
+    ccLinksTumblrHandle: "Tumblr @",
+    ccLinksEmpty: "Escolha uma planilha-mestra para relacionar os CCs selecionados.",
+    ccLinksLoading: "Lendo a planilha e relacionando os CCs...",
+    ccLinksDestination: "Destino da exportação",
+    ccLinksUseMatch: "Usar correspondência",
+    ccLinksSearchGoogle: "Pesquisar no Google",
+    ccLinksNoUrl: "Sem URL",
+    ccLinksMasterEntries: "entradas no catálogo",
+    languageName: {
+      en: "English",
+      es: "Español",
+      pt: "Português",
+    },
+  },
+};
+
+
+const FILTER_LABELS = {
+  en: {},
+  pt: {
+    "Hair":"Cabelo","Facial Hair":"Pelos Faciais","Eyebrows":"Sobrancelhas","Body Hair":"Pelos Corporais",
+    "Clothes":"Roupas","Shoes":"Calçados","Accessories":"Acessórios","Makeup":"Maquiagem","Eyes":"Olhos",
+    "Skin Details":"Detalhes da Pele","Tattoos":"Tatuagens","Teeth":"Dentes","Face Parts":"Partes do Rosto",
+    "Pet Parts":"Partes de Animais","Pet Coats":"Pelagens de Animais","Pet Accessories":"Acessórios de Animais",
+    "Other CASP":"Outros CASP","Sliders":"Sliders","Skins":"Peles","Comfort":"Conforto","Surfaces":"Superfícies",
+    "Storage":"Armazenamento","Appliances":"Eletrodomésticos","Electronics":"Eletrônicos","Plumbing":"Hidráulica",
+    "Lighting":"Iluminação","Decor":"Decoração","Entertainment":"Entretenimento","Kids":"Infantil","Vehicles":"Veículos",
+    "Pets":"Animais","Show Stage":"Palco de Show","Resort":"Resort","Debug":"Debug","Other Objects":"Outros Objetos",
+    "Doors & Arches":"Portas e Arcos","Windows":"Janelas","Fences & Gates":"Cercas e Portões",
+    "Stairs & Railings":"Escadas e Corrimões","Columns":"Colunas","Foundations":"Fundações","Walls":"Paredes",
+    "Floors":"Pisos","Ceilings":"Tetos","Roofs":"Telhados","Fireplaces & Chimneys":"Lareiras e Chaminés",
+    "Plants & Rocks":"Plantas e Pedras","Terrain Paints":"Pinturas de Terreno","Terrain Tools":"Ferramentas de Terreno",
+    "Pools & Fountains":"Piscinas e Fontes","Elevators":"Elevadores","Rabbit Holes":"Rabbit Holes",
+    "Building Shells":"Estruturas de Edifícios","Landmarks":"Marcos","Blueprints":"Projetos",
+    "Resort Objects":"Objetos de Resort","Other Build":"Outros de Construção"
+  },
+  es: {
+    "Hair":"Cabello","Facial Hair":"Vello Facial","Eyebrows":"Cejas","Body Hair":"Vello Corporal","Clothes":"Ropa",
+    "Shoes":"Calzado","Accessories":"Accesorios","Makeup":"Maquillaje","Eyes":"Ojos","Skin Details":"Detalles de la Piel",
+    "Tattoos":"Tatuajes","Teeth":"Dientes","Face Parts":"Partes del Rostro","Pet Parts":"Partes de Mascotas",
+    "Pet Coats":"Pelajes de Mascotas","Pet Accessories":"Accesorios de Mascotas","Other CASP":"Otros CASP",
+    "Sliders":"Sliders","Skins":"Pieles","Comfort":"Comodidad","Surfaces":"Superficies","Storage":"Almacenamiento",
+    "Appliances":"Electrodomésticos","Electronics":"Electrónica","Plumbing":"Fontanería","Lighting":"Iluminación",
+    "Decor":"Decoración","Entertainment":"Entretenimiento","Kids":"Infantil","Vehicles":"Vehículos","Pets":"Mascotas",
+    "Show Stage":"Escenario","Resort":"Resort","Debug":"Debug","Other Objects":"Otros Objetos",
+    "Doors & Arches":"Puertas y Arcos","Windows":"Ventanas","Fences & Gates":"Cercas y Portones",
+    "Stairs & Railings":"Escaleras y Barandillas","Columns":"Columnas","Foundations":"Cimientos","Walls":"Paredes",
+    "Floors":"Suelos","Ceilings":"Techos Interiores","Roofs":"Tejados","Fireplaces & Chimneys":"Chimeneas",
+    "Plants & Rocks":"Plantas y Rocas","Terrain Paints":"Pinturas de Terreno","Terrain Tools":"Herramientas de Terreno",
+    "Pools & Fountains":"Piscinas y Fuentes","Elevators":"Ascensores","Rabbit Holes":"Madrigueras",
+    "Building Shells":"Estructuras de Edificios","Landmarks":"Lugares Emblemáticos","Blueprints":"Planos",
+    "Resort Objects":"Objetos de Resort","Other Build":"Otros de Construcción"
+  }
+};
+
+const state = {
+  lang: getSystemLanguage(),
+  inputMode: "standard",
+  organizeByUsage: false,
+  selectedFile: "",
+  modsFolder: "",
+  destinationFolder: "",
+  sims3Sources: {
+    rootFolder: "",
+    downloadsFolder: "",
+    dcbackupFolder: "",
+    dccacheFolder: "",
+    downloadsAvailable: false,
+    dcbackupAvailable: false,
+    dccacheAvailable: false,
+    message: "",
+  },
+  sims3Enabled: {
+    downloads: false,
+    dcbackup: false,
+    dccache: false,
+  },
+  isVerifying: false,
+  verifyProgress: 0,
+  isZipping: false,
+  zipProgress: 0,
+  zipMessage: "",
+  foundItems: [],
+  selectedItems: [],
+  search: "",
+  activeContentFilter: "all",
+  selectionAnchorId: null,
+  isContentFilterOpen: false,
+  verifyStats: null,
+  previewItem: null,
+  isLangMenuOpen: false,
+  isSims3PackOpen: false,
+  currentPage: "packer",
+  ccLinks: {
+    masterFile: localStorage.getItem("veigaS3ccPacker.ccLinksMasterFile") || "",
+    rows: [],
+    masterEntries: 0,
+    filter: "matched",
+    isLoading: false,
+    isSaving: false,
+    isDirty: false,
+    sourceSignature: "",
+  },
+};
+
+function getSystemLanguage() {
+  const raw = (navigator.language || "en").toLowerCase();
+  if (raw.startsWith("pt")) return "pt";
+  if (raw.startsWith("es")) return "es";
+  return "en";
+}
+
+const el = {
+  packerPage: document.querySelector("#packer-page"),
+  ccLinksPage: document.querySelector("#cc-links-page"),
+  langLabel: document.querySelector("#lang-label"),
+  langDropdown: document.querySelector("#lang-dropdown"),
+  langToggleBtn: document.querySelector("#lang-toggle-btn"),
+  langCurrentCode: document.querySelector("#lang-current-code"),
+  langToggleIcon: document.querySelector("#lang-toggle-icon"),
+  langMenu: document.querySelector("#lang-menu"),
+  langMenuItems: document.querySelectorAll(".lang-menu-item"),
+  modeStandardBtn: document.querySelector("#mode-standard-btn"),
+  modeSaveBtn: document.querySelector("#mode-save-btn"),
+  organizeUsageBlock: document.querySelector("#organize-usage-block"),
+  organizeByUsage: document.querySelector("#organize-by-usage"),
+  organizeByUsageLabel: document.querySelector("#organize-by-usage-label"),
+  pickFileBtn: document.querySelector("#pick-file-btn"),
+  pickModsBtn: document.querySelector("#pick-mods-btn"),
+  pickSims3PackBtn: document.querySelector("#pick-sims3pack-btn"),
+  sims3PackLabel: document.querySelector("#sims3pack-btn-label"),
+  sims3PackToggleIcon: document.querySelector("#sims3pack-toggle-icon"),
+  sims3PackBlock: document.querySelector("#sims3pack-block"),
+  sims3PackMenu: document.querySelector("#sims3pack-menu"),
+  sourceDownloads: document.querySelector("#source-downloads"),
+  sourceDCBackup: document.querySelector("#source-dcbackup"),
+  sourceDCCache: document.querySelector("#source-dccache"),
+  sourceDownloadsLabel: document.querySelector("#source-downloads-label"),
+  sourceDCBackupLabel: document.querySelector("#source-dcbackup-label"),
+  sourceDCCacheLabel: document.querySelector("#source-dccache-label"),
+  verifyBtn: document.querySelector("#verify-btn"),
+  exportBtn: document.querySelector("#export-btn"),
+  zipBtn: document.querySelector("#zip-btn"),
+  ccLinksBtn: document.querySelector("#cc-links-btn"),
+  clearBtn: document.querySelector("#clear-btn"),
+  selectAllBtn: document.querySelector("#select-all-btn"),
+  selectNoneBtn: document.querySelector("#select-none-btn"),
+  searchInput: document.querySelector("#results-search-input"),
+  contentFilter: document.querySelector("#content-filter"),
+  contentFilterLabel: document.querySelector("#content-filter-label"),
+  contentFilterDropdown: document.querySelector("#content-filter-dropdown"),
+  contentFilterToggleBtn: document.querySelector("#content-filter-toggle-btn"),
+  contentFilterCurrent: document.querySelector("#content-filter-current"),
+  contentFilterToggleIcon: document.querySelector("#content-filter-toggle-icon"),
+  contentFilterMenu: document.querySelector("#content-filter-menu"),
+  selectedCount: document.querySelector("#selected-count"),
+  fileDropZone: document.querySelector("#file-drop-zone"),
+  dropHint: document.querySelector("#drop-hint"),
+  filePath: document.querySelector("#selected-file-path"),
+  modsPath: document.querySelector("#mods-folder-path"),
+  downloadsPath: document.querySelector("#downloads-folder-path"),
+  emptyState: document.querySelector("#empty-state"),
+  progressState: document.querySelector("#progress-state"),
+  resultsState: document.querySelector("#results-state"),
+  progressTitle: document.querySelector("#progress-title"),
+  progressMessage: document.querySelector("#progress-message"),
+  progressBar: document.querySelector("#progress-bar"),
+  progressValue: document.querySelector("#progress-value"),
+  resultsTitle: document.querySelector("#results-title"),
+  resultsSummary: document.querySelector("#results-summary"),
+  missingKeysDetails: document.querySelector("#missing-keys-details"),
+  missingKeysSummary: document.querySelector("#missing-keys-summary"),
+  missingKeysList: document.querySelector("#missing-keys-list"),
+  packageList: document.querySelector("#package-list"),
+  previewTitle: document.querySelector("#preview-title"),
+  previewThumb: document.querySelector("#preview-thumb"),
+  previewEmpty: document.querySelector("#preview-empty"),
+  previewName: document.querySelector("#preview-name"),
+  previewMeta: document.querySelector("#preview-meta"),
+  previewPath: document.querySelector("#preview-path"),
+  previewCard: document.querySelector("#preview-card"),
+  ccLinksBackBtn: document.querySelector("#cc-links-back-btn"),
+  ccLinksBackLabel: document.querySelector("#cc-links-back-label"),
+  ccLinksTitle: document.querySelector("#cc-links-title"),
+  ccLinksSubtitle: document.querySelector("#cc-links-subtitle"),
+  ccLinksMasterLabel: document.querySelector("#cc-links-master-label"),
+  ccLinksPickMasterBtn: document.querySelector("#cc-links-pick-master-btn"),
+  ccLinksSaveMasterBtn: document.querySelector("#cc-links-save-master-btn"),
+  ccLinksMasterPath: document.querySelector("#cc-links-master-path"),
+  ccLinksMasterHint: document.querySelector("#cc-links-master-hint"),
+  ccLinksMatchedCount: document.querySelector("#cc-links-matched-count"),
+  ccLinksPossibleCount: document.querySelector("#cc-links-possible-count"),
+  ccLinksMissingCount: document.querySelector("#cc-links-missing-count"),
+  ccLinksMatchedLabel: document.querySelector("#cc-links-matched-label"),
+  ccLinksPossibleLabel: document.querySelector("#cc-links-possible-label"),
+  ccLinksMissingLabel: document.querySelector("#cc-links-missing-label"),
+  ccLinksFilterButtons: document.querySelectorAll("[data-cc-filter]"),
+  ccLinksCreatorHeader: document.querySelector("#cc-links-creator-header"),
+  ccLinksItemHeader: document.querySelector("#cc-links-item-header"),
+  ccLinksUrlHeader: document.querySelector("#cc-links-url-header"),
+  ccLinksUsedHeader: document.querySelector("#cc-links-used-header"),
+  ccLinksEmpty: document.querySelector("#cc-links-empty"),
+  ccLinksLoading: document.querySelector("#cc-links-loading"),
+  ccLinksResults: document.querySelector("#cc-links-results"),
+  ccLinksList: document.querySelector("#cc-links-list"),
+  ccLinksDestinationBtn: document.querySelector("#cc-links-destination-btn"),
+  ccLinksDestinationPath: document.querySelector("#cc-links-destination-path"),
+  ccLinksExportButtons: document.querySelectorAll(".cc-export-btn"),
+};
+
+function t(key) {
+  return I18N[state.lang][key] ?? key;
+}
+
+function sourceCountText(count) {
+  if (count === 1) return t("oneSourceSelected");
+  if (count === 2) return t("twoSourcesSelected");
+  if (count === 3) return t("threeSourcesSelected");
+  return t("noSourceSelected");
+}
+
+function selectedSourceCount() {
+  return ["downloads", "dcbackup", "dccache"].filter((key) => state.sims3Enabled[key]).length;
+}
+
+function hasUsableSims3Source() {
+  return ["downloads", "dcbackup", "dccache"].some(
+    (key) => state.sims3Enabled[key] && state.sims3Sources[`${key}Available`],
+  );
+}
+
+function closeMenus() {
+  state.isLangMenuOpen = false;
+  state.isSims3PackOpen = false;
+  state.isContentFilterOpen = false;
+}
+
+function filterLabel(value) {
+  if (value === "all") return t("filterAll");
+  return FILTER_LABELS[state.lang]?.[value] || value;
+}
+
+function normalizedInstanceQuery(query) {
+  const compact = String(query || "").trim().replace(/^0x/i, "").replace(/[^0-9a-f]/gi, "");
+  if (!compact || compact.length > 16) return null;
+  return compact.toUpperCase().padStart(16, "0");
+}
+
+function itemMatchesSearch(item, query) {
+  const normalized = String(query || "").trim().toLowerCase();
+  if (!normalized) return true;
+  const haystack = [
+    item?.name, item?.outputFileName, item?.path, item?.containerPath,
+    item?.sourceType, item?.details,
+    ...(Array.isArray(item?.selectedKeys) ? item.selectedKeys : []),
+  ].filter(Boolean).join("\n").toLowerCase();
+  if (haystack.includes(normalized)) return true;
+  const instance = normalizedInstanceQuery(normalized);
+  if (!instance) return false;
+  return (item?.selectedKeys || []).some((compound) =>
+    String(compound).split("||").some((key) => {
+      const parts = key.split("-");
+      return parts.length >= 3 && parts[2].replace(/^0x/i, "").toUpperCase().padStart(16, "0") === instance;
+    })
+  );
+}
+
+function getVisibleFoundItems() {
+  return visibleItemsForFilter(state.foundItems, state.activeContentFilter)
+    .filter((item) => itemMatchesSearch(item, state.search));
+}
+
+function renderContentFilter() {
+  if (!el.contentFilterMenu) return;
+  const counts = contentFilterCounts(state.foundItems);
+  const filters = availableContentFilters(state.foundItems);
+  if (!filters.some((filter) => filter.value === state.activeContentFilter)) {
+    state.activeContentFilter = "all";
+  }
+  const active = filters.find((filter) => filter.value === state.activeContentFilter) || CONTENT_FILTERS[0];
+  el.contentFilterLabel.textContent = `${t("contentFilter")}:`;
+  el.contentFilterCurrent.textContent = `${filterLabel(active.value)} (${counts[active.value] ?? 0})`;
+  el.contentFilterToggleBtn.setAttribute("aria-expanded", String(state.isContentFilterOpen));
+  el.contentFilterToggleIcon.className = `fa-solid ${state.isContentFilterOpen ? "fa-angle-up" : "fa-angle-down"}`;
+  el.contentFilterMenu.classList.toggle("hidden", !state.isContentFilterOpen);
+  el.contentFilterMenu.innerHTML = "";
+  for (const filter of filters) {
+    const button = document.createElement("button");
+    const activeFilter = filter.value === state.activeContentFilter;
+    button.type = "button";
+    button.className = "lang-menu-item content-filter-menu-item" + (activeFilter ? " active" : "");
+    button.textContent = `${filterLabel(filter.value)} (${counts[filter.value] ?? 0})`;
+    button.disabled = activeFilter;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.activeContentFilter = filter.value;
+      state.isContentFilterOpen = false;
+      state.selectionAnchorId = null;
+      if (state.previewItem && !getVisibleFoundItems().some((item) => item.id === state.previewItem.id)) {
+        state.previewItem = null;
+      }
+      render();
+    });
+    el.contentFilterMenu.appendChild(button);
+  }
+}
+
+function handleSelectionClick(id, event) {
+  const visible = getVisibleFoundItems();
+  const checked = event.currentTarget.checked;
+  const currentIndex = visible.findIndex((item) => item.id === id);
+  const anchorIndex = state.selectionAnchorId
+    ? visible.findIndex((item) => item.id === state.selectionAnchorId)
+    : -1;
+  const selected = new Set(state.selectedItems);
+
+  if (event.shiftKey && currentIndex >= 0 && anchorIndex >= 0) {
+    const start = Math.min(currentIndex, anchorIndex);
+    const end = Math.max(currentIndex, anchorIndex);
+    for (const item of visible.slice(start, end + 1)) {
+      if (checked) selected.add(item.id);
+      else selected.delete(item.id);
+    }
+  } else {
+    if (checked) selected.add(id);
+    else selected.delete(id);
+    state.selectionAnchorId = id;
+  }
+  state.selectedItems = [...selected];
+  render();
+}
+
+function currentSelectedItems() {
+  const selectedIds = new Set(state.selectedItems);
+  return state.foundItems.filter((item) => selectedIds.has(item.id));
+}
+
+function setInputMode(mode) {
+  const next = mode === "save" ? "save" : "standard";
+  if (state.inputMode === next) return;
+  state.inputMode = next;
+  state.organizeByUsage = false;
+  state.selectedFile = "";
+  clearResults(false);
+  render();
+}
+
+function setLang(lang) {
+  state.lang = lang;
+  state.isLangMenuOpen = false;
+  render();
+}
+
+function render() {
+  const onCcLinksPage = state.currentPage === "cc-links";
+  el.packerPage?.classList.toggle("hidden", onCcLinksPage);
+  el.ccLinksPage?.classList.toggle("hidden", !onCcLinksPage);
+  el.langLabel.textContent = t("langLabel");
+  const saveMode = state.inputMode === "save";
+  el.modeStandardBtn.textContent = t("modeStandard");
+  el.modeSaveBtn.textContent = t("modeSave");
+  el.modeStandardBtn.classList.toggle("active", !saveMode);
+  el.modeSaveBtn.classList.toggle("active", saveMode);
+  el.pickFileBtn.textContent = saveMode ? t("chooseSave") : t("chooseFile");
+  el.pickFileBtn.title = saveMode ? t("chooseSaveTip") : t("chooseFileTip");
+  el.organizeUsageBlock.classList.toggle("hidden", !saveMode);
+  el.organizeByUsage.checked = saveMode && state.organizeByUsage;
+  el.organizeByUsageLabel.textContent = t("organizeByUsage");
+  el.pickModsBtn.textContent = t("modsFolder");
+  el.pickModsBtn.title = t("modsFolderTip");
+  el.sims3PackLabel.textContent = t("sims3Pack");
+  el.pickSims3PackBtn.title = state.sims3Sources.message || t("sims3PackTip");
+  el.sourceDownloadsLabel.textContent = t("downloads");
+  el.sourceDCBackupLabel.textContent = t("dcbackup");
+  el.sourceDCCacheLabel.textContent = t("dccache");
+  el.verifyBtn.textContent = t("verify");
+  el.exportBtn.innerHTML = `<img src="${exportIcon}" alt="" class="btn-icon" /><span>${t("export")}</span>`;
+  el.zipBtn.innerHTML = `<img src="${zipIcon}" alt="" class="btn-icon" /><span>${t("zip")}</span>`;
+  el.ccLinksBtn.innerHTML = `<img src="${linkIcon}" alt="" class="btn-icon" /><span>${t("ccLinks")}</span>`;
+  el.clearBtn.innerHTML = `<img src="${clearIcon}" alt="" class="btn-icon" /><span>${t("clear")}</span>`;
+
+  if (el.selectAllBtn) el.selectAllBtn.textContent = t("selectAll");
+  if (el.selectNoneBtn) el.selectNoneBtn.textContent = t("selectNone");
+  if (el.searchInput) {
+    el.searchInput.placeholder = t("searchPlaceholder");
+    el.searchInput.setAttribute("aria-label", t("searchPlaceholder"));
+  }
+
+  el.dropHint.textContent = saveMode ? t("dropSaveHint") : t("dropHint");
+  el.emptyState.innerHTML = `<div><div>${t("none")}</div><div class="state-subtitle">${t("rightHint")}</div></div>`;
+  el.progressTitle.textContent = state.isZipping ? t("zip") : t("verify");
+  el.progressMessage.textContent = state.isZipping
+    ? (state.zipMessage || t("zipPreparing"))
+    : t("scanning");
+  el.resultsTitle.textContent = t("verified");
+  el.previewTitle.textContent = t("preview");
+  el.previewEmpty.textContent = t("previewEmpty");
+
+  if (el.selectedCount) {
+    el.selectedCount.textContent = `${state.selectedItems.length} ${t("selected")}`;
+  }
+
+  const langNames = t("languageName") || {};
+  el.langCurrentCode.textContent = state.lang.toUpperCase();
+  el.langToggleBtn.title = langNames[state.lang] || state.lang.toUpperCase();
+  el.langToggleBtn.setAttribute("aria-expanded", String(state.isLangMenuOpen));
+  el.langMenu.classList.toggle("hidden", !state.isLangMenuOpen);
+  el.langToggleIcon.className = `fa-solid ${state.isLangMenuOpen ? "fa-angle-up" : "fa-angle-down"}`;
+
+  el.langMenuItems.forEach((button) => {
+    const isActive = button.dataset.lang === state.lang;
+    button.classList.toggle("hidden", isActive);
+    button.title = langNames[button.dataset.lang] || button.dataset.lang.toUpperCase();
+  });
+
+  el.sims3PackMenu.classList.toggle("hidden", !state.isSims3PackOpen);
+  el.pickSims3PackBtn.setAttribute("aria-expanded", String(state.isSims3PackOpen));
+  el.sims3PackToggleIcon.className = `fa-solid ${state.isSims3PackOpen ? "fa-angle-up" : "fa-angle-down"}`;
+  el.sourceDownloads.checked = state.sims3Enabled.downloads;
+  el.sourceDCBackup.checked = state.sims3Enabled.dcbackup;
+  el.sourceDCCache.checked = state.sims3Enabled.dccache;
+  el.sourceDownloads.disabled = !state.sims3Sources.downloadsAvailable;
+  el.sourceDCBackup.disabled = !state.sims3Sources.dcbackupAvailable;
+  el.sourceDCCache.disabled = !state.sims3Sources.dccacheAvailable;
+
+  setPathLabel(el.filePath, state.selectedFile);
+  setPathLabel(el.modsPath, state.modsFolder);
+  setStatusLabel(el.downloadsPath, sourceCountText(selectedSourceCount()));
+
+  const busy = state.isVerifying || state.isZipping;
+  const canVerify = !!state.selectedFile && (!!state.modsFolder || hasUsableSims3Source());
+  const canExport = state.selectedItems.length > 0;
+
+  el.verifyBtn.disabled = busy || !canVerify;
+  el.exportBtn.disabled = busy || !canExport;
+  el.zipBtn.disabled = busy || !canExport;
+  el.ccLinksBtn.disabled = busy || state.selectedItems.length === 0;
+  el.pickFileBtn.disabled = busy;
+  el.pickModsBtn.disabled = busy;
+  el.pickSims3PackBtn.disabled = busy;
+  el.clearBtn.disabled = busy;
+
+  const hasVerificationResult = state.foundItems.length > 0 || !!state.verifyStats;
+  el.emptyState.classList.toggle("hidden", busy || hasVerificationResult);
+  el.progressState.classList.toggle("hidden", !busy);
+  el.resultsState.classList.toggle("hidden", busy || !hasVerificationResult);
+
+  const currentProgress = state.isZipping ? state.zipProgress : state.verifyProgress;
+  el.progressBar.style.width = `${currentProgress}%`;
+  el.progressValue.textContent = `${currentProgress}%`;
+
+  const visibleItems = getVisibleFoundItems();
+  const visibleCountLabel = visibleItems.length === state.foundItems.length
+    ? String(state.foundItems.length)
+    : `${visibleItems.length}/${state.foundItems.length}`;
+
+  if (false) {
+    const stats = state.verifyStats;
+    const missing = Array.isArray(stats.missingKeys) ? stats.missingKeys.length : 0;
+    const contextParts = [];
+    if (stats.simContexts) contextParts.push(`${stats.simContexts} ${t("simsDetected")}`);
+    if (stats.worldContexts) contextParts.push(`${stats.worldContexts} ${t("worldsDetected")}`);
+    const contexts = contextParts.length ? ` · ${contextParts.join(" · ")}` : "";
+    const suppressed = stats.suppressedCandidates
+      ? ` · ${stats.suppressedCandidates} ${t("suppressedCandidates")}`
+      : "";
+    el.resultsSummary.textContent =
+      `${visibleCountLabel} ${t("found")} ` +
+      `· ${stats.matchedKeys}/${stats.referencedKeys} ${t("references")} ` +
+      `· ${missing} ${t("notFound")}${suppressed}${contexts}`;
+    el.resultsSummary.title = missing ? stats.missingKeys.join("\n") : "";
+    if (el.missingKeysDetails && el.missingKeysSummary && el.missingKeysList) {
+      el.missingKeysDetails.classList.toggle("hidden", missing === 0);
+      el.missingKeysSummary.textContent = `${t("missingTgis")} (${missing})`;
+      el.missingKeysList.textContent = missing ? stats.missingKeys.join("\n") : "";
+      if (!missing) el.missingKeysDetails.open = false;
+    }
+  } else {
+    el.resultsSummary.textContent = `${visibleCountLabel} ${t("found")}`;
+    el.resultsSummary.title = "";
+    if (el.missingKeysDetails) {
+      el.missingKeysDetails.classList.add("hidden");
+      el.missingKeysDetails.open = false;
+    }
+    if (el.missingKeysList) el.missingKeysList.textContent = "";
+  }
+  renderContentFilter();
+  renderList();
+  renderPreview();
+  renderCcLinks();
+}
+
+function setPathLabel(node, value) {
+  node.textContent = value || "";
+  node.classList.toggle("hidden", !value);
+}
+
+function setStatusLabel(node, value) {
+  node.textContent = value;
+  node.classList.remove("hidden");
+}
+
+function renderList() {
+  el.packageList.innerHTML = "";
+  const visible = getVisibleFoundItems();
+
+  for (const item of visible) {
+    const row = document.createElement("div");
+    row.className = "package-row" + (state.previewItem?.id === item.id ? " active" : "");
+
+    const checkboxWrap = document.createElement("label");
+    checkboxWrap.style.display = "flex";
+    checkboxWrap.style.justifyContent = "center";
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = state.selectedItems.includes(item.id);
+    checkbox.addEventListener("click", (event) => handleSelectionClick(item.id, event));
+    checkboxWrap.appendChild(checkbox);
+
+    const button = document.createElement("button");
+    button.className = "package-main";
+    button.title = item.path;
+    const category = primaryContentCategory(item);
+    const meta = [category ? filterLabel(category) : "", item.sourceType || ""].filter(Boolean).join(" · ");
+    const usageLabel = String(item.usageLabel || "").trim();
+    button.innerHTML = '<div class="package-name"></div><div class="package-meta"></div><div class="package-usage"></div>';
+    button.querySelector(".package-name").textContent = item.name;
+    button.querySelector(".package-meta").textContent = meta;
+    const usageNode = button.querySelector(".package-usage");
+    usageNode.textContent = usageLabel;
+    usageNode.classList.toggle("hidden", !usageLabel);
+    button.addEventListener("click", () => loadPreview(item));
+
+    row.append(checkboxWrap, button);
+    el.packageList.appendChild(row);
+  }
+}
+
+function renderPreview() {
+  const canRevealPreview = !!state.previewItem?.path;
+
+  el.previewCard?.classList.toggle("clickable", canRevealPreview);
+  if (el.previewCard) {
+    el.previewCard.tabIndex = canRevealPreview ? 0 : -1;
+    el.previewCard.setAttribute("role", canRevealPreview ? "button" : "presentation");
+    el.previewCard.setAttribute("aria-disabled", String(!canRevealPreview));
+    el.previewCard.title = canRevealPreview ? state.previewItem.path : "";
+  }
+
+  if (!state.previewItem) {
+    el.previewThumb.src = noPreviewImage;
+    el.previewThumb.classList.remove("hidden");
+    el.previewEmpty.classList.add("hidden");
+    el.previewName.textContent = "";
+    if (el.previewMeta) el.previewMeta.textContent = "";
+    el.previewPath.textContent = "";
+    return;
+  }
+
+  if (state.previewItem.thumbBase64) {
+    el.previewThumb.src = `data:image/png;base64,${state.previewItem.thumbBase64}`;
+  } else {
+    el.previewThumb.src = noPreviewImage;
+  }
+
+  el.previewThumb.classList.remove("hidden");
+  el.previewEmpty.classList.add("hidden");
+  el.previewName.textContent = state.previewItem.name;
+  const sourceItem = state.foundItems.find((item) => item.id === state.previewItem.id);
+  const firstKey = String(sourceItem?.selectedKeys?.[0] || "").split("||")[0];
+  const keyParts = firstKey.split("-");
+  const instance = keyParts.length >= 3 ? keyParts[2] : "";
+  const category = sourceItem ? primaryContentCategory(sourceItem) : null;
+  const meta = [];
+  if (category) meta.push(`${t("categoryLabel")}: ${filterLabel(category)}`);
+  if (sourceItem?.sourceType) meta.push(`${t("sourceLabel")}: ${sourceItem.sourceType}`);
+  if (sourceItem?.usageLabel) meta.push(sourceItem.usageLabel);
+  if (instance) meta.push(`${t("instanceLabel")}: ${instance}`);
+  if (firstKey) meta.push(`${t("tgiLabel")}: ${firstKey}`);
+  if (el.previewMeta) el.previewMeta.textContent = meta.join("\n");
+  el.previewPath.textContent = sourceItem?.containerPath || state.previewItem.path;
+}
+
+function ccLinksCounts() {
+  return {
+    matched: state.ccLinks.rows.filter((row) => row.status === "matched").length,
+    possible: state.ccLinks.rows.filter((row) => row.status === "possible").length,
+    missing: state.ccLinks.rows.filter((row) => row.status === "missing").length,
+  };
+}
+
+function maybeResolveManualCcLink(row) {
+  if (row.status !== "missing") return false;
+  const creator = String(row.creator || "").trim();
+  const fileName = String(row.catalogFileName || row.detectedName || "").trim();
+  const url = String(row.url || "").trim();
+  if (!creator || !fileName || !url) return false;
+
+  row.creator = creator;
+  row.catalogFileName = fileName;
+  row.url = url;
+  row.status = "matched";
+  row.score = 1;
+  row.alternatives = [];
+  return true;
+}
+
+function ccLinksMasterExtension() {
+  const file = String(state.ccLinks.masterFile || "").trim();
+  const name = file.split(/[\\/]/).pop() || "";
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+function ccLinksMasterWritable() {
+  return ["csv", "xlsx"].includes(ccLinksMasterExtension());
+}
+
+function markCcLinksDirty(row) {
+  if (!row || row.status !== "matched") {
+    render();
+    return;
+  }
+
+  row._dirty = true;
+  state.ccLinks.isDirty = state.ccLinks.rows.some(
+    (item) => item?._dirty && item.status === "matched",
+  );
+  render();
+}
+
+function renderCcLinks() {
+  if (!el.ccLinksPage) return;
+
+  el.ccLinksBackLabel.textContent = t("ccLinksBack");
+  el.ccLinksTitle.textContent = t("ccLinksTitle");
+  el.ccLinksSubtitle.textContent = state.ccLinks.masterEntries
+    ? `${t("ccLinksSubtitle")} · ${state.ccLinks.masterEntries} ${t("ccLinksMasterEntries")}`
+    : t("ccLinksSubtitle");
+  el.ccLinksMasterLabel.textContent = t("ccLinksMaster");
+  el.ccLinksPickMasterBtn.textContent = t("ccLinksChooseMaster");
+  const masterWritable = ccLinksMasterWritable();
+  if (el.ccLinksSaveMasterBtn) {
+    el.ccLinksSaveMasterBtn.textContent = state.ccLinks.isSaving
+      ? t("ccLinksSavingMaster")
+      : t("ccLinksSaveMaster");
+    el.ccLinksSaveMasterBtn.disabled =
+      !masterWritable ||
+      !state.ccLinks.masterFile ||
+      !state.ccLinks.rows.length ||
+      !state.ccLinks.isDirty ||
+      state.ccLinks.isSaving ||
+      state.ccLinks.isLoading;
+    el.ccLinksSaveMasterBtn.title = masterWritable ? t("ccLinksSaveMaster") : t("ccLinksReadOnlyMaster");
+  }
+  el.ccLinksMasterPath.textContent = state.ccLinks.masterFile || "";
+  el.ccLinksMasterPath.classList.toggle("hidden", !state.ccLinks.masterFile);
+  el.ccLinksMasterHint.textContent = t("ccLinksMasterHint");
+  el.ccLinksMatchedLabel.textContent = t("ccLinksMatched");
+  el.ccLinksPossibleLabel.textContent = t("ccLinksPossible");
+  el.ccLinksMissingLabel.textContent = t("ccLinksMissing");
+  el.ccLinksCreatorHeader.textContent = t("ccLinksCreator");
+  el.ccLinksItemHeader.textContent = t("ccLinksItem");
+  el.ccLinksUrlHeader.textContent = t("ccLinksUrl");
+  el.ccLinksUsedHeader.textContent = t("ccLinksUsedBy");
+  el.ccLinksDestinationBtn.textContent = t("ccLinksDestination");
+  el.ccLinksDestinationPath.textContent = state.destinationFolder || "";
+  el.ccLinksDestinationPath.classList.toggle("hidden", !state.destinationFolder);
+
+  const counts = ccLinksCounts();
+  el.ccLinksMatchedCount.textContent = String(counts.matched);
+  el.ccLinksPossibleCount.textContent = String(counts.possible);
+  el.ccLinksMissingCount.textContent = String(counts.missing);
+  el.ccLinksFilterButtons.forEach((button) => {
+    button.classList.toggle("active", button.dataset.ccFilter === state.ccLinks.filter);
+  });
+
+  el.ccLinksLoading.textContent = t("ccLinksLoading");
+  el.ccLinksLoading.classList.toggle("hidden", !state.ccLinks.isLoading);
+  const showEmpty = !state.ccLinks.isLoading && state.ccLinks.rows.length === 0;
+  el.ccLinksEmpty.textContent = t("ccLinksEmpty");
+  el.ccLinksEmpty.classList.toggle("hidden", !showEmpty);
+  el.ccLinksResults.classList.toggle("hidden", state.ccLinks.isLoading || state.ccLinks.rows.length === 0);
+
+  const canExportLinks = !!state.destinationFolder && state.ccLinks.rows.length > 0 && !state.ccLinks.isLoading;
+  el.ccLinksExportButtons.forEach((button) => {
+    button.disabled = !canExportLinks;
+  });
+
+  if (state.ccLinks.isLoading || state.ccLinks.rows.length === 0) {
+    el.ccLinksList.innerHTML = "";
+    return;
+  }
+
+  renderCcLinksRows();
+}
+
+function renderCcLinksRows() {
+  el.ccLinksList.innerHTML = "";
+  const rows = state.ccLinks.rows.filter((row) => row.status === state.ccLinks.filter);
+
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "cc-links-tab-empty";
+    empty.textContent = "—";
+    el.ccLinksList.appendChild(empty);
+    return;
+  }
+
+  for (const row of rows) {
+    const item = document.createElement("div");
+    item.className = `cc-link-row status-${row.status}`;
+
+    const creatorCell = document.createElement("div");
+    const creatorInput = document.createElement("input");
+    creatorInput.className = "cc-link-input";
+    creatorInput.value = row.creator || "";
+    creatorInput.placeholder = t("ccLinksCreator");
+    creatorInput.addEventListener("change", (event) => {
+      row.creator = event.currentTarget.value.trim();
+      maybeResolveManualCcLink(row);
+      markCcLinksDirty(row);
+    });
+    creatorCell.appendChild(creatorInput);
+
+    const tumblrInput = document.createElement("input");
+    tumblrInput.className = "cc-link-input cc-link-handle-input";
+    tumblrInput.value = row.tumblrHandle ? `@${String(row.tumblrHandle).replace(/^@+/, "")}` : "";
+    tumblrInput.placeholder = t("ccLinksTumblrHandle");
+    tumblrInput.addEventListener("change", (event) => {
+      row.tumblrHandle = event.currentTarget.value.trim().replace(/^@+/, "");
+      markCcLinksDirty(row);
+    });
+    creatorCell.appendChild(tumblrInput);
+
+    const itemCell = document.createElement("div");
+    const detected = document.createElement("div");
+    detected.className = "cc-link-detected";
+    detected.textContent = row.detectedName;
+    detected.title = row.outputFileName || row.detectedName;
+    itemCell.appendChild(detected);
+
+    if (row.status === "possible" && Array.isArray(row.alternatives) && row.alternatives.length) {
+      const select = document.createElement("select");
+      select.className = "cc-link-select";
+      row.alternatives.forEach((candidate, index) => {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = `${candidate.creator || "?"} — ${candidate.fileName} (${Math.round(candidate.score * 100)}%)`;
+        select.appendChild(option);
+      });
+      itemCell.appendChild(select);
+
+      const confirm = document.createElement("button");
+      confirm.className = "mini-btn";
+      confirm.type = "button";
+      confirm.textContent = t("ccLinksUseMatch");
+      confirm.addEventListener("click", () => {
+        const candidate = row.alternatives[Number(select.value) || 0];
+        if (!candidate) return;
+        row.creator = candidate.creator || "";
+        row.catalogFileName = candidate.fileName || row.detectedName;
+        row.url = candidate.url || "";
+        row.tumblrHandle = candidate.tumblrHandle || "";
+        row.catalogRow = candidate.catalogRow ?? null;
+        row.score = candidate.score || 0;
+        row.status = "matched";
+        markCcLinksDirty(row);
+      });
+      itemCell.appendChild(confirm);
+    } else {
+      const catalogName = document.createElement("input");
+      catalogName.className = "cc-link-input cc-link-name-input";
+      catalogName.value = row.catalogFileName || row.detectedName;
+      catalogName.addEventListener("change", (event) => {
+        row.catalogFileName = event.currentTarget.value.trim();
+        maybeResolveManualCcLink(row);
+        markCcLinksDirty(row);
+      });
+      itemCell.appendChild(catalogName);
+    }
+
+    const urlCell = document.createElement("div");
+    const urlInput = document.createElement("input");
+    urlInput.className = "cc-link-input";
+    urlInput.value = row.url || "";
+    urlInput.placeholder = t("ccLinksNoUrl");
+    urlInput.addEventListener("change", (event) => {
+      row.url = event.currentTarget.value.trim();
+      maybeResolveManualCcLink(row);
+      markCcLinksDirty(row);
+    });
+    urlCell.appendChild(urlInput);
+
+    const usedCell = document.createElement("div");
+    usedCell.className = "cc-link-used";
+    usedCell.textContent = Array.isArray(row.usedBy) && row.usedBy.length ? row.usedBy.join(", ") : "—";
+
+    const actionCell = document.createElement("div");
+    const search = document.createElement("button");
+    search.className = "mini-btn";
+    search.type = "button";
+    search.innerHTML = '<i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>';
+    search.title = t("ccLinksSearchGoogle");
+    search.addEventListener("click", async () => {
+      const query = [row.creator, row.detectedName].filter(Boolean).join(" ");
+      try {
+        await openUrl(`https://www.google.com/search?q=${encodeURIComponent(query)}`);
+      } catch (error) {
+        console.error(error);
+      }
+    });
+    actionCell.appendChild(search);
+
+    item.append(creatorCell, itemCell, urlCell, usedCell, actionCell);
+    el.ccLinksList.appendChild(item);
+  }
+}
+
+async function openCcLinksPage() {
+  if (!state.selectedItems.length) return;
+
+  const signature = [...state.selectedItems].sort().join("|");
+  const sameSelection =
+    signature &&
+    signature === state.ccLinks.sourceSignature &&
+    state.ccLinks.rows.length > 0;
+
+  state.currentPage = "cc-links";
+  if (sameSelection) {
+    render();
+    return;
+  }
+
+  state.ccLinks.sourceSignature = signature;
+  state.ccLinks.rows = [];
+  state.ccLinks.masterEntries = 0;
+  state.ccLinks.filter = "matched";
+  render();
+  if (state.ccLinks.masterFile) {
+    await loadCcCatalog();
+  }
+}
+
+function closeCcLinksPage() {
+  state.currentPage = "packer";
+  render();
+}
+
+async function pickCcLinksMaster() {
+  const result = await open({
+    multiple: false,
+    filters: [{ name: "Spreadsheet", extensions: ["csv", "xlsx", "xls", "xlsb", "ods"] }],
+  });
+  if (typeof result !== "string") return;
+
+  state.ccLinks.masterFile = result;
+  state.ccLinks.isDirty = false;
+  state.ccLinks.sourceSignature = [...state.selectedItems].sort().join("|");
+  localStorage.setItem("veigaS3ccPacker.ccLinksMasterFile", result);
+  await loadCcCatalog();
+}
+
+async function loadCcCatalog() {
+  if (!state.ccLinks.masterFile || !state.selectedItems.length) return;
+  state.ccLinks.isLoading = true;
+  state.ccLinks.rows = [];
+  state.ccLinks.masterEntries = 0;
+  render();
+
+  try {
+    const result = await invoke("match_cc_catalog", {
+      payload: {
+        masterFile: state.ccLinks.masterFile,
+        items: currentSelectedItems(),
+      },
+    });
+    state.ccLinks.rows = result.rows || [];
+    state.ccLinks.masterEntries = Number(result.masterEntries || 0);
+    state.ccLinks.isDirty = false;
+    const counts = ccLinksCounts();
+    state.ccLinks.filter = counts.matched ? "matched" : counts.possible ? "possible" : "missing";
+  } catch (error) {
+    console.error(error);
+    alert(`CC Links failed:\n${error}`);
+  } finally {
+    state.ccLinks.isLoading = false;
+    render();
+  }
+}
+
+async function saveCcCatalog() {
+  if (
+    !state.ccLinks.masterFile ||
+    !ccLinksMasterWritable() ||
+    !state.ccLinks.rows.length ||
+    !state.ccLinks.isDirty ||
+    state.ccLinks.isSaving
+  ) return;
+
+  state.ccLinks.isSaving = true;
+  render();
+  try {
+    const result = await invoke("save_cc_catalog", {
+      payload: {
+        masterFile: state.ccLinks.masterFile,
+        rows: state.ccLinks.rows.filter(
+          (row) => row?._dirty && row.status === "matched",
+        ),
+      },
+    });
+    state.ccLinks.rows.forEach((row) => {
+      delete row._dirty;
+    });
+    state.ccLinks.isDirty = false;
+    await loadCcCatalog();
+    const details = [
+      t("ccLinksSavedMaster"),
+      `${t("ccLinksUpdated")}: ${Number(result?.updated || 0)}`,
+      `${t("ccLinksAdded")}: ${Number(result?.added || 0)}`,
+      result?.backupPath ? `${t("ccLinksBackup")}: ${result.backupPath}` : "",
+    ].filter(Boolean).join("\n");
+    alert(details);
+  } catch (error) {
+    console.error(error);
+    alert(`CC Links save failed:\n${error}`);
+  } finally {
+    state.ccLinks.isSaving = false;
+    render();
+  }
+}
+
+async function exportCcLinks(format) {
+  if (!state.destinationFolder || !state.ccLinks.rows.length) return;
+
+  try {
+    const result = await invoke("export_cc_links", {
+      payload: {
+        destinationFolder: state.destinationFolder,
+        inputFile: state.selectedFile,
+        format,
+        rows: state.ccLinks.rows,
+      },
+    });
+    if (result?.path) {
+      await revealItemInDir(result.path);
+    }
+  } catch (error) {
+    console.error(error);
+    alert(`CC Links export failed:\n${error}`);
+  }
+}
+
+function toggleItem(id) {
+  if (state.selectedItems.includes(id)) {
+    state.selectedItems = state.selectedItems.filter((itemId) => itemId !== id);
+  } else {
+    state.selectedItems = [...state.selectedItems, id];
+  }
+  render();
+}
+
+async function pickInputFile() {
+  closeMenus();
+  const result = state.inputMode === "save"
+    ? await open({ directory: true, multiple: false })
+    : await open({
+        multiple: false,
+        filters: [{ name: "Sims 3", extensions: ["sim", "package", "sims3pack"] }],
+      });
+
+  if (typeof result === "string") {
+    state.selectedFile = result;
+    clearResults(false);
+    render();
+  }
+}
+
+async function pickModsFolder() {
+  closeMenus();
+  const result = await open({ directory: true, multiple: false });
+
+  if (typeof result === "string") {
+    state.modsFolder = result;
+    render();
+  }
+}
+
+async function pickDestinationFolder() {
+  closeMenus();
+  const result = await open({ directory: true, multiple: false });
+
+  if (typeof result === "string") {
+    state.destinationFolder = result;
+    render();
+  }
+}
+
+async function initializeSims3Sources() {
+  try {
+    const result = await invoke("detect_sims3_sources");
+    state.sims3Sources = {
+      rootFolder: result.rootFolder || "",
+      downloadsFolder: result.downloadsFolder || "",
+      dcbackupFolder: result.dcbackupFolder || "",
+      dccacheFolder: result.dccacheFolder || "",
+      downloadsAvailable: !!result.downloadsAvailable,
+      dcbackupAvailable: !!result.dcbackupAvailable,
+      dccacheAvailable: !!result.dccacheAvailable,
+      message: result.message || "",
+    };
+    state.sims3Enabled = {
+      downloads: false,
+      dcbackup: false,
+      dccache: false,
+    };
+  } catch (error) {
+    console.error(error);
+  } finally {
+    render();
+  }
+}
+
+function setSims3SourceEnabled(key, enabled) {
+  if (!state.sims3Sources[`${key}Available`]) return;
+  state.sims3Enabled[key] = enabled;
+  render();
+}
+
+async function verify() {
+  if (!state.selectedFile || (!state.modsFolder && !hasUsableSims3Source())) return;
+
+  state.isVerifying = true;
+  state.verifyProgress = 0;
+  state.isZipping = false;
+  state.zipProgress = 0;
+  state.zipMessage = "";
+  state.foundItems = [];
+  state.selectedItems = [];
+  state.search = "";
+  state.activeContentFilter = "all";
+  state.selectionAnchorId = null;
+  state.isContentFilterOpen = false;
+  if (el.searchInput) el.searchInput.value = "";
+  state.verifyStats = null;
+  state.previewItem = null;
+  state.ccLinks.rows = [];
+  state.ccLinks.masterEntries = 0;
+  state.ccLinks.isDirty = false;
+  state.ccLinks.sourceSignature = "";
+  closeMenus();
+  render();
+
+  try {
+    const result = await invoke("verify_ccs", {
+      payload: {
+        inputFile: state.selectedFile,
+        modsFolder: state.modsFolder || null,
+        downloadsFolder: state.sims3Sources.downloadsFolder || null,
+        dcbackupFolder: state.sims3Sources.dcbackupFolder || null,
+        dccacheFolder: state.sims3Sources.dccacheFolder || null,
+        downloadsEnabled: state.sims3Enabled.downloads,
+        dcbackupEnabled: state.sims3Enabled.dcbackup,
+        dccacheEnabled: state.sims3Enabled.dccache,
+        organizeByUsage: state.inputMode === "save" && state.organizeByUsage,
+      },
+    });
+
+    state.foundItems = result.items || [];
+    state.verifyStats = result.stats || null;
+    state.selectedItems = [];
+
+    if (state.foundItems[0]) {
+      await loadPreview(state.foundItems[0]);
+    }
+  } catch (error) {
+    console.error(error);
+    alert(`Verification failed:\n${error}`);
+  } finally {
+    state.isVerifying = false;
+    state.verifyProgress = 100;
+    render();
+  }
+}
+
+async function loadPreview(item) {
+  try {
+    const preview = await invoke("get_package_preview", { payload: { item } });
+    state.previewItem = preview;
+    render();
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function revealPreviewItem() {
+  if (!state.previewItem?.path) return;
+
+  try {
+    await revealItemInDir(state.previewItem.path);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function firstExportPath(value) {
+  if (typeof value === "string" && value.trim()) return value;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const path = firstExportPath(entry);
+      if (path) return path;
+    }
+    return "";
+  }
+  if (!value || typeof value !== "object") return "";
+
+  const directPathKeys = [
+    "path",
+    "outputPath",
+    "folder",
+    "folderPath",
+    "directory",
+    "destination",
+    "destinationFolder",
+    "root",
+    "rootPath",
+  ];
+  for (const key of directPathKeys) {
+    const path = firstExportPath(value[key]);
+    if (path) return path;
+  }
+
+  const collectionKeys = ["paths", "outputPaths", "files", "folders", "items"];
+  for (const key of collectionKeys) {
+    const path = firstExportPath(value[key]);
+    if (path) return path;
+  }
+
+  return "";
+}
+
+async function revealExportDestination(exportResult, fallbackFolder) {
+  const targetPath = firstExportPath(exportResult) || fallbackFolder;
+  if (!targetPath) return;
+
+  try {
+    await revealItemInDir(targetPath);
+  } catch (error) {
+    console.error("Export completed, but the exported item could not be revealed:", error);
+    if (fallbackFolder) {
+      try {
+        await openPath(fallbackFolder);
+      } catch (openError) {
+        console.error("Export completed, but the destination folder could not be opened:", openError);
+      }
+    }
+  }
+}
+
+async function exportSelected() {
+  if (!state.selectedItems.length) return;
+
+  closeMenus();
+  const destinationFolder = await open({
+    directory: true,
+    multiple: false,
+    title: state.inputMode === "save"
+      ? t("exportSaveFolderDialog")
+      : t("exportFolderDialog"),
+  });
+  if (typeof destinationFolder !== "string") return;
+
+  render();
+
+  let exportResult;
+  try {
+    exportResult = await invoke("export_ccs", {
+      payload: {
+        selectedItems: currentSelectedItems(),
+        inputFile: state.selectedFile,
+        destFolder: destinationFolder,
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    alert(`Export failed:\n${error}`);
+    return;
+  }
+
+  await revealExportDestination(exportResult, destinationFolder);
+}
+
+async function zipSelected() {
+  if (!state.selectedItems.length) return;
+
+  closeMenus();
+  const destinationFolder = await open({
+    directory: true,
+    multiple: false,
+    title: state.inputMode === "save"
+      ? t("exportSaveZipDialog")
+      : t("exportZipDialog"),
+  });
+  if (typeof destinationFolder !== "string") return;
+
+  state.isZipping = true;
+  state.zipProgress = 0;
+  state.zipMessage = t("zipPreparing");
+  render();
+
+  let zipPath;
+  try {
+    zipPath = await invoke("zip_ccs", {
+      payload: {
+        selectedItems: currentSelectedItems(),
+        inputFile: state.selectedFile,
+        destFolder: destinationFolder,
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    alert(`Compression failed:\n${error}`);
+    return;
+  } finally {
+    state.isZipping = false;
+    state.zipProgress = 100;
+    state.zipMessage = "";
+    render();
+  }
+
+  try {
+    await revealItemInDir(zipPath);
+  } catch (error) {
+    console.error("ZIP created, but it could not be revealed in the destination folder:", error);
+  }
+}
+
+function clearResults(resetPaths = true) {
+  state.isVerifying = false;
+  state.verifyProgress = 0;
+  state.isZipping = false;
+  state.zipProgress = 0;
+  state.zipMessage = "";
+  state.foundItems = [];
+  state.selectedItems = [];
+  state.search = "";
+  state.activeContentFilter = "all";
+  state.selectionAnchorId = null;
+  state.isContentFilterOpen = false;
+  if (el.searchInput) el.searchInput.value = "";
+  state.verifyStats = null;
+  state.previewItem = null;
+  state.ccLinks.rows = [];
+  state.ccLinks.masterEntries = 0;
+  state.ccLinks.isDirty = false;
+  state.ccLinks.sourceSignature = "";
+  state.currentPage = "packer";
+
+  if (resetPaths) {
+    state.selectedFile = "";
+    state.modsFolder = "";
+    state.destinationFolder = "";
+  }
+
+  closeMenus();
+  render();
+}
+
+function bindDragAndDrop() {
+  const zone = el.fileDropZone;
+  const appWindow = getCurrentWindow();
+
+  ["dragenter", "dragover"].forEach((eventName) => {
+    zone.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      zone.classList.add("drag-over");
+    });
+  });
+
+  zone.addEventListener("dragleave", (event) => {
+    event.preventDefault();
+    zone.classList.remove("drag-over");
+  });
+
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    zone.classList.remove("drag-over");
+  });
+
+  appWindow.onDragDropEvent((event) => {
+    if (event.payload.type === "over") {
+      zone.classList.add("drag-over");
+      return;
+    }
+
+    if (event.payload.type === "drop") {
+      zone.classList.remove("drag-over");
+
+      const paths = event.payload.paths || [];
+      if (!paths.length) return;
+
+      const filePath = paths[0];
+      const lower = filePath.toLowerCase();
+
+      const validStandard = lower.endsWith(".sim") || lower.endsWith(".package") || lower.endsWith(".sims3pack");
+      const validSave = lower.endsWith(".sims3") || lower.endsWith(".sims3.backup");
+      if ((state.inputMode === "save" && validSave) || (state.inputMode !== "save" && validStandard)) {
+        state.selectedFile = filePath;
+        clearResults(false);
+        render();
+      } else {
+        alert(state.inputMode === "save"
+          ? "Drop a .sims3 or .sims3.backup save folder."
+          : "Drop a .sim, .package or .sims3pack file.");
+      }
+
+      return;
+    }
+
+    if (event.payload.type === "leave") {
+      zone.classList.remove("drag-over");
+    }
+  });
+}
+
+async function setupProgressListener() {
+  await listen("verify-progress", (event) => {
+    state.verifyProgress = Number(event.payload.progress || 0);
+    if (event.payload.message) {
+      el.progressMessage.textContent = event.payload.message;
+    }
+    render();
+  });
+}
+
+async function setupZipProgressListener() {
+  await listen("zip-progress", (event) => {
+    state.zipProgress = Number(event.payload.progress || 0);
+    state.zipMessage = event.payload.message || "";
+    render();
+  });
+}
+
+function setupEvents() {
+  el.langToggleBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    state.isLangMenuOpen = !state.isLangMenuOpen;
+    state.isSims3PackOpen = false;
+    state.isContentFilterOpen = false;
+    render();
+  });
+
+  el.langMenuItems.forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setLang(button.dataset.lang);
+    });
+  });
+
+  el.pickSims3PackBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (el.pickSims3PackBtn.disabled) return;
+    state.isSims3PackOpen = !state.isSims3PackOpen;
+    state.isLangMenuOpen = false;
+    state.isContentFilterOpen = false;
+    render();
+  });
+
+  for (const [checkbox, key] of [
+    [el.sourceDownloads, "downloads"],
+    [el.sourceDCBackup, "dcbackup"],
+    [el.sourceDCCache, "dccache"],
+  ]) {
+    checkbox.addEventListener("click", (event) => event.stopPropagation());
+    checkbox.addEventListener("change", (event) => {
+      event.stopPropagation();
+      setSims3SourceEnabled(key, event.currentTarget.checked);
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    let changed = false;
+    if (state.isLangMenuOpen && !el.langDropdown?.contains(event.target)) {
+      state.isLangMenuOpen = false;
+      changed = true;
+    }
+    if (state.isSims3PackOpen && !el.sims3PackBlock?.contains(event.target)) {
+      state.isSims3PackOpen = false;
+      changed = true;
+    }
+    if (state.isContentFilterOpen && !el.contentFilterDropdown?.contains(event.target)) {
+      state.isContentFilterOpen = false;
+      changed = true;
+    }
+    if (changed) render();
+  });
+
+  if (el.contentFilterToggleBtn) {
+    el.contentFilterToggleBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.isContentFilterOpen = !state.isContentFilterOpen;
+      state.isLangMenuOpen = false;
+      state.isSims3PackOpen = false;
+      render();
+    });
+  }
+
+  if (el.searchInput) {
+    el.searchInput.addEventListener("input", (event) => {
+      state.search = event.currentTarget.value;
+      state.selectionAnchorId = null;
+      if (state.previewItem && !getVisibleFoundItems().some((item) => item.id === state.previewItem.id)) {
+        state.previewItem = null;
+      }
+      render();
+    });
+  }
+
+  el.modeStandardBtn.addEventListener("click", () => setInputMode("standard"));
+  el.modeSaveBtn.addEventListener("click", () => setInputMode("save"));
+  el.organizeByUsage.addEventListener("change", (event) => {
+    state.organizeByUsage = state.inputMode === "save" && event.currentTarget.checked;
+    render();
+  });
+  el.pickFileBtn.addEventListener("click", pickInputFile);
+  el.pickModsBtn.addEventListener("click", pickModsFolder);
+  el.verifyBtn.addEventListener("click", verify);
+  el.exportBtn.addEventListener("click", exportSelected);
+  el.zipBtn.addEventListener("click", zipSelected);
+  el.ccLinksBtn.addEventListener("click", openCcLinksPage);
+  el.clearBtn.addEventListener("click", () => clearResults(true));
+  el.ccLinksBackBtn.addEventListener("click", closeCcLinksPage);
+  el.ccLinksPickMasterBtn.addEventListener("click", pickCcLinksMaster);
+  el.ccLinksSaveMasterBtn?.addEventListener("click", saveCcCatalog);
+  el.ccLinksDestinationBtn.addEventListener("click", pickDestinationFolder);
+  el.ccLinksFilterButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      state.ccLinks.filter = button.dataset.ccFilter || "matched";
+      render();
+    });
+  });
+  el.ccLinksExportButtons.forEach((button) => {
+    button.addEventListener("click", () => exportCcLinks(button.dataset.format));
+  });
+
+  if (el.previewCard) {
+    el.previewCard.addEventListener("click", revealPreviewItem);
+    el.previewCard.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      revealPreviewItem();
+    });
+  }
+
+  if (el.selectAllBtn) {
+    el.selectAllBtn.addEventListener("click", () => {
+      closeMenus();
+      const selected = new Set(state.selectedItems);
+      for (const item of getVisibleFoundItems()) selected.add(item.id);
+      state.selectedItems = [...selected];
+      state.selectionAnchorId = null;
+      render();
+    });
+  }
+
+  if (el.selectNoneBtn) {
+    el.selectNoneBtn.addEventListener("click", () => {
+      closeMenus();
+      const visibleIds = new Set(getVisibleFoundItems().map((item) => item.id));
+      state.selectedItems = state.selectedItems.filter((id) => !visibleIds.has(id));
+      state.selectionAnchorId = null;
+      render();
+    });
+  }
+
+  bindDragAndDrop();
+}
+
+setupEvents();
+setupProgressListener();
+setupZipProgressListener();
+initializeSims3Sources();
+render();

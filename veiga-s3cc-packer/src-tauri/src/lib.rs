@@ -1,0 +1,22 @@
+mod cc_links;
+mod commands;
+mod merge_manifest;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::detect_sims3_sources,
+            commands::verify_ccs,
+            commands::export_ccs,
+            commands::zip_ccs,
+            commands::get_package_preview,
+            cc_links::match_cc_catalog,
+            cc_links::save_cc_catalog,
+            cc_links::export_cc_links
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

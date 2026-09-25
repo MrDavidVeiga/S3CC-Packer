@@ -1,0 +1,1924 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{create_dir_all, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use calamine::{open_workbook_auto, Reader};
+use csv::{ReaderBuilder, WriterBuilder};
+use rust_xlsxwriter::Workbook;
+use serde::{Deserialize, Serialize};
+use strsim::jaro_winkler;
+
+use crate::commands::FoundPackage;
+
+const POSSIBLE_MATCH_THRESHOLD: f64 = 0.90;
+
+#[derive(Debug, Clone)]
+struct CatalogEntry {
+    creator: String,
+    file_name: String,
+    url: String,
+    tumblr_handle: String,
+    normalized_name: String,
+    catalog_row: u32,
+}
+
+#[derive(Debug, Clone)]
+struct CatalogTarget {
+    id: String,
+    detected_name: String,
+    output_file_name: String,
+    aliases: Vec<String>,
+    used_by: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCandidate {
+    pub creator: String,
+    pub file_name: String,
+    pub url: String,
+    #[serde(default)]
+    pub tumblr_handle: String,
+    #[serde(default)]
+    pub catalog_row: Option<u32>,
+    pub score: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogMatchRow {
+    pub id: String,
+    pub detected_name: String,
+    pub output_file_name: String,
+    pub creator: String,
+    pub catalog_file_name: String,
+    pub url: String,
+    #[serde(default)]
+    pub tumblr_handle: String,
+    #[serde(default)]
+    pub catalog_row: Option<u32>,
+    pub status: String,
+    pub score: f64,
+    pub used_by: Vec<String>,
+    pub alternatives: Vec<CatalogCandidate>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogMatchPayload {
+    pub master_file: String,
+    pub items: Vec<FoundPackage>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogMatchResult {
+    pub rows: Vec<CatalogMatchRow>,
+    pub master_entries: usize,
+    pub matched: usize,
+    pub possible: usize,
+    pub missing: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogExportPayload {
+    pub destination_folder: String,
+    pub input_file: String,
+    pub format: String,
+    pub rows: Vec<CatalogMatchRow>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogExportResult {
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSavePayload {
+    pub master_file: String,
+    pub rows: Vec<CatalogMatchRow>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSaveResult {
+    pub path: String,
+    pub backup_path: String,
+    pub updated: usize,
+    pub added: usize,
+}
+
+fn normalize_header(value: &str) -> String {
+    value
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn strip_cc_extension(value: &str) -> String {
+    let trimmed = value.trim();
+    let lower = trimmed.to_lowercase();
+    for ext in [".sims3pack", ".package"] {
+        if lower.ends_with(ext) {
+            return trimmed[..trimmed.len() - ext.len()].to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn normalize_cc_name(value: &str) -> String {
+    strip_cc_extension(value)
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect()
+}
+
+fn detected_catalog_indices(headers: &[String]) -> Option<(usize, usize, usize, Option<usize>)> {
+    let normalized = headers
+        .iter()
+        .map(|h| normalize_header(h))
+        .collect::<Vec<_>>();
+
+    let find = |aliases: &[&str]| {
+        normalized
+            .iter()
+            .position(|header| aliases.iter().any(|alias| header == alias))
+    };
+
+    let creator = find(&[
+        "creator",
+        "creatorname",
+        "author",
+        "criador",
+        "autor",
+        "nomecriador",
+    ]);
+    let file_name = find(&[
+        "filename",
+        "file",
+        "item",
+        "itemname",
+        "name",
+        "nomearquivo",
+        "nomedoarquivo",
+        "nomeficheiro",
+        "nomedoficheiro",
+        "nomeitem",
+        "nomedoitem",
+    ]);
+    let url = find(&[
+        "url",
+        "link",
+        "source",
+        "sourceurl",
+        "downloadurl",
+        "downloadlink",
+        "origem",
+    ]);
+    let tumblr_handle = find(&[
+        "tumblr",
+        "tumblrhandle",
+        "tumblrusername",
+        "tumblruser",
+        "tumblrname",
+        "tumblraccount",
+        "tumblrcreator",
+    ]);
+
+    match (creator, file_name, url) {
+        (Some(c), Some(f), Some(u)) => Some((c, f, u, tumblr_handle)),
+        _ => None,
+    }
+}
+
+fn catalog_indices(headers: &[String]) -> (usize, usize, usize, Option<usize>) {
+    detected_catalog_indices(headers).unwrap_or((0, 1, 2, None))
+}
+
+fn entries_from_rows_with_offset(
+    rows: Vec<Vec<String>>,
+    row_offset: u32,
+) -> Result<Vec<CatalogEntry>, String> {
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .filter(|(_, row)| row.iter().any(|cell| !cell.trim().is_empty()))
+        .collect::<Vec<_>>();
+
+    if rows.is_empty() {
+        return Err("The catalog is empty.".to_string());
+    }
+
+    let first_row = rows
+        .first()
+        .map(|(_, row)| row.clone())
+        .ok_or_else(|| "The catalog is empty.".to_string())?;
+    if first_row.len() < 3 {
+        return Err(
+            "The catalog needs at least three columns: Creator, File Name and URL.".to_string(),
+        );
+    }
+
+    let detected_headers = detected_catalog_indices(&first_row);
+    let (creator_idx, file_idx, url_idx, tumblr_idx) = catalog_indices(&first_row);
+    let data_start = if detected_headers.is_some() { 1 } else { 0 };
+    let required_max = creator_idx.max(file_idx).max(url_idx);
+
+    let mut entries = Vec::new();
+    for (relative_row, row) in rows.into_iter().skip(data_start) {
+        if row.len() <= required_max {
+            continue;
+        }
+        let file_name = row[file_idx].trim().to_string();
+        if file_name.is_empty() {
+            continue;
+        }
+        let normalized_name = normalize_cc_name(&file_name);
+        if normalized_name.is_empty() {
+            continue;
+        }
+        entries.push(CatalogEntry {
+            creator: row[creator_idx].trim().to_string(),
+            file_name,
+            url: row[url_idx].trim().to_string(),
+            tumblr_handle: tumblr_idx
+                .and_then(|index| row.get(index))
+                .map(|value| value.trim().trim_start_matches('@').to_string())
+                .unwrap_or_default(),
+            normalized_name,
+            catalog_row: row_offset + relative_row as u32 + 1,
+        });
+    }
+
+    if entries.is_empty() {
+        return Err("No usable catalog entries were found.".to_string());
+    }
+
+    Ok(entries)
+}
+
+fn entries_from_rows(rows: Vec<Vec<String>>) -> Result<Vec<CatalogEntry>, String> {
+    entries_from_rows_with_offset(rows, 0)
+}
+
+fn read_csv_catalog(path: &Path) -> Result<Vec<CatalogEntry>, String> {
+    let sample = std::fs::read(path).map_err(|e| format!("Could not open CSV catalog: {e}"))?;
+    let delimiter = detect_csv_delimiter_from_bytes(&sample);
+
+    let mut reader = ReaderBuilder::new()
+        .delimiter(delimiter)
+        .flexible(true)
+        .has_headers(false)
+        .from_reader(sample.as_slice());
+
+    let rows = reader
+        .records()
+        .map(|record| {
+            record
+                .map(|record| record.iter().map(str::to_string).collect::<Vec<_>>())
+                .map_err(|e| format!("Could not read CSV row: {e}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    entries_from_rows(rows)
+}
+
+fn read_workbook_catalog(path: &Path) -> Result<Vec<CatalogEntry>, String> {
+    let mut workbook =
+        open_workbook_auto(path).map_err(|e| format!("Could not open spreadsheet: {e}"))?;
+    let range = workbook
+        .worksheet_range_at(0)
+        .ok_or_else(|| "The spreadsheet does not contain a worksheet.".to_string())?
+        .map_err(|e| format!("Could not read the first worksheet: {e}"))?;
+
+    let row_offset = range.start().map(|(row, _)| row).unwrap_or(0);
+    let rows = range
+        .rows()
+        .map(|row| row.iter().map(|cell| cell.to_string()).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    entries_from_rows_with_offset(rows, row_offset)
+}
+
+fn read_catalog(path: &Path) -> Result<Vec<CatalogEntry>, String> {
+    if !path.is_file() {
+        return Err("Master catalog file not found.".to_string());
+    }
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match extension.as_str() {
+        "csv" => read_csv_catalog(path),
+        "xlsx" | "xls" | "xlsb" | "ods" => read_workbook_catalog(path),
+        _ => Err("Unsupported catalog format. Use CSV, XLSX, XLS, XLSB or ODS.".to_string()),
+    }
+}
+
+fn used_by_label(item: &FoundPackage) -> Option<String> {
+    if !item.details.contains("Usage:") {
+        return None;
+    }
+
+    let rel = item
+        .output_rel_dir
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let rel = rel.strip_prefix("Packages/").unwrap_or(&rel);
+    let parts = rel
+        .split('/')
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>();
+
+    if parts.is_empty() {
+        return None;
+    }
+
+    if parts[0].eq_ignore_ascii_case("NPC") && parts.len() >= 2 {
+        return Some(format!("NPC / {}", parts[1]));
+    }
+    if parts[0].starts_with("Household ") && parts.len() >= 2 {
+        return Some(format!("{} / {}", parts[0], parts[1]));
+    }
+    if matches!(parts[0], "Community Lots" | "Residential Lots") && parts.len() >= 2 {
+        return Some(format!("{} / {}", parts[0], parts[1]));
+    }
+
+    Some(parts[0].to_string())
+}
+
+fn target_aliases(item: &FoundPackage) -> Vec<String> {
+    let mut aliases = vec![
+        item.output_file_name.clone(),
+        item.name.clone(),
+        Path::new(&item.path)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    ];
+    aliases.retain(|alias| !alias.trim().is_empty());
+
+    let mut seen = HashSet::new();
+    aliases.retain(|alias| seen.insert(normalize_cc_name(alias)));
+    aliases
+}
+
+fn catalog_targets(items: &[FoundPackage]) -> Vec<CatalogTarget> {
+    let mut targets: BTreeMap<String, CatalogTarget> = BTreeMap::new();
+
+    for item in items {
+        let normalized_output = normalize_cc_name(&item.output_file_name);
+        let key = format!(
+            "{}|{}",
+            item.container_path.to_lowercase(),
+            if normalized_output.is_empty() {
+                normalize_cc_name(&item.name)
+            } else {
+                normalized_output
+            }
+        );
+
+        let usage = used_by_label(item);
+        let target = targets.entry(key).or_insert_with(|| CatalogTarget {
+            id: item.id.clone(),
+            detected_name: if item.name.trim().is_empty() {
+                item.output_file_name.clone()
+            } else {
+                item.name.clone()
+            },
+            output_file_name: item.output_file_name.clone(),
+            aliases: target_aliases(item),
+            used_by: Vec::new(),
+        });
+
+        for alias in target_aliases(item) {
+            if !target
+                .aliases
+                .iter()
+                .any(|existing| normalize_cc_name(existing) == normalize_cc_name(&alias))
+            {
+                target.aliases.push(alias);
+            }
+        }
+        if let Some(usage) = usage {
+            if !target.used_by.iter().any(|existing| existing == &usage) {
+                target.used_by.push(usage);
+            }
+        }
+    }
+
+    targets
+        .into_values()
+        .map(|mut target| {
+            target.used_by.sort_by_key(|value| value.to_lowercase());
+            target
+        })
+        .collect()
+}
+
+fn unique_candidates(candidates: Vec<CatalogCandidate>) -> Vec<CatalogCandidate> {
+    let mut out: Vec<CatalogCandidate> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for candidate in candidates {
+        let key = format!(
+            "{}|{}|{}",
+            candidate.creator.to_lowercase(),
+            normalize_cc_name(&candidate.file_name),
+            candidate.url.to_lowercase()
+        );
+        if let Some(index) = seen.get(&key).copied() {
+            if out[index].tumblr_handle.trim().is_empty()
+                && !candidate.tumblr_handle.trim().is_empty()
+            {
+                out[index].tumblr_handle = candidate.tumblr_handle;
+            }
+        } else {
+            seen.insert(key, out.len());
+            out.push(candidate);
+        }
+    }
+    out
+}
+
+fn catalog_name_similarity(alias: &str, entry: &CatalogEntry) -> f64 {
+    let mut score = jaro_winkler(alias, &entry.normalized_name);
+    let creator = normalize_cc_name(&entry.creator);
+
+    // A common personal-library convention is to prefix a creator name to the
+    // original filename. Treat that as a strong *possible* match, never as an
+    // automatic exact match.
+    if !creator.is_empty() {
+        if let Some(stripped) = alias.strip_prefix(&creator) {
+            if stripped.len() >= 4 {
+                score = score.max(jaro_winkler(stripped, &entry.normalized_name));
+            }
+        }
+    }
+
+    let (shorter, longer) = if alias.len() <= entry.normalized_name.len() {
+        (alias, entry.normalized_name.as_str())
+    } else {
+        (entry.normalized_name.as_str(), alias)
+    };
+    if shorter.len() >= 6
+        && longer.contains(shorter)
+        && (shorter.len() as f64 / longer.len() as f64) >= 0.65
+    {
+        score = score.max(0.96);
+    }
+
+    score
+}
+
+fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatchRow {
+    let alias_norms = target
+        .aliases
+        .iter()
+        .map(|alias| normalize_cc_name(alias))
+        .filter(|alias| !alias.is_empty())
+        .collect::<HashSet<_>>();
+
+    let mut exact = entries
+        .iter()
+        .filter(|entry| alias_norms.contains(&entry.normalized_name))
+        .map(|entry| CatalogCandidate {
+            creator: entry.creator.clone(),
+            file_name: entry.file_name.clone(),
+            url: entry.url.clone(),
+            tumblr_handle: entry.tumblr_handle.clone(),
+            catalog_row: Some(entry.catalog_row),
+            score: 1.0,
+        })
+        .collect::<Vec<_>>();
+    exact = unique_candidates(exact);
+
+    if exact.len() == 1 {
+        let candidate = exact.remove(0);
+        return CatalogMatchRow {
+            id: target.id.clone(),
+            detected_name: target.detected_name.clone(),
+            output_file_name: target.output_file_name.clone(),
+            creator: candidate.creator.clone(),
+            catalog_file_name: candidate.file_name.clone(),
+            url: candidate.url.clone(),
+            tumblr_handle: candidate.tumblr_handle.clone(),
+            catalog_row: candidate.catalog_row,
+            status: "matched".to_string(),
+            score: 1.0,
+            used_by: target.used_by.clone(),
+            alternatives: vec![candidate],
+        };
+    }
+
+    if exact.len() > 1 {
+        let first = exact[0].clone();
+        return CatalogMatchRow {
+            id: target.id.clone(),
+            detected_name: target.detected_name.clone(),
+            output_file_name: target.output_file_name.clone(),
+            creator: first.creator.clone(),
+            catalog_file_name: first.file_name.clone(),
+            url: first.url.clone(),
+            tumblr_handle: first.tumblr_handle.clone(),
+            catalog_row: first.catalog_row,
+            status: "possible".to_string(),
+            score: 1.0,
+            used_by: target.used_by.clone(),
+            alternatives: exact,
+        };
+    }
+
+    let mut possible = Vec::new();
+    for entry in entries {
+        if entry.normalized_name.len() < 4 {
+            continue;
+        }
+        let score = alias_norms
+            .iter()
+            .filter(|alias| alias.len() >= 4)
+            .map(|alias| catalog_name_similarity(alias, entry))
+            .fold(0.0_f64, f64::max);
+
+        if score >= POSSIBLE_MATCH_THRESHOLD {
+            possible.push(CatalogCandidate {
+                creator: entry.creator.clone(),
+                file_name: entry.file_name.clone(),
+                url: entry.url.clone(),
+                tumblr_handle: entry.tumblr_handle.clone(),
+                catalog_row: Some(entry.catalog_row),
+                score,
+            });
+        }
+    }
+    possible.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.creator.to_lowercase().cmp(&b.creator.to_lowercase()))
+            .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
+    });
+    possible = unique_candidates(possible);
+    possible.truncate(5);
+
+    if let Some(first) = possible.first().cloned() {
+        CatalogMatchRow {
+            id: target.id.clone(),
+            detected_name: target.detected_name.clone(),
+            output_file_name: target.output_file_name.clone(),
+            creator: first.creator.clone(),
+            catalog_file_name: first.file_name.clone(),
+            url: first.url.clone(),
+            tumblr_handle: first.tumblr_handle.clone(),
+            catalog_row: first.catalog_row,
+            status: "possible".to_string(),
+            score: first.score,
+            used_by: target.used_by.clone(),
+            alternatives: possible,
+        }
+    } else {
+        CatalogMatchRow {
+            id: target.id.clone(),
+            detected_name: target.detected_name.clone(),
+            output_file_name: target.output_file_name.clone(),
+            creator: String::new(),
+            catalog_file_name: strip_cc_extension(&target.output_file_name),
+            url: String::new(),
+            tumblr_handle: String::new(),
+            catalog_row: None,
+            status: "missing".to_string(),
+            score: 0.0,
+            used_by: target.used_by.clone(),
+            alternatives: Vec::new(),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn match_cc_catalog(payload: CatalogMatchPayload) -> Result<CatalogMatchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let entries = read_catalog(Path::new(&payload.master_file))?;
+        let mut rows = catalog_targets(&payload.items)
+            .iter()
+            .map(|target| match_target(target, &entries))
+            .collect::<Vec<_>>();
+
+        rows.sort_by(|a, b| {
+            a.creator
+                .to_lowercase()
+                .cmp(&b.creator.to_lowercase())
+                .then_with(|| {
+                    a.detected_name
+                        .to_lowercase()
+                        .cmp(&b.detected_name.to_lowercase())
+                })
+        });
+
+        let matched = rows.iter().filter(|row| row.status == "matched").count();
+        let possible = rows.iter().filter(|row| row.status == "possible").count();
+        let missing = rows.iter().filter(|row| row.status == "missing").count();
+
+        Ok(CatalogMatchResult {
+            rows,
+            master_entries: entries.len(),
+            matched,
+            possible,
+            missing,
+        })
+    })
+    .await
+    .map_err(|e| format!("Catalog matching task failed: {e}"))?
+}
+
+fn catalog_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn is_writable_catalog(path: &Path) -> bool {
+    matches!(catalog_extension(path).as_str(), "csv" | "xlsx")
+}
+
+fn catalog_backup_path(path: &Path) -> Result<PathBuf, String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path
+        .file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "catalog".to_string());
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let file_name = if extension.is_empty() {
+        format!("{stem}.backup-{stamp}")
+    } else {
+        format!("{stem}.backup-{stamp}.{extension}")
+    };
+    Ok(parent.join(file_name))
+}
+
+fn create_catalog_backup(path: &Path) -> Result<PathBuf, String> {
+    let backup = catalog_backup_path(path)?;
+    std::fs::copy(path, &backup).map_err(|e| {
+        format!(
+            "Could not create catalog backup '{}' from '{}': {}",
+            backup.display(),
+            path.display(),
+            e
+        )
+    })?;
+    Ok(backup)
+}
+
+fn detect_csv_delimiter_from_bytes(bytes: &[u8]) -> u8 {
+    let sample_text = String::from_utf8_lossy(bytes);
+    let first_line = sample_text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("");
+    [
+        (b',', first_line.matches(',').count()),
+        (b';', first_line.matches(';').count()),
+        (b'\t', first_line.matches('\t').count()),
+    ]
+    .into_iter()
+    .max_by_key(|(_, count)| *count)
+    .map(|(delimiter, _)| delimiter)
+    .unwrap_or(b',')
+}
+
+fn editable_catalog_rows(rows: &[CatalogMatchRow]) -> Vec<&CatalogMatchRow> {
+    rows.iter()
+        .filter(|row| row.status == "matched" && !row.catalog_file_name.trim().is_empty())
+        .collect()
+}
+
+fn find_existing_csv_row(
+    rows: &[Vec<String>],
+    file_idx: usize,
+    row: &CatalogMatchRow,
+) -> Option<usize> {
+    if let Some(catalog_row) = row.catalog_row {
+        let index = catalog_row.saturating_sub(1) as usize;
+        if index < rows.len() {
+            return Some(index);
+        }
+    }
+    let wanted = normalize_cc_name(&row.catalog_file_name);
+    if wanted.is_empty() {
+        return None;
+    }
+    rows.iter().position(|cells| {
+        cells
+            .get(file_idx)
+            .map(|value| normalize_cc_name(value) == wanted)
+            .unwrap_or(false)
+    })
+}
+
+fn ensure_len(row: &mut Vec<String>, len: usize) {
+    if row.len() < len {
+        row.resize(len, String::new());
+    }
+}
+
+fn save_csv_catalog(
+    path: &Path,
+    rows_to_save: &[&CatalogMatchRow],
+) -> Result<(usize, usize), String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Could not open CSV catalog for editing: {e}"))?;
+    let delimiter = detect_csv_delimiter_from_bytes(&bytes);
+    let mut reader = ReaderBuilder::new()
+        .delimiter(delimiter)
+        .flexible(true)
+        .has_headers(false)
+        .from_reader(bytes.as_slice());
+    let mut rows = reader
+        .records()
+        .map(|record| {
+            record
+                .map(|record| record.iter().map(str::to_string).collect::<Vec<_>>())
+                .map_err(|e| format!("Could not read CSV row: {e}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let first_nonempty = rows
+        .iter()
+        .position(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .ok_or_else(|| "The catalog is empty.".to_string())?;
+    let headers = rows[first_nonempty].clone();
+    let detected = detected_catalog_indices(&headers);
+    let (creator_idx, file_idx, url_idx, mut tumblr_idx) = catalog_indices(&headers);
+    let has_headers = detected.is_some();
+
+    if tumblr_idx.is_none()
+        && rows_to_save
+            .iter()
+            .any(|row| !row.tumblr_handle.trim().is_empty())
+    {
+        if !has_headers {
+            return Err(
+                "Tumblr Handle cannot be added safely to a headerless CSV catalog.".to_string(),
+            );
+        }
+        let new_idx = rows[first_nonempty].len();
+        ensure_len(&mut rows[first_nonempty], new_idx + 1);
+        rows[first_nonempty][new_idx] = "Tumblr Handle".to_string();
+        tumblr_idx = Some(new_idx);
+    }
+
+    let required_len = 1 + creator_idx
+        .max(file_idx)
+        .max(url_idx)
+        .max(tumblr_idx.unwrap_or(0));
+    let mut updated = 0usize;
+    let mut added = 0usize;
+
+    for row in rows_to_save {
+        if let Some(index) = find_existing_csv_row(&rows, file_idx, row) {
+            ensure_len(&mut rows[index], required_len);
+            rows[index][creator_idx] = row.creator.trim().to_string();
+            rows[index][file_idx] = row.catalog_file_name.trim().to_string();
+            rows[index][url_idx] = row.url.trim().to_string();
+            if let Some(tumblr_col) = tumblr_idx {
+                rows[index][tumblr_col] =
+                    row.tumblr_handle.trim().trim_start_matches('@').to_string();
+            }
+            updated += 1;
+        } else {
+            let mut new_row = vec![String::new(); required_len];
+            new_row[creator_idx] = row.creator.trim().to_string();
+            new_row[file_idx] = row.catalog_file_name.trim().to_string();
+            new_row[url_idx] = row.url.trim().to_string();
+            if let Some(tumblr_col) = tumblr_idx {
+                new_row[tumblr_col] = row.tumblr_handle.trim().trim_start_matches('@').to_string();
+            }
+            rows.push(new_row);
+            added += 1;
+        }
+    }
+
+    let temp = path.with_extension(format!(
+        "{}.veiga-tmp",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("csv")
+    ));
+    {
+        let mut writer = WriterBuilder::new()
+            .delimiter(delimiter)
+            .from_path(&temp)
+            .map_err(|e| format!("Could not create temporary CSV catalog: {e}"))?;
+        for row in &rows {
+            writer
+                .write_record(row)
+                .map_err(|e| format!("Could not write CSV row: {e}"))?;
+        }
+        writer
+            .flush()
+            .map_err(|e| format!("Could not flush CSV catalog: {e}"))?;
+    }
+
+    read_csv_catalog(&temp).map_err(|e| format!("Temporary CSV validation failed: {e}"))?;
+
+    std::fs::copy(&temp, path)
+        .map_err(|e| format!("Could not replace CSV catalog '{}': {e}", path.display()))?;
+    let _ = std::fs::remove_file(&temp);
+    Ok((updated, added))
+}
+
+fn read_first_workbook_layout(
+    path: &Path,
+) -> Result<
+    (
+        Vec<Vec<String>>,
+        u32,
+        u32,
+        usize,
+        (usize, usize, usize, Option<usize>),
+        bool,
+    ),
+    String,
+> {
+    let mut workbook =
+        open_workbook_auto(path).map_err(|e| format!("Could not open spreadsheet: {e}"))?;
+    let range = workbook
+        .worksheet_range_at(0)
+        .ok_or_else(|| "The spreadsheet does not contain a worksheet.".to_string())?
+        .map_err(|e| format!("Could not read the first worksheet: {e}"))?;
+    let (start_row, start_col) = range.start().unwrap_or((0, 0));
+    let rows = range
+        .rows()
+        .map(|row| row.iter().map(|cell| cell.to_string()).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let first_nonempty = rows
+        .iter()
+        .position(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .ok_or_else(|| "The catalog is empty.".to_string())?;
+    let headers = rows[first_nonempty].clone();
+    let detected = detected_catalog_indices(&headers);
+    let indices = catalog_indices(&headers);
+    Ok((
+        rows,
+        start_row,
+        start_col,
+        first_nonempty,
+        indices,
+        detected.is_some(),
+    ))
+}
+
+fn find_existing_xlsx_row(
+    rows: &[Vec<String>],
+    start_row: u32,
+    file_idx: usize,
+    row: &CatalogMatchRow,
+) -> Option<u32> {
+    if let Some(catalog_row) = row.catalog_row {
+        return Some(catalog_row);
+    }
+    let wanted = normalize_cc_name(&row.catalog_file_name);
+    if wanted.is_empty() {
+        return None;
+    }
+    rows.iter()
+        .position(|cells| {
+            cells
+                .get(file_idx)
+                .map(|value| normalize_cc_name(value) == wanted)
+                .unwrap_or(false)
+        })
+        .map(|relative| start_row + relative as u32 + 1)
+}
+
+fn save_xlsx_catalog(
+    path: &Path,
+    rows_to_save: &[&CatalogMatchRow],
+) -> Result<(usize, usize), String> {
+    let (
+        rows,
+        start_row,
+        start_col,
+        first_nonempty,
+        (creator_idx, file_idx, url_idx, mut tumblr_idx),
+        has_headers,
+    ) = read_first_workbook_layout(path)?;
+
+    let mut book = umya_spreadsheet::reader::xlsx::read(path)
+        .map_err(|e| format!("Could not open XLSX catalog for editing: {e:?}"))?;
+    let sheet = book
+        .get_sheet_mut(&0)
+        .ok_or_else(|| "The XLSX catalog does not contain a worksheet.".to_string())?;
+
+    if tumblr_idx.is_none()
+        && rows_to_save
+            .iter()
+            .any(|row| !row.tumblr_handle.trim().is_empty())
+    {
+        if !has_headers {
+            return Err(
+                "Tumblr Handle cannot be added safely to a headerless XLSX catalog.".to_string(),
+            );
+        }
+        let new_idx = rows[first_nonempty].len();
+        let header_row = start_row + first_nonempty as u32 + 1;
+        let column = start_col + new_idx as u32 + 1;
+        sheet
+            .get_cell_mut((column, header_row))
+            .set_value("Tumblr Handle");
+        tumblr_idx = Some(new_idx);
+    }
+
+    let creator_col = start_col + creator_idx as u32 + 1;
+    let file_col = start_col + file_idx as u32 + 1;
+    let url_col = start_col + url_idx as u32 + 1;
+    let tumblr_col = tumblr_idx.map(|index| start_col + index as u32 + 1);
+    let mut next_row = start_row
+        .saturating_add(rows.len() as u32)
+        .saturating_add(1);
+    let mut updated = 0usize;
+    let mut added = 0usize;
+
+    for row in rows_to_save {
+        let target_row =
+            if let Some(existing) = find_existing_xlsx_row(&rows, start_row, file_idx, row) {
+                updated += 1;
+                existing
+            } else {
+                let new_row = next_row;
+                next_row = next_row.saturating_add(1);
+                added += 1;
+                new_row
+            };
+        sheet
+            .get_cell_mut((creator_col, target_row))
+            .set_value(row.creator.trim());
+        sheet
+            .get_cell_mut((file_col, target_row))
+            .set_value(row.catalog_file_name.trim());
+        sheet
+            .get_cell_mut((url_col, target_row))
+            .set_value(row.url.trim());
+        if let Some(column) = tumblr_col {
+            sheet
+                .get_cell_mut((column, target_row))
+                .set_value(row.tumblr_handle.trim().trim_start_matches('@'));
+        }
+    }
+
+    let temp = path.with_extension("xlsx.veiga-tmp");
+    umya_spreadsheet::writer::xlsx::write(&book, &temp)
+        .map_err(|e| format!("Could not write temporary XLSX catalog: {e:?}"))?;
+
+    read_workbook_catalog(&temp).map_err(|e| format!("Temporary XLSX validation failed: {e}"))?;
+
+    std::fs::copy(&temp, path)
+        .map_err(|e| format!("Could not replace XLSX catalog '{}': {e}", path.display()))?;
+    let _ = std::fs::remove_file(&temp);
+    Ok((updated, added))
+}
+
+#[tauri::command]
+pub async fn save_cc_catalog(payload: CatalogSavePayload) -> Result<CatalogSaveResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&payload.master_file);
+        if !path.is_file() {
+            return Err("Master catalog file not found.".to_string());
+        }
+        if !is_writable_catalog(&path) {
+            return Err("Only CSV and XLSX master catalogs can be edited. XLS, XLSB and ODS remain read-only.".to_string());
+        }
+
+        let rows_to_save = editable_catalog_rows(&payload.rows);
+        if rows_to_save.is_empty() {
+            return Err("There are no confirmed catalog rows to save.".to_string());
+        }
+
+        let backup = create_catalog_backup(&path)?;
+        let result = match catalog_extension(&path).as_str() {
+            "csv" => save_csv_catalog(&path, &rows_to_save),
+            "xlsx" => save_xlsx_catalog(&path, &rows_to_save),
+            _ => unreachable!(),
+        };
+
+        match result {
+            Ok((updated, added)) => Ok(CatalogSaveResult {
+                path: path.display().to_string(),
+                backup_path: backup.display().to_string(),
+                updated,
+                added,
+            }),
+            Err(error) => {
+                let _ = std::fs::copy(&backup, &path);
+                Err(format!("{error}\nThe original catalog was restored from backup."))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Catalog save task failed: {e}"))?
+}
+
+fn safe_output_base(input_file: &str) -> String {
+    let raw = Path::new(input_file)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "CC Links".to_string());
+
+    let lower = raw.to_lowercase();
+    let trimmed = if lower.ends_with(".sims3.backup") {
+        raw[..raw.len() - ".sims3.backup".len()].to_string()
+    } else if lower.ends_with(".sims3") {
+        raw[..raw.len() - ".sims3".len()].to_string()
+    } else {
+        Path::new(&raw)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or(raw)
+    };
+
+    let clean = trimmed
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    if clean.trim().is_empty() {
+        "CC Links".to_string()
+    } else {
+        clean
+    }
+}
+
+fn sorted_export_rows(rows: &[CatalogMatchRow]) -> Vec<CatalogMatchRow> {
+    let mut rows = rows.to_vec();
+    rows.sort_by(|a, b| {
+        a.creator
+            .to_lowercase()
+            .cmp(&b.creator.to_lowercase())
+            .then_with(|| {
+                let a_name = if a.catalog_file_name.trim().is_empty() {
+                    &a.detected_name
+                } else {
+                    &a.catalog_file_name
+                };
+                let b_name = if b.catalog_file_name.trim().is_empty() {
+                    &b.detected_name
+                } else {
+                    &b.catalog_file_name
+                };
+                a_name.to_lowercase().cmp(&b_name.to_lowercase())
+            })
+    });
+    rows
+}
+
+fn write_csv(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut writer = WriterBuilder::new()
+        .from_path(path)
+        .map_err(|e| format!("Could not create CSV: {e}"))?;
+    writer
+        .write_record([
+            "Creator",
+            "File Name",
+            "URL",
+            "Tumblr Handle",
+            "Used By",
+            "Status",
+        ])
+        .map_err(|e| e.to_string())?;
+    for row in sorted_export_rows(rows) {
+        let file_name = if row.catalog_file_name.trim().is_empty() {
+            row.detected_name
+        } else {
+            row.catalog_file_name
+        };
+        writer
+            .write_record([
+                row.creator,
+                file_name,
+                row.url,
+                row.tumblr_handle,
+                row.used_by.join("; "),
+                row.status,
+            ])
+            .map_err(|e| e.to_string())?;
+    }
+    writer.flush().map_err(|e| e.to_string())
+}
+
+fn write_xlsx(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut workbook = Workbook::new();
+    let worksheet = workbook.add_worksheet();
+    for (col, header) in [
+        "Creator",
+        "File Name",
+        "URL",
+        "Tumblr Handle",
+        "Used By",
+        "Status",
+    ]
+    .iter()
+    .enumerate()
+    {
+        worksheet
+            .write_string(0, col as u16, *header)
+            .map_err(|e| e.to_string())?;
+    }
+
+    for (index, row) in sorted_export_rows(rows).iter().enumerate() {
+        let line = (index + 1) as u32;
+        let file_name = if row.catalog_file_name.trim().is_empty() {
+            &row.detected_name
+        } else {
+            &row.catalog_file_name
+        };
+        worksheet
+            .write_string(line, 0, &row.creator)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(line, 1, file_name)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(line, 2, &row.url)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(line, 3, &row.tumblr_handle)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(line, 4, row.used_by.join("; "))
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(line, 5, &row.status)
+            .map_err(|e| e.to_string())?;
+    }
+
+    worksheet
+        .set_column_width(0, 22)
+        .map_err(|e| e.to_string())?;
+    worksheet
+        .set_column_width(1, 48)
+        .map_err(|e| e.to_string())?;
+    worksheet
+        .set_column_width(2, 60)
+        .map_err(|e| e.to_string())?;
+    worksheet
+        .set_column_width(3, 24)
+        .map_err(|e| e.to_string())?;
+    worksheet
+        .set_column_width(4, 36)
+        .map_err(|e| e.to_string())?;
+    worksheet
+        .set_column_width(5, 14)
+        .map_err(|e| e.to_string())?;
+    workbook.save(path).map_err(|e| e.to_string())
+}
+
+fn grouped_link_rows(rows: &[CatalogMatchRow]) -> BTreeMap<(String, String), Vec<String>> {
+    let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for row in sorted_export_rows(rows) {
+        let file_name = if row.catalog_file_name.trim().is_empty() {
+            row.detected_name.clone()
+        } else {
+            row.catalog_file_name.clone()
+        };
+        groups
+            .entry((row.creator.clone(), row.url.clone()))
+            .or_default()
+            .push(file_name);
+    }
+    groups
+}
+
+fn write_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    let missing = rows
+        .iter()
+        .filter(|row| row.url.trim().is_empty())
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        writeln!(file, "FILES NEEDING IDENTIFICATION").map_err(|e| e.to_string())?;
+        for row in missing {
+            writeln!(file, "- {}", row.detected_name).map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+
+    for ((creator, url), items) in grouped_link_rows(rows) {
+        writeln!(
+            file,
+            "{}",
+            if creator.trim().is_empty() {
+                "Unknown creator"
+            } else {
+                &creator
+            }
+        )
+        .map_err(|e| e.to_string())?;
+        for item in items {
+            writeln!(file, "- {item}").map_err(|e| e.to_string())?;
+        }
+        if !url.trim().is_empty() {
+            writeln!(file, "{url}").map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn normalized_tumblr_mention(row: &CatalogMatchRow) -> String {
+    let handle = row.tumblr_handle.trim().trim_start_matches('@');
+    if !handle.is_empty() {
+        format!("@{handle}")
+    } else if !row.creator.trim().is_empty() {
+        row.creator.trim().to_string()
+    } else {
+        "Unknown creator".to_string()
+    }
+}
+
+fn export_item_name(row: &CatalogMatchRow) -> &str {
+    if row.catalog_file_name.trim().is_empty() {
+        &row.detected_name
+    } else {
+        &row.catalog_file_name
+    }
+}
+
+fn grouped_tumblr_rows(
+    rows: &[CatalogMatchRow],
+) -> BTreeMap<(String, String), (String, Vec<String>)> {
+    let mut groups: BTreeMap<(String, String), (String, Vec<String>)> = BTreeMap::new();
+    for row in sorted_export_rows(rows) {
+        let key = (row.creator.clone(), row.url.clone());
+        let entry = groups
+            .entry(key)
+            .or_insert_with(|| (String::new(), Vec::new()));
+        if entry.0.trim().is_empty() && !row.tumblr_handle.trim().is_empty() {
+            entry.0 = row.tumblr_handle.clone();
+        }
+        entry.1.push(export_item_name(&row).to_string());
+    }
+    groups
+}
+
+fn write_tumblr_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for ((creator, url), (tumblr_handle, items)) in grouped_tumblr_rows(rows) {
+        let mention = if !tumblr_handle.trim().is_empty() {
+            format!("@{}", tumblr_handle.trim().trim_start_matches('@'))
+        } else if !creator.trim().is_empty() {
+            creator.trim().to_string()
+        } else {
+            "Unknown creator".to_string()
+        };
+        let mention = html_escape(&mention);
+        for item in items {
+            writeln!(file, "<b>{mention}</b> {}", html_escape(&item)).map_err(|e| e.to_string())?;
+        }
+        if let Some(url) = browser_url(&url) {
+            writeln!(file, "<a href=\"{}\">download</a>", html_escape(&url))
+                .map_err(|e| e.to_string())?;
+        } else if !url.trim().is_empty() {
+            writeln!(file, "{}", url.trim()).map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_mts_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for ((creator, url), items) in grouped_link_rows(rows) {
+        let creator = if creator.trim().is_empty() {
+            "Unknown creator"
+        } else {
+            creator.trim()
+        };
+        for item in items {
+            writeln!(file, "[b]{creator}[/b] {item}").map_err(|e| e.to_string())?;
+        }
+        if !url.trim().is_empty() {
+            writeln!(file, "{}", url.trim()).map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_simblr_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for ((creator, url), items) in grouped_link_rows(rows) {
+        let creator = if creator.trim().is_empty() {
+            "Unknown creator"
+        } else {
+            creator.trim()
+        };
+        for item in items {
+            writeln!(file, "**{creator}** {item}").map_err(|e| e.to_string())?;
+        }
+        if !url.trim().is_empty() {
+            writeln!(file, "{}", url.trim()).map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_blogspot_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for ((creator, url), items) in grouped_link_rows(rows) {
+        let creator = if creator.trim().is_empty() {
+            "Unknown creator".to_string()
+        } else {
+            creator
+        };
+
+        writeln!(file, "<p>").map_err(|e| e.to_string())?;
+        for item in items {
+            writeln!(
+                file,
+                "<b>{}</b> {}<br>",
+                html_escape(&creator),
+                html_escape(&item)
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if let Some(url) = browser_url(&url) {
+            writeln!(file, "<a href=\"{}\">download</a>", html_escape(&url))
+                .map_err(|e| e.to_string())?;
+        } else if !url.trim().is_empty() {
+            writeln!(file, "{}", html_escape(url.trim())).map_err(|e| e.to_string())?;
+        }
+        writeln!(file, "</p>").map_err(|e| e.to_string())?;
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_markdown(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    let missing = rows
+        .iter()
+        .filter(|row| row.url.trim().is_empty())
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        writeln!(file, "## Missing links\n").map_err(|e| e.to_string())?;
+        for row in missing {
+            writeln!(file, "- {}", row.detected_name).map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+
+    for ((creator, url), items) in grouped_link_rows(rows) {
+        writeln!(
+            file,
+            "## {}\n",
+            if creator.trim().is_empty() {
+                "Unknown creator"
+            } else {
+                &creator
+            }
+        )
+        .map_err(|e| e.to_string())?;
+        for item in items {
+            writeln!(file, "- {item}").map_err(|e| e.to_string())?;
+        }
+        if !url.trim().is_empty() {
+            writeln!(file, "\n<{url}>").map_err(|e| e.to_string())?;
+        }
+        writeln!(file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn browser_url(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.starts_with("https://") || value.starts_with("http://") {
+        Some(value.to_string())
+    } else if value.to_lowercase().starts_with("www.") {
+        Some(format!("https://{value}"))
+    } else {
+        None
+    }
+}
+
+fn write_html(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    writeln!(
+        file,
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>CC Links</title><style>body{{font-family:Segoe UI,Arial,sans-serif;max-width:920px;margin:40px auto;padding:0 20px;line-height:1.5}}section{{margin:28px 0}}a{{word-break:break-all}}.missing{{border-left:4px solid #999;padding-left:16px}}</style></head><body><h1>CC Links</h1>"
+    )
+    .map_err(|e| e.to_string())?;
+
+    let missing = rows
+        .iter()
+        .filter(|row| row.url.trim().is_empty())
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        writeln!(
+            file,
+            "<section class=\"missing\"><h2>Missing links</h2><ul>"
+        )
+        .map_err(|e| e.to_string())?;
+        for row in missing {
+            writeln!(file, "<li>{}</li>", html_escape(&row.detected_name))
+                .map_err(|e| e.to_string())?;
+        }
+        writeln!(file, "</ul></section>").map_err(|e| e.to_string())?;
+    }
+
+    for ((creator, url), items) in grouped_link_rows(rows) {
+        let creator = if creator.trim().is_empty() {
+            "Unknown creator".to_string()
+        } else {
+            creator
+        };
+        writeln!(file, "<section><h2>{}</h2><ul>", html_escape(&creator))
+            .map_err(|e| e.to_string())?;
+        for item in items {
+            writeln!(file, "<li>{}</li>", html_escape(&item)).map_err(|e| e.to_string())?;
+        }
+        writeln!(file, "</ul>").map_err(|e| e.to_string())?;
+        if let Some(href) = browser_url(&url) {
+            writeln!(
+                file,
+                "<p><a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a></p>",
+                html_escape(&href),
+                html_escape(&url)
+            )
+            .map_err(|e| e.to_string())?;
+        } else if !url.trim().is_empty() {
+            writeln!(
+                file,
+                "<p>URL: {} <strong>(invalid or incomplete URL)</strong></p>",
+                html_escape(&url)
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        writeln!(file, "</section>").map_err(|e| e.to_string())?;
+    }
+
+    writeln!(file, "</body></html>").map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if payload.destination_folder.trim().is_empty() {
+            return Err("Destination folder not selected.".to_string());
+        }
+        create_dir_all(&payload.destination_folder).map_err(|e| e.to_string())?;
+
+        let format = payload.format.trim().to_ascii_lowercase();
+        let (extension, suffix) = match format.as_str() {
+            "xlsx" => ("xlsx", ""),
+            "csv" => ("csv", ""),
+            "md" => ("md", ""),
+            "txt" => ("txt", ""),
+            "tumblr" => ("txt", " - Tumblr"),
+            "mts" => ("txt", " - Mod The Sims"),
+            "simblr" => ("txt", " - Simblr"),
+            "blogspot" => ("txt", " - Blogspot"),
+            "html" => ("html", ""),
+            _ => return Err("Unsupported CC Links export format.".to_string()),
+        };
+        let base = safe_output_base(&payload.input_file);
+        let path = PathBuf::from(&payload.destination_folder)
+            .join(format!("{base} - CC Links{suffix}.{extension}"));
+
+        match format.as_str() {
+            "xlsx" => write_xlsx(&path, &payload.rows)?,
+            "csv" => write_csv(&path, &payload.rows)?,
+            "md" => write_markdown(&path, &payload.rows)?,
+            "txt" => write_text(&path, &payload.rows)?,
+            "tumblr" => write_tumblr_text(&path, &payload.rows)?,
+            "mts" => write_mts_text(&path, &payload.rows)?,
+            "simblr" => write_simblr_text(&path, &payload.rows)?,
+            "blogspot" => write_blogspot_text(&path, &payload.rows)?,
+            "html" => write_html(&path, &payload.rows)?,
+            _ => unreachable!(),
+        }
+
+        Ok(CatalogExportResult {
+            path: path.display().to_string(),
+        })
+    })
+    .await
+    .map_err(|e| format!("CC Links export task failed: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(name: &str, output: &str, usage: Option<&str>) -> FoundPackage {
+        FoundPackage {
+            id: format!("id-{name}-{usage:?}"),
+            name: name.to_string(),
+            path: format!("C:/Mods/{output}"),
+            container_path: format!("C:/Mods/{output}"),
+            source_type: "mods".to_string(),
+            output_mode: "copy".to_string(),
+            output_rel_dir: usage.unwrap_or("Packages").to_string(),
+            output_file_name: output.to_string(),
+            selected_keys: vec!["0x034AEECB-0x00000000-0x0000000000000001".to_string()],
+            preview_key: None,
+            details: if usage.is_some() {
+                "CASP | Usage: sim:1:none:false".to_string()
+            } else {
+                "CASP".to_string()
+            },
+            usage_label: usage.map(|value| value.to_string()),
+            content_categories: vec!["Other CASP".to_string()],
+            preserve_selected_keys: false,
+        }
+    }
+
+    #[test]
+    fn normalization_ignores_extensions_and_filename_punctuation() {
+        assert_eq!(
+            normalize_cc_name("[ArtVitalex] AV_Set-Dibella.package"),
+            normalize_cc_name("ArtVitalex AV Set Dibella.sims3pack")
+        );
+    }
+
+    #[test]
+    fn catalog_headers_can_move_and_extra_columns_are_ignored() {
+        let entries = entries_from_rows(vec![
+            vec![
+                "Notes".into(),
+                "URL".into(),
+                "Creator".into(),
+                "Category".into(),
+                "File Name".into(),
+            ],
+            vec![
+                "note".into(),
+                "https://example.com".into(),
+                "Creator A".into(),
+                "Hair".into(),
+                "Hair_A.package".into(),
+            ],
+        ])
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].creator, "Creator A");
+        assert_eq!(entries[0].file_name, "Hair_A.package");
+    }
+
+    #[test]
+    fn catalog_without_header_keeps_the_first_data_row() {
+        let entries = entries_from_rows(vec![
+            vec![
+                "Creator A".into(),
+                "Hair_A.package".into(),
+                "https://example.com/a".into(),
+            ],
+            vec![
+                "Creator B".into(),
+                "Hair_B.package".into(),
+                "https://example.com/b".into(),
+            ],
+        ])
+        .unwrap();
+
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].creator, "Creator A");
+        assert_eq!(entries[0].file_name, "Hair_A.package");
+    }
+
+    #[test]
+    fn creator_prefix_is_a_possible_match_not_an_automatic_match() {
+        let target = catalog_targets(&[found(
+            "[ArtVitalex] AV_Set_Dibella",
+            "[ArtVitalex] AV_Set_Dibella.package",
+            None,
+        )])
+        .remove(0);
+        let entries = vec![CatalogEntry {
+            creator: "ArtVitalex".into(),
+            file_name: "AV_Set_Dibella".into(),
+            url: "https://example.com/dibella".into(),
+            tumblr_handle: "artvitalex".into(),
+            normalized_name: normalize_cc_name("AV_Set_Dibella"),
+            catalog_row: 2,
+        }];
+
+        let row = match_target(&target, &entries);
+        assert_eq!(row.status, "possible");
+        assert!(row.score >= POSSIBLE_MATCH_THRESHOLD);
+    }
+
+    #[test]
+    fn usage_duplicates_collapse_into_one_catalog_target() {
+        let mut first = found("Hair A", "Hair_A.package", Some("Packages/Sim [0001]"));
+        let mut second = first.clone();
+        second.id = "other-usage".to_string();
+        second.output_rel_dir = "Packages/Sim [0002]".to_string();
+
+        let targets = catalog_targets(&[first, second]);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].used_by.len(), 2);
+    }
+
+    #[test]
+    fn grouped_links_share_one_creator_url_bucket() {
+        let rows = vec![
+            CatalogMatchRow {
+                id: "1".into(),
+                detected_name: "Item A".into(),
+                output_file_name: "ItemA.package".into(),
+                creator: "Creator".into(),
+                catalog_file_name: "Item A".into(),
+                url: "https://example.com/set".into(),
+                tumblr_handle: String::new(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+            CatalogMatchRow {
+                id: "2".into(),
+                detected_name: "Item B".into(),
+                output_file_name: "ItemB.package".into(),
+                creator: "Creator".into(),
+                catalog_file_name: "Item B".into(),
+                url: "https://example.com/set".into(),
+                tumblr_handle: String::new(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+        ];
+
+        let grouped = grouped_link_rows(&rows);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(
+            grouped
+                .get(&("Creator".to_string(), "https://example.com/set".to_string()))
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn tumblr_handle_column_is_optional_and_detected_by_header() {
+        let entries = entries_from_rows(vec![
+            vec![
+                "Creator".into(),
+                "File Name".into(),
+                "URL".into(),
+                "Tumblr Handle".into(),
+            ],
+            vec![
+                "ArtVitalex".into(),
+                "Item.package".into(),
+                "https://example.com".into(),
+                "@artvitalex".into(),
+            ],
+        ])
+        .unwrap();
+        assert_eq!(entries[0].tumblr_handle, "artvitalex");
+    }
+
+    #[test]
+    fn tumblr_export_prefers_handle_with_single_at_prefix() {
+        let row = CatalogMatchRow {
+            id: "1".into(),
+            detected_name: "Item".into(),
+            output_file_name: "Item.package".into(),
+            creator: "ArtVitalex".into(),
+            catalog_file_name: "Item".into(),
+            url: "https://example.com".into(),
+            tumblr_handle: "@artvitalex".into(),
+            catalog_row: None,
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        assert_eq!(normalized_tumblr_mention(&row), "@artvitalex");
+    }
+
+    #[test]
+    fn platform_text_exports_use_expected_markup_and_group_shared_urls() {
+        let rows = vec![
+            CatalogMatchRow {
+                id: "1".into(),
+                detected_name: "Item A".into(),
+                output_file_name: "ItemA.package".into(),
+                creator: "ArtVitalex".into(),
+                catalog_file_name: "AV_Set_Item_A".into(),
+                url: "https://example.com/set".into(),
+                tumblr_handle: "artvitalex".into(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+            CatalogMatchRow {
+                id: "2".into(),
+                detected_name: "Item B".into(),
+                output_file_name: "ItemB.package".into(),
+                creator: "ArtVitalex".into(),
+                catalog_file_name: "AV_Set_Item_B".into(),
+                url: "https://example.com/set".into(),
+                tumblr_handle: "artvitalex".into(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+        ];
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_cc_links_platform_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let tumblr = root.join("tumblr.txt");
+        let mts = root.join("mts.txt");
+        let simblr = root.join("simblr.txt");
+        let blogspot = root.join("blogspot.txt");
+        write_tumblr_text(&tumblr, &rows).unwrap();
+        write_mts_text(&mts, &rows).unwrap();
+        write_simblr_text(&simblr, &rows).unwrap();
+        write_blogspot_text(&blogspot, &rows).unwrap();
+
+        let tumblr_text = std::fs::read_to_string(&tumblr).unwrap();
+        assert!(tumblr_text.contains("<b>@artvitalex</b> AV_Set_Item_A"));
+        assert!(tumblr_text.contains("<b>@artvitalex</b> AV_Set_Item_B"));
+        assert_eq!(
+            tumblr_text
+                .matches("<a href=\"https://example.com/set\">download</a>")
+                .count(),
+            1
+        );
+
+        let mts_text = std::fs::read_to_string(&mts).unwrap();
+        assert!(mts_text.contains("[b]ArtVitalex[/b] AV_Set_Item_A"));
+        assert_eq!(mts_text.matches("https://example.com/set").count(), 1);
+
+        let simblr_text = std::fs::read_to_string(&simblr).unwrap();
+        assert!(simblr_text.contains("**ArtVitalex** AV_Set_Item_A"));
+        assert_eq!(simblr_text.matches("https://example.com/set").count(), 1);
+
+        let blogspot_text = std::fs::read_to_string(&blogspot).unwrap();
+        assert!(blogspot_text.contains("<b>ArtVitalex</b> AV_Set_Item_A<br>"));
+        assert!(blogspot_text.contains("<b>ArtVitalex</b> AV_Set_Item_B<br>"));
+        assert_eq!(
+            blogspot_text
+                .matches("<a href=\"https://example.com/set\">download</a>")
+                .count(),
+            1
+        );
+        assert_eq!(blogspot_text.matches("<p>").count(), 1);
+        assert_eq!(blogspot_text.matches("</p>").count(), 1);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn browser_url_accepts_http_and_upgrades_www_links() {
+        assert_eq!(
+            browser_url("www.example.com/file"),
+            Some("https://www.example.com/file".to_string())
+        );
+        assert_eq!(
+            browser_url("https://example.com/file"),
+            Some("https://example.com/file".to_string())
+        );
+        assert_eq!(browser_url("example.com/file"), None);
+    }
+
+    #[test]
+    fn csv_save_updates_existing_row_and_appends_new_entry() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_cc_links_save_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("catalog.csv");
+
+        std::fs::write(
+            &path,
+            "Creator,File Name,URL,Tumblr Handle\nOld Creator,Hair_A.package,https://old.example,\n",
+        )
+        .unwrap();
+
+        let existing = CatalogMatchRow {
+            id: "existing".into(),
+            detected_name: "Hair A".into(),
+            output_file_name: "Hair_A.package".into(),
+            creator: "New Creator".into(),
+            catalog_file_name: "Hair_A.package".into(),
+            url: "https://new.example".into(),
+            tumblr_handle: "newcreator".into(),
+            catalog_row: Some(2),
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        let new_entry = CatalogMatchRow {
+            id: "new".into(),
+            detected_name: "Shoes B".into(),
+            output_file_name: "Shoes_B.package".into(),
+            creator: "Shoe Creator".into(),
+            catalog_file_name: "Shoes_B.package".into(),
+            url: "https://shoes.example".into(),
+            tumblr_handle: String::new(),
+            catalog_row: None,
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+
+        let (updated, added) = save_csv_catalog(&path, &[&existing, &new_entry]).unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(added, 1);
+
+        let entries = read_csv_catalog(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+
+        let hair = entries
+            .iter()
+            .find(|entry| entry.file_name == "Hair_A.package")
+            .unwrap();
+        assert_eq!(hair.creator, "New Creator");
+        assert_eq!(hair.url, "https://new.example");
+        assert_eq!(hair.tumblr_handle, "newcreator");
+
+        let shoes = entries
+            .iter()
+            .find(|entry| entry.file_name == "Shoes_B.package")
+            .unwrap();
+        assert_eq!(shoes.creator, "Shoe Creator");
+        assert_eq!(shoes.url, "https://shoes.example");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exact_match_is_automatic_but_ambiguous_exact_match_requires_confirmation() {
+        let target = catalog_targets(&[found("Hair A", "Hair_A.package", None)]).remove(0);
+        let one = vec![CatalogEntry {
+            creator: "Creator A".into(),
+            file_name: "Hair A".into(),
+            url: "https://example.com/a".into(),
+            tumblr_handle: String::new(),
+            normalized_name: normalize_cc_name("Hair A"),
+            catalog_row: 2,
+        }];
+        assert_eq!(match_target(&target, &one).status, "matched");
+
+        let two = vec![
+            one[0].clone(),
+            CatalogEntry {
+                creator: "Creator B".into(),
+                file_name: "Hair_A.package".into(),
+                url: "https://example.com/b".into(),
+                tumblr_handle: String::new(),
+                normalized_name: normalize_cc_name("Hair_A.package"),
+                catalog_row: 3,
+            },
+        ];
+        let row = match_target(&target, &two);
+        assert_eq!(row.status, "possible");
+        assert_eq!(row.alternatives.len(), 2);
+    }
+}

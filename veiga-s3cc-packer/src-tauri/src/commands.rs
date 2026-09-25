@@ -1,0 +1,9588 @@
+#![allow(dead_code, unused_variables)]
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::convert::TryInto;
+use std::fs::{create_dir_all, File, OpenOptions};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use memmap::Mmap;
+use num_traits::ToPrimitive;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sims3_core::dbpf::filetypes::{resource_is_png, ResourceType};
+use sims3_core::dbpf::{DBPFEntry, DBPF};
+use sims3_core::sims3pack_resolver::resolve_input;
+use sims3_pack::dbpf::{Package as WritablePackage, ResourceEntry as WritableEntry};
+use sims3_pack::ts3pack::{read_packaged_payload, read_sims3pack};
+use tauri::{AppHandle, Emitter, Manager};
+use walkdir::WalkDir;
+use zip::write::FileOptions;
+
+use crate::merge_manifest::{is_manifest_tgi, read_from_dbpf, MergeManifest};
+
+const TYPE_CASP: u32 = 0x034AEECB;
+const TYPE_FACE: u32 = 0x0358B08A;
+const TYPE_SKINTONE: u32 = 0x0354796A;
+const TYPE_SIMO: u32 = 0x025ED6F4;
+const TYPE_SIME: u32 = 0x04F88964;
+const TYPE_FAMD: u32 = 0x062853A8;
+const TYPE_REFS: u32 = 0x05ED1226;
+const TYPE_INV: u32 = 0xB4DD716B;
+const TYPE_PATTERN: u32 = 0xD4D9FBE5;
+const TYPE_XML: u32 = 0x0333406C;
+const TYPE_THUM_SMALL: u32 = 0x626F60CC;
+const TYPE_THUM_MED: u32 = 0x626F60CD;
+const TYPE_THUM_LARGE: u32 = 0x626F60CE;
+const TYPE_IMG: u32 = 0x00B2D882;
+const TYPE_IMAG_JPG: u32 = 0x2F7D0002;
+const TYPE_IMAG_PNG: u32 = 0x2F7D0004;
+const TYPE_IMAG_TGA: u32 = 0x2F7D0006;
+const TYPE_GEOM: u32 = 0x015A1849;
+const TYPE_VPXY: u32 = 0x736884F1;
+const TYPE_MODL: u32 = 0x01661233;
+const TYPE_KEY: u32 = 0x0166038C;
+const TYPE_MLOD: u32 = 0x01D10F34;
+const TYPE_MTST: u32 = 0x02019972;
+const TYPE_BONE: u32 = 0x00AE6C67;
+const TYPE_TXTC: u32 = 0x033A1435;
+const TYPE_BOND: u32 = 0x0355E0A6;
+const TYPE_BBLN: u32 = 0x062C8204;
+const TYPE_BGEO: u32 = 0x067CAA11;
+const TYPE_STBL: u32 = 0x220557DA;
+const TYPE_FBLN: u32 = 0xB52F5055;
+const TYPE_OBJD: u32 = 0x319E4F1D;
+const TYPE_OBJK: u32 = 0x02DC343F;
+const TYPE_RSLT: u32 = 0xD3044521;
+const TYPE_FTPT: u32 = 0xD382BF57;
+const TYPE_LITE: u32 = 0x03B4C61D;
+const TYPE_RIG: u32 = 0x8EAF13DE;
+const TYPE_ICON: u32 = 0x2E75C765;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanPayload {
+    pub package_path: String,
+    #[serde(default = "default_scan_resource_type")]
+    pub resource_type: String,
+    pub search: Option<String>,
+}
+
+fn default_scan_resource_type() -> String {
+    "all".to_string()
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceItem {
+    pub label: String,
+    pub key: String,
+    pub kind: String,
+    pub details: String,
+    #[serde(default)]
+    pub usage_label: Option<String>,
+    #[serde(default)]
+    pub content_categories: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    pub items: Vec<ResourceItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPayload {
+    pub package_path: String,
+    pub resource_key: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewResult {
+    pub label: String,
+    pub key: String,
+    pub kind: String,
+    pub details: String,
+    pub thumb_base64: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSelectionPayload {
+    pub package_path: String,
+    pub destination_folder: String,
+    pub selected_keys: Vec<String>,
+    pub include_thumbnails: bool,
+    pub enable_compression: bool,
+    pub create_clone_package: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ResourceKeyParts {
+    resource_type: u32,
+    resource_group: u32,
+    instance: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SavedSimManifestKey {
+    dependency_index: usize,
+    key: String,
+}
+
+struct SimReader;
+
+struct HouseholdReader;
+
+struct SaveGameReader;
+
+static OFFICIAL_GAME_RESOURCE_KEYS: OnceLock<(PathBuf, HashSet<String>)> = OnceLock::new();
+#[cfg(not(test))]
+static DETECTED_SIMS3_INSTALL_ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum UsageContext {
+    Sim {
+        sim_id: u64,
+        sim_name: String,
+        household_id: Option<u64>,
+        household_name: Option<String>,
+        is_npc: bool,
+    },
+    HouseholdObjects {
+        household_id: u64,
+        household_name: String,
+        lot_id: Option<u64>,
+        lot_name: Option<String>,
+    },
+    CommunityLot {
+        lot_id: u64,
+        lot_name: String,
+        world_id: Option<u64>,
+        world_name: Option<String>,
+    },
+    ResidentialLot {
+        lot_id: u64,
+        lot_name: String,
+        world_id: Option<u64>,
+        world_name: Option<String>,
+    },
+    World {
+        world_id: Option<u64>,
+        world_name: String,
+    },
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsageReference {
+    key: String,
+    context: UsageContext,
+}
+
+#[derive(Debug, Clone)]
+struct InputUsageData {
+    all_keys: HashSet<String>,
+    usage: Vec<UsageReference>,
+}
+
+#[derive(Debug, Clone)]
+struct SavedSimCandidate {
+    found: FoundPackage,
+    all_keys: HashSet<String>,
+    matched_keys: HashSet<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundPackage {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub container_path: String,
+    pub source_type: String,
+    pub output_mode: String,
+    pub output_rel_dir: String,
+    pub output_file_name: String,
+    pub selected_keys: Vec<String>,
+    pub preview_key: Option<String>,
+    pub details: String,
+    #[serde(default)]
+    pub usage_label: Option<String>,
+    #[serde(default)]
+    pub content_categories: Vec<String>,
+    #[serde(default)]
+    pub preserve_selected_keys: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DetectedCandidate {
+    found: FoundPackage,
+    logical_identities: Vec<String>,
+    content_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyStats {
+    pub referenced_keys: usize,
+    pub matched_keys: usize,
+    pub missing_keys: Vec<String>,
+    pub found_items: usize,
+    pub suppressed_candidates: usize,
+    pub sim_contexts: usize,
+    pub household_contexts: usize,
+    pub lot_contexts: usize,
+    pub world_contexts: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyResult {
+    pub items: Vec<FoundPackage>,
+    pub stats: VerifyStats,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyPayload {
+    pub input_file: String,
+    pub mods_folder: Option<String>,
+    pub downloads_folder: Option<String>,
+    pub dcbackup_folder: Option<String>,
+    pub dccache_folder: Option<String>,
+    pub downloads_enabled: bool,
+    pub dcbackup_enabled: bool,
+    pub dccache_enabled: bool,
+    #[serde(default)]
+    pub organize_by_usage: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPayload {
+    pub selected_items: Vec<FoundPackage>,
+    pub input_file: String,
+    pub dest_folder: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundPreviewPayload {
+    pub item: FoundPackage,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundPreviewResult {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub thumb_base64: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ProgressPayload {
+    progress: u8,
+    message: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sims3SourcesResult {
+    pub root_folder: Option<String>,
+    pub downloads_folder: Option<String>,
+    pub dcbackup_folder: Option<String>,
+    pub dccache_folder: Option<String>,
+    pub downloads_available: bool,
+    pub dcbackup_available: bool,
+    pub dccache_available: bool,
+    pub message: Option<String>,
+}
+
+fn open_package(path: &str) -> Result<Mmap, String> {
+    let file = File::open(path).map_err(|e| format!("Não foi possível abrir o arquivo: {e}"))?;
+    let mmap = unsafe { Mmap::map(&file) }
+        .map_err(|e| format!("Não foi possível mapear o arquivo: {e}"))?;
+
+    if mmap.len() < 4 {
+        return Err("Arquivo inválido: muito pequeno para ser um package DBPF.".to_string());
+    }
+
+    if &mmap[0..4] != b"DBPF" {
+        return Err("Arquivo inválido: não é um package DBPF válido.".to_string());
+    }
+
+    Ok(mmap)
+}
+
+fn parse_package(mmap: &Mmap) -> Result<DBPF<'_>, String> {
+    DBPF::new(&mmap[..]).map_err(|e| format!("Package inválido: {e:?}"))
+}
+
+fn read_dbpf_bytes(path: &str) -> Result<Vec<u8>, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Could not read DBPF container {path}: {e}"))?;
+    if bytes.len() < 4 || &bytes[..4] != b"DBPF" {
+        return Err(format!("Invalid DBPF container: {path}"));
+    }
+    DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF container {path}: {e:?}"))?;
+    Ok(bytes)
+}
+
+fn kind_from_type(resource_type: u32) -> &'static str {
+    match resource_type {
+        TYPE_CASP => "CASP",
+        TYPE_FACE => "FACE",
+        TYPE_SKINTONE => "SkinTone",
+        TYPE_PATTERN => "Pattern",
+        TYPE_XML => "XML",
+        TYPE_THUM_SMALL | TYPE_THUM_MED | TYPE_THUM_LARGE => "THUM",
+        TYPE_IMG => "IMG",
+        TYPE_IMAG_JPG | TYPE_IMAG_PNG | TYPE_IMAG_TGA => "IMAG",
+        TYPE_GEOM => "GEOM",
+        TYPE_VPXY => "VPXY",
+        TYPE_MODL => "MODL",
+        TYPE_KEY => "KEY",
+        TYPE_MLOD => "MLOD",
+        TYPE_MTST => "MTST",
+        TYPE_BONE => "BONE",
+        TYPE_TXTC => "TXTC",
+        TYPE_BOND => "BOND",
+        TYPE_BBLN => "BBLN",
+        TYPE_BGEO => "BGEO",
+        TYPE_FBLN => "FBLN",
+        TYPE_OBJD => "OBJD",
+        TYPE_OBJK => "OBJK",
+        TYPE_RSLT => "RSLT",
+        TYPE_FTPT => "FTPT",
+        TYPE_LITE => "LITE",
+        TYPE_RIG => "RIG",
+        TYPE_ICON => "ICON",
+        _ => "Resource",
+    }
+}
+
+fn extension_from_type(resource_type: u32) -> &'static str {
+    match resource_type {
+        TYPE_CASP => "casp",
+        TYPE_FACE => "face",
+        TYPE_SKINTONE => "skintone",
+        TYPE_PATTERN => "pattern",
+        TYPE_XML => "xmlbin",
+        TYPE_THUM_SMALL | TYPE_THUM_MED | TYPE_THUM_LARGE => "thum",
+        TYPE_IMG => "img",
+        TYPE_IMAG_JPG => "jpg",
+        TYPE_IMAG_PNG => "png",
+        TYPE_IMAG_TGA => "tga",
+        TYPE_GEOM => "geom",
+        TYPE_VPXY => "vpxy",
+        TYPE_MODL => "modl",
+        TYPE_KEY => "key",
+        TYPE_MLOD => "mlod",
+        TYPE_MTST => "mtst",
+        TYPE_BONE => "bone",
+        TYPE_TXTC => "txtc",
+        TYPE_BOND => "bond",
+        TYPE_BBLN => "bbln",
+        TYPE_BGEO => "bgeo",
+        TYPE_FBLN => "fbln",
+        TYPE_OBJD => "object",
+        TYPE_OBJK => "objkey",
+        TYPE_RSLT => "slot",
+        TYPE_FTPT => "footprint",
+        TYPE_LITE => "light",
+        TYPE_RIG => "grannyrig",
+        TYPE_ICON => "png",
+        _ => "bin",
+    }
+}
+
+fn key_string(entry: &DBPFEntry<'_>) -> String {
+    format!(
+        "0x{:08X}-0x{:08X}-0x{:016X}",
+        entry.resource_type, entry.resource_group, entry.instance
+    )
+}
+
+fn key_string_from_parts(parts: ResourceKeyParts) -> String {
+    format!(
+        "0x{:08X}-0x{:08X}-0x{:016X}",
+        parts.resource_type, parts.resource_group, parts.instance
+    )
+}
+
+fn key_string_from_writable(entry: &WritableEntry) -> String {
+    format!(
+        "0x{:08X}-0x{:08X}-0x{:016X}",
+        entry.type_id, entry.group, entry.instance
+    )
+}
+
+fn parse_key(key: &str) -> Result<ResourceKeyParts, String> {
+    let key = first_compound_key(key);
+    let mut pieces = key.split('-');
+    let resource_type = u32::from_str_radix(
+        pieces
+            .next()
+            .ok_or("Missing type")?
+            .trim_start_matches("0x"),
+        16,
+    )
+    .map_err(|e| e.to_string())?;
+    let resource_group = u32::from_str_radix(
+        pieces
+            .next()
+            .ok_or("Missing group")?
+            .trim_start_matches("0x"),
+        16,
+    )
+    .map_err(|e| e.to_string())?;
+    let instance = u64::from_str_radix(
+        pieces
+            .next()
+            .ok_or("Missing instance")?
+            .trim_start_matches("0x"),
+        16,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(ResourceKeyParts {
+        resource_type,
+        resource_group,
+        instance,
+    })
+}
+
+fn filter_matches(entry: &DBPFEntry<'_>, mode: &str) -> bool {
+    match mode {
+        "casp" => entry.resource_type == ResourceType::CASP.to_u32().unwrap(),
+        "face" => entry.resource_type == ResourceType::FACE.to_u32().unwrap(),
+        "skintone" => entry.resource_type == ResourceType::SkinTone.to_u32().unwrap(),
+        "pattern" => entry.resource_type == ResourceType::PTRN.to_u32().unwrap(),
+        "object" => entry.resource_type == TYPE_OBJD,
+        _ => matches!(
+            entry.resource_type,
+            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN | TYPE_XML | TYPE_OBJD
+        ),
+    }
+}
+
+fn first_compound_key(key: &str) -> &str {
+    key.split("||").next().unwrap_or(key)
+}
+
+fn expand_compound_keys(keys: &HashSet<String>) -> HashSet<String> {
+    let mut expanded = HashSet::new();
+    for key in keys {
+        for part in key.split("||") {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                expanded.insert(trimmed.to_string());
+            }
+        }
+    }
+    expanded
+}
+
+fn normalized_tone_name(name: &str) -> String {
+    let re = Regex::new(r"(?i)_custom_\d+$").unwrap();
+    re.replace(name.trim(), "").to_string()
+}
+
+fn is_bodyhair_label(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    lower.starts_with("bhair")
+        || lower.contains("bodyhair")
+        || lower.contains("armhair")
+        || lower.contains("bellyhair")
+        || lower.contains("chestbellyhair")
+        || lower.contains("chesthair")
+        || lower.contains("leghair")
+        || lower.contains("lowerback")
+        || lower.contains("upperback")
+        || lower.contains("fullback")
+        || lower.contains("legs-calves_hair")
+        || lower.contains("arms_hair")
+        || lower.contains("belly_hair")
+        || lower.contains("chest_hair")
+}
+
+fn normalized_bodyhair_name(name: &str) -> String {
+    let s = name.trim();
+
+    let patterns = [
+        r"(?i)(?:[_\-\s]?)(?:armhair|bellyhair|chestbellyhair|chesthair|leghair|lowerback|upperback|fullback)(?:[_\-\s]?\d+)?$",
+        r"(?i)(?:[_\-\s]?)(?:arms[_\-\s]?hair|belly[_\-\s]?hair|chest[_\-\s]?hair|legs[_\-\s]?calves[_\-\s]?hair)$",
+    ];
+
+    for pat in patterns {
+        let re = Regex::new(pat).unwrap();
+        let candidate = re
+            .replace(s, "")
+            .trim_end_matches(['_', '-', ' '])
+            .trim()
+            .to_string();
+        if !candidate.is_empty() && candidate.len() < s.len() {
+            return candidate;
+        }
+    }
+
+    s.to_string()
+}
+
+fn build_casp_group_items(
+    package: &DBPF<'_>,
+    query: &str,
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<ResourceItem> {
+    let mut bodyhair_groups: HashMap<String, Vec<&DBPFEntry<'_>>> = HashMap::new();
+    let mut singles: Vec<ResourceItem> = Vec::new();
+
+    for entry in package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_CASP)
+    {
+        let label = object_display_label(package, entry, name_map);
+        if is_bodyhair_label(&label) {
+            let base = normalized_bodyhair_name(&label);
+            bodyhair_groups.entry(base).or_default().push(entry);
+        } else {
+            let item = build_item(package, entry, name_map);
+            if query.is_empty()
+                || item.label.to_lowercase().contains(query)
+                || item.key.to_lowercase().contains(query)
+                || item.kind.to_lowercase().contains(query)
+                || item.details.to_lowercase().contains(query)
+            {
+                singles.push(item);
+            }
+        }
+    }
+
+    let mut items = Vec::new();
+    for (base, mut entries) in bodyhair_groups {
+        entries.sort_by_key(|entry| entry.instance);
+        let first = entries[0];
+        let joined_key = entries
+            .iter()
+            .map(|entry| key_string(entry))
+            .collect::<Vec<_>>()
+            .join("||");
+        let label = format!("{}-BodyHair", base);
+        let details = format!(
+            "{} arquivos body hair agrupados • Type 0x{:08X} • Group 0x{:08X}",
+            entries.len(),
+            first.resource_type,
+            first.resource_group
+        );
+        let item = ResourceItem {
+            label,
+            key: joined_key,
+            kind: kind_from_type(first.resource_type).to_string(),
+            details,
+            usage_label: None,
+            content_categories: vec!["Body Hair".to_string()],
+        };
+        if query.is_empty()
+            || item.label.to_lowercase().contains(query)
+            || item.key.to_lowercase().contains(query)
+            || item.kind.to_lowercase().contains(query)
+            || item.details.to_lowercase().contains(query)
+        {
+            items.push(item);
+        }
+    }
+
+    items.extend(singles);
+    items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    items
+}
+
+#[derive(Clone, Debug)]
+struct CaspFolderInfo {
+    main_category: String,
+    sub_category: Option<String>,
+    age_folder: String,
+    gender_folder: String,
+    use_age_folder: bool,
+    use_gender_folder: bool,
+}
+
+fn casp_parse_core_fields(data: &[u8]) -> Option<(u32, u32, u32)> {
+    if data.len() < 12 {
+        return None;
+    }
+    let mut offset = 8usize;
+    let preset_count = read_le_u32(data, offset)? as usize;
+    offset += 4;
+    if preset_count > 4096 {
+        return None;
+    }
+    for _ in 0..preset_count {
+        let xml_len = read_le_i32(data, offset)? as usize;
+        offset += 4;
+        let xml_bytes = xml_len.checked_mul(2)?;
+        let xml_end = offset.checked_add(xml_bytes)?;
+        if xml_len > 1_000_000 || xml_end > data.len() {
+            return None;
+        }
+        offset = xml_end;
+        offset = offset.checked_add(4)?;
+        if offset > data.len() {
+            return None;
+        }
+    }
+    let _unknown1_name = read_be_7bit_string(data, &mut offset)?;
+    offset = offset.checked_add(4)?;
+    offset = offset.checked_add(1)?;
+    if offset + 12 > data.len() {
+        return None;
+    }
+    let clothing = read_le_u32(data, offset)?;
+    offset += 4;
+    let data_type = read_le_u32(data, offset)?;
+    offset += 4;
+    let age_gender = read_le_u32(data, offset)?;
+    Some((clothing, data_type, age_gender))
+}
+
+fn casp_age_folder(age_bits: u32) -> String {
+    let known_mask = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40;
+    let bits = age_bits & known_mask;
+    if bits == (0x10 | 0x20) {
+        return "Adult".to_string();
+    }
+    let mut names = Vec::new();
+    if (bits & 0x01) != 0 {
+        names.push("Baby");
+    }
+    if (bits & 0x02) != 0 {
+        names.push("Toddler");
+    }
+    if (bits & 0x04) != 0 {
+        names.push("Child");
+    }
+    if (bits & 0x08) != 0 {
+        names.push("Teen");
+    }
+    if (bits & 0x10) != 0 {
+        names.push("YoungAdult");
+    }
+    if (bits & 0x20) != 0 {
+        names.push("Adult");
+    }
+    if (bits & 0x40) != 0 {
+        names.push("Elder");
+    }
+    if names.is_empty() {
+        "UnknownAge".to_string()
+    } else if names.len() == 1 {
+        names[0].to_string()
+    } else {
+        names.join("-")
+    }
+}
+
+fn casp_gender_folder(age_gender: u32) -> String {
+    let gender_bits = (age_gender >> 12) & 0x3;
+    match gender_bits {
+        0x1 => "Male".to_string(),
+        0x2 => "Female".to_string(),
+        0x3 => "Unisex".to_string(),
+        _ => "UnknownGender".to_string(),
+    }
+}
+
+fn casp_makeup_subcategory(clothing: u32) -> Option<&'static str> {
+    match clothing {
+        0x00000011 => Some("Lipstick"),
+        0x00000012 => Some("Eyeshadow"),
+        0x00000013 => Some("Eyeliner"),
+        0x00000014 => Some("Blush"),
+        0x00000015 => Some("Makeup"),
+        0x0000001A => Some("Mascara"),
+        0x0000001B => Some("Moles"),
+        0x0000001C => Some("Freckles"),
+        0x0000001D => Some("Weathering"),
+        0x00000021 => Some("Tattoo"),
+        0x00000022 => Some("TattooTemplate"),
+        0x00000023 => Some("Dental"),
+        0x00000026 => Some("BirthMark"),
+        _ => None,
+    }
+}
+
+fn casp_accessories_subcategory(clothing: u32) -> Option<&'static str> {
+    match clothing {
+        0x00000009 => Some("Necklace"),
+        0x0000000A => Some("NoseRing"),
+        0x0000000B | 0x0000001E | 0x0000001F => Some("Earrings"),
+        0x0000000C => Some("Glasses"),
+        0x0000000D => Some("Bracelets"),
+        0x0000000E | 0x0000000F => Some("Rings"),
+        0x00000018 => Some("Gloves"),
+        0x00000019 => Some("Socks"),
+        0x00000020 => Some("ArmBand"),
+        0x00000024 | 0x00000025 => Some("Garters"),
+        _ => None,
+    }
+}
+
+fn casp_folder_info(
+    entry: &DBPFEntry<'_>,
+    name_map: &BTreeMap<u64, String>,
+) -> Option<CaspFolderInfo> {
+    if entry.resource_type != TYPE_CASP {
+        return None;
+    }
+    let (clothing, data_type, age_gender) = casp_parse_core_fields(entry.data())?;
+    let label = name_map.get(&entry.instance).cloned().unwrap_or_default();
+    let is_body_hair = matches!(clothing, 0x00000027..=0x0000002E) || is_bodyhair_label(&label);
+    if is_body_hair {
+        return Some(CaspFolderInfo {
+            main_category: "Hair".to_string(),
+            sub_category: Some("Body Hair".to_string()),
+            age_folder: String::new(),
+            gender_folder: String::new(),
+            use_age_folder: false,
+            use_gender_folder: false,
+        });
+    }
+
+    let age_folder = casp_age_folder(age_gender & 0x7F);
+    let gender_folder = casp_gender_folder(age_gender);
+
+    let (main_category, sub_category, use_age_folder, use_gender_folder) =
+        if let Some(sub) = casp_makeup_subcategory(clothing) {
+            ("Makeup".to_string(), Some(sub.to_string()), true, true)
+        } else if let Some(sub) = casp_accessories_subcategory(clothing) {
+            ("Accessories".to_string(), Some(sub.to_string()), true, true)
+        } else {
+            match clothing {
+                0x00000001 => ("Hair".to_string(), Some("Hair".to_string()), true, true),
+                0x00000003 => ("Hair".to_string(), Some("Hair".to_string()), true, true),
+                0x00000010 => ("Hair".to_string(), Some("Beard".to_string()), false, false),
+                0x00000016 => (
+                    "Hair".to_string(),
+                    Some("Eyebrows".to_string()),
+                    true,
+                    false,
+                ),
+                0x00000004 | 0x00000005 | 0x00000006 | 0x00000007 => {
+                    ("Clothing".to_string(), None, true, true)
+                }
+                _ => {
+                    if (data_type & 0x00000010) != 0 {
+                        (
+                            "Accessories".to_string(),
+                            Some("Accessories".to_string()),
+                            true,
+                            true,
+                        )
+                    } else if (data_type & 0x00000001) != 0 {
+                        ("Hair".to_string(), Some("Hair".to_string()), true, true)
+                    } else if (data_type & 0x00000008) != 0 {
+                        ("Clothing".to_string(), None, true, true)
+                    } else {
+                        return None;
+                    }
+                }
+            }
+        };
+
+    Some(CaspFolderInfo {
+        main_category,
+        sub_category,
+        age_folder,
+        gender_folder,
+        use_age_folder,
+        use_gender_folder,
+    })
+}
+
+fn push_unique_category(categories: &mut Vec<String>, category: &str) {
+    if !categories.iter().any(|existing| existing == category) {
+        categories.push(category.to_string());
+    }
+}
+
+fn casp_content_category(info: Option<CaspFolderInfo>, label: &str) -> &'static str {
+    let lowered = label.to_ascii_lowercase();
+
+    if lowered.contains("shoe") || lowered.contains("boot") || lowered.contains("sandal") {
+        return "Shoes";
+    }
+    if lowered.contains("eye") && !lowered.contains("eyebrow") {
+        return "Eyes";
+    }
+    if lowered.contains("face") {
+        return "Face Parts";
+    }
+    if lowered.contains("pet") && lowered.contains("coat") {
+        return "Pet Coats";
+    }
+    if lowered.contains("pet") && lowered.contains("accessor") {
+        return "Pet Accessories";
+    }
+    if lowered.contains("pet") {
+        return "Pet Parts";
+    }
+
+    let Some(info) = info else {
+        return "Other CASP";
+    };
+
+    match (info.main_category.as_str(), info.sub_category.as_deref()) {
+        ("Hair", Some("Body Hair")) => "Body Hair",
+        ("Hair", Some("Beard")) => "Facial Hair",
+        ("Hair", Some("Eyebrows")) => "Eyebrows",
+        ("Hair", _) => "Hair",
+        ("Clothing", _) => "Clothes",
+        ("Accessories", _) => "Accessories",
+        ("Makeup", Some("Moles" | "Freckles" | "Weathering" | "BirthMark")) => "Skin Details",
+        ("Makeup", Some("Tattoo" | "TattooTemplate")) => "Tattoos",
+        ("Makeup", Some("Dental")) => "Teeth",
+        ("Makeup", _) => "Makeup",
+        _ => "Other CASP",
+    }
+}
+
+fn object_content_category(label: &str) -> &'static str {
+    let lowered = label.to_ascii_lowercase();
+    let contains_any = |needles: &[&str]| needles.iter().any(|needle| lowered.contains(needle));
+
+    if contains_any(&["door", "arch"]) {
+        "Doors & Arches"
+    } else if contains_any(&["window"]) {
+        "Windows"
+    } else if contains_any(&["fence", "gate"]) {
+        "Fences & Gates"
+    } else if contains_any(&["stair", "railing"]) {
+        "Stairs & Railings"
+    } else if contains_any(&["column"]) {
+        "Columns"
+    } else if contains_any(&["foundation"]) {
+        "Foundations"
+    } else if contains_any(&["wall"]) {
+        "Walls"
+    } else if contains_any(&["floor"]) {
+        "Floors"
+    } else if contains_any(&["ceiling"]) {
+        "Ceilings"
+    } else if contains_any(&["roof"]) {
+        "Roofs"
+    } else if contains_any(&["fireplace", "chimney"]) {
+        "Fireplaces & Chimneys"
+    } else if contains_any(&["plant", "tree", "rock", "shrub"]) {
+        "Plants & Rocks"
+    } else if contains_any(&["terrain paint"]) {
+        "Terrain Paints"
+    } else if contains_any(&["terrain"]) {
+        "Terrain Tools"
+    } else if contains_any(&["pool", "fountain"]) {
+        "Pools & Fountains"
+    } else if contains_any(&["elevator"]) {
+        "Elevators"
+    } else if contains_any(&["rabbit hole", "rabbithole"]) {
+        "Rabbit Holes"
+    } else if contains_any(&["shell"]) {
+        "Building Shells"
+    } else if contains_any(&["landmark"]) {
+        "Landmarks"
+    } else if contains_any(&["blueprint"]) {
+        "Blueprints"
+    } else if contains_any(&["resort"]) {
+        "Resort"
+    } else if contains_any(&["debug"]) {
+        "Debug"
+    } else if contains_any(&["bed", "chair", "sofa", "loveseat", "seat", "bench"]) {
+        "Comfort"
+    } else if contains_any(&["table", "desk", "counter", "surface", "shelf"]) {
+        "Surfaces"
+    } else if contains_any(&["dresser", "cabinet", "storage", "bookcase"]) {
+        "Storage"
+    } else if contains_any(&["fridge", "stove", "oven", "dishwasher", "washer", "dryer"]) {
+        "Appliances"
+    } else if contains_any(&["tv", "stereo", "computer", "phone", "electronic"]) {
+        "Electronics"
+    } else if contains_any(&["toilet", "sink", "shower", "tub", "bath", "plumbing"]) {
+        "Plumbing"
+    } else if contains_any(&["lamp", "light", "lighting"]) {
+        "Lighting"
+    } else if contains_any(&["decor", "painting", "sculpture", "rug", "curtain", "mirror"]) {
+        "Decor"
+    } else if contains_any(&["game", "arcade", "instrument", "entertainment"]) {
+        "Entertainment"
+    } else if contains_any(&["toy", "crib", "kids", "child"]) {
+        "Kids"
+    } else if contains_any(&["car", "bike", "vehicle", "boat"]) {
+        "Vehicles"
+    } else if contains_any(&["pet"]) {
+        "Pets"
+    } else if contains_any(&["stage", "show"]) {
+        "Show Stage"
+    } else {
+        "Other Objects"
+    }
+}
+
+fn content_categories_for_key(
+    package: &DBPF<'_>,
+    key: &str,
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<String> {
+    let mut categories = Vec::new();
+    let Ok(parts) = parse_key(key) else {
+        return categories;
+    };
+
+    match parts.resource_type {
+        TYPE_FACE => push_unique_category(&mut categories, "Sliders"),
+        TYPE_SKINTONE => push_unique_category(&mut categories, "Skins"),
+        TYPE_CASP => {
+            let entry = package.files.iter().find(|entry| {
+                entry.resource_type == parts.resource_type
+                    && entry.resource_group == parts.resource_group
+                    && entry.instance == parts.instance
+            });
+            if let Some(entry) = entry {
+                let label = object_display_label(package, entry, name_map);
+                push_unique_category(
+                    &mut categories,
+                    casp_content_category(casp_folder_info(entry, name_map), &label),
+                );
+            } else {
+                push_unique_category(&mut categories, "Other CASP");
+            }
+        }
+        TYPE_OBJD => {
+            let label = package
+                .files
+                .iter()
+                .find(|entry| {
+                    entry.resource_type == parts.resource_type
+                        && entry.resource_group == parts.resource_group
+                        && entry.instance == parts.instance
+                })
+                .map(|entry| object_display_label(package, entry, name_map))
+                .unwrap_or_default();
+            push_unique_category(&mut categories, object_content_category(&label));
+        }
+        _ => {}
+    }
+    categories
+}
+
+fn content_categories_for_keys(
+    package: &DBPF<'_>,
+    keys: &[String],
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<String> {
+    let mut categories = Vec::new();
+    for key in keys {
+        for part in key.split("||") {
+            for category in content_categories_for_key(package, part, name_map) {
+                push_unique_category(&mut categories, &category);
+            }
+        }
+    }
+    categories
+}
+
+fn selection_export_root(
+    package: &DBPF<'_>,
+    destination_folder: &str,
+    base_key: &str,
+    name_map: &BTreeMap<u64, String>,
+) -> PathBuf {
+    let stem = selection_output_stem(package, base_key);
+    if let Ok(parts) = parse_key(first_compound_key(base_key)) {
+        if parts.resource_type == TYPE_FACE {
+            return PathBuf::from(destination_folder).join("Sliders").join(stem);
+        }
+        if let Some(entry) = package.files.iter().find(|e| {
+            e.resource_type == parts.resource_type
+                && e.resource_group == parts.resource_group
+                && e.instance == parts.instance
+        }) {
+            if let Some(info) = casp_folder_info(entry, name_map) {
+                let mut path = PathBuf::from(destination_folder);
+                path.push(info.main_category);
+                if let Some(sub) = info.sub_category {
+                    path.push(sub);
+                }
+                if info.use_age_folder && !info.age_folder.is_empty() {
+                    path.push(info.age_folder);
+                }
+                if info.use_gender_folder && !info.gender_folder.is_empty() {
+                    path.push(info.gender_folder);
+                }
+                path.push(stem);
+                return path;
+            }
+        }
+    }
+    PathBuf::from(destination_folder).join(stem)
+}
+
+fn selection_reveal_root(
+    package: &DBPF<'_>,
+    destination_folder: &str,
+    base_key: &str,
+    name_map: &BTreeMap<u64, String>,
+) -> PathBuf {
+    if let Ok(parts) = parse_key(first_compound_key(base_key)) {
+        if parts.resource_type == TYPE_FACE {
+            return PathBuf::from(destination_folder).join("Sliders");
+        }
+        if let Some(entry) = package.files.iter().find(|e| {
+            e.resource_type == parts.resource_type
+                && e.resource_group == parts.resource_group
+                && e.instance == parts.instance
+        }) {
+            if let Some(info) = casp_folder_info(entry, name_map) {
+                return PathBuf::from(destination_folder).join(info.main_category);
+            }
+        }
+    }
+    PathBuf::from(destination_folder)
+}
+
+fn multi_export_root(destination_folder: &str, package_path: &str) -> PathBuf {
+    let package_name = Path::new(package_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Export");
+
+    PathBuf::from(destination_folder).join(package_name)
+}
+
+fn read_7bit_encoded_int(data: &[u8], offset: &mut usize) -> Option<usize> {
+    let mut value: usize = 0;
+    let mut shift = 0usize;
+    loop {
+        let byte = *data.get(*offset)?;
+        *offset += 1;
+        value |= ((byte & 0x7F) as usize) << shift;
+        if (byte & 0x80) == 0 {
+            return Some(value);
+        }
+        shift += 7;
+        if shift > (usize::BITS as usize - 7) {
+            return None;
+        }
+    }
+}
+
+fn read_be_7bit_string(data: &[u8], offset: &mut usize) -> Option<String> {
+    let byte_len = read_7bit_encoded_int(data, offset)?;
+    if byte_len == 0 {
+        return Some(String::new());
+    }
+    let end = offset.checked_add(byte_len)?;
+    let raw = data.get(*offset..end)?;
+    if raw.len() % 2 != 0 {
+        return None;
+    }
+    let mut words = Vec::with_capacity(raw.len() / 2);
+    for chunk in raw.chunks_exact(2) {
+        words.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+    }
+    *offset = end;
+    Some(String::from_utf16_lossy(&words))
+}
+
+fn casp_unknown1_name(data: &[u8]) -> Option<String> {
+    if data.len() < 12 {
+        return None;
+    }
+
+    let mut offset = 8usize; // version + tgiPosn
+
+    let preset_count = read_le_u32(data, offset)? as usize;
+    offset += 4;
+
+    if preset_count > 4096 {
+        return None;
+    }
+
+    for _ in 0..preset_count {
+        let xml_len = read_le_i32(data, offset)? as usize;
+        offset += 4;
+
+        let xml_bytes = xml_len.checked_mul(2)?;
+        let xml_end = offset.checked_add(xml_bytes)?;
+        if xml_len > 1_000_000 || xml_end > data.len() {
+            return None;
+        }
+        offset = xml_end;
+
+        // preset unknown1
+        offset = offset.checked_add(4)?;
+        if offset > data.len() {
+            return None;
+        }
+    }
+
+    let name = read_be_7bit_string(data, &mut offset)?;
+    let trimmed = name.trim_matches('\0').trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn safe_package_resource_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
+    let mut names = BTreeMap::new();
+    for entry in package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_KEY)
+    {
+        let data = entry.data();
+        if data.len() < 8 {
+            continue;
+        }
+        let Some(count) = read_le_u32(data, 4).map(|v| v as usize) else {
+            continue;
+        };
+        if count > 100_000 {
+            continue;
+        }
+        let mut offset = 8usize;
+        for _ in 0..count {
+            if offset + 12 > data.len() {
+                break;
+            }
+            let Some(instance) = read_le_u64(data, offset) else {
+                break;
+            };
+            let Some(length) = read_le_u32(data, offset + 8).map(|v| v as usize) else {
+                break;
+            };
+            offset += 12;
+            if length > 4096 || offset + length > data.len() {
+                break;
+            }
+            let raw = &data[offset..offset + length];
+            offset += length;
+            let name = String::from_utf8_lossy(raw)
+                .trim_matches('\0')
+                .trim()
+                .to_string();
+            if !name.is_empty() {
+                names.entry(instance).or_insert(name);
+            }
+        }
+    }
+
+    for entry in package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_CASP)
+    {
+        if names
+            .get(&entry.instance)
+            .map(|n| !n.trim().is_empty())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if let Some(name) = casp_unknown1_name(entry.data()) {
+            names.insert(entry.instance, name);
+        }
+    }
+
+    names
+}
+
+fn build_filtered_key_data(package: &DBPF<'_>, selected_keys: &HashSet<String>) -> Vec<u8> {
+    let name_map = package_resource_names(package);
+    let mut filtered: BTreeMap<u64, String> = BTreeMap::new();
+
+    for key in selected_keys {
+        let Ok(parts) = parse_key(key) else {
+            continue;
+        };
+        if parts.resource_type == TYPE_KEY {
+            continue;
+        }
+        let Some(name) = name_map.get(&parts.instance) else {
+            continue;
+        };
+        let trimmed = name.trim_matches('\0').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        filtered
+            .entry(parts.instance)
+            .or_insert_with(|| trimmed.to_string());
+    }
+
+    let mut out =
+        Vec::with_capacity(8 + filtered.values().map(|name| 12 + name.len()).sum::<usize>());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(filtered.len() as u32).to_le_bytes());
+    for (instance, name) in filtered {
+        let raw = name.as_bytes();
+        out.extend_from_slice(&instance.to_le_bytes());
+        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        out.extend_from_slice(raw);
+    }
+    out
+}
+
+fn has_type_key(selected_keys: &HashSet<String>) -> bool {
+    selected_keys.iter().any(|key| {
+        parse_key(key)
+            .map(|parts| parts.resource_type == TYPE_KEY)
+            .unwrap_or(false)
+    })
+}
+
+fn sanitize_file_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => out.push('_'),
+            c if c.is_control() => out.push('_'),
+            c => out.push(c),
+        }
+    }
+    let trimmed = out.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "resource".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn short_hex(value: u64) -> String {
+    format!("{:04X}", value & 0xFFFF)
+}
+
+fn stable_name_id(name: &str) -> u64 {
+    let digest = Sha256::digest(name.as_bytes());
+    u64::from_le_bytes(digest[0..8].try_into().unwrap())
+}
+
+fn fallback_sim_name(sim_id: u64) -> String {
+    sanitize_file_name(&format!("Sim [{}]", short_hex(sim_id)))
+}
+
+fn fallback_lot_name(lot_id: u64) -> String {
+    sanitize_file_name(&format!("Lot [{}]", short_hex(lot_id)))
+}
+
+fn world_name_from_nhd(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .filter(|stem| !stem.trim().is_empty())
+        .map(|stem| sanitize_file_name(&stem))
+        .unwrap_or_else(|| "World".to_string())
+}
+
+fn usage_context_key(context: &UsageContext) -> String {
+    match context {
+        UsageContext::Sim {
+            sim_id,
+            household_id,
+            is_npc,
+            ..
+        } => format!(
+            "sim:{}:{}:{}",
+            sim_id,
+            household_id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "none".to_string()),
+            is_npc
+        ),
+        UsageContext::HouseholdObjects {
+            household_id,
+            lot_id,
+            ..
+        } => format!(
+            "household-objects:{}:{}",
+            household_id,
+            lot_id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "none".to_string())
+        ),
+        UsageContext::CommunityLot {
+            lot_id, world_id, ..
+        } => format!(
+            "community-lot:{}:{}",
+            lot_id,
+            world_id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "none".to_string())
+        ),
+        UsageContext::ResidentialLot {
+            lot_id, world_id, ..
+        } => format!(
+            "residential-lot:{}:{}",
+            lot_id,
+            world_id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "none".to_string())
+        ),
+        UsageContext::World {
+            world_id,
+            world_name,
+        } => format!(
+            "world:{}:{}",
+            world_id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "none".to_string()),
+            world_name
+        ),
+        UsageContext::Unresolved => "unresolved".to_string(),
+    }
+}
+
+fn usage_context_label(context: &UsageContext) -> String {
+    match context {
+        UsageContext::Sim {
+            sim_id, sim_name, ..
+        } => {
+            let sim_name = unique_fallback_name(sim_name, *sim_id, "Sim");
+            format!("Sim: {sim_name}")
+        }
+        UsageContext::HouseholdObjects {
+            household_id,
+            household_name,
+            ..
+        } => {
+            let household_name = unique_fallback_name(household_name, *household_id, "Household");
+            format!("Household Objects: {household_name}")
+        }
+        UsageContext::CommunityLot {
+            lot_id, lot_name, ..
+        } => {
+            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
+            format!("Community Lot: {lot_name}")
+        }
+        UsageContext::ResidentialLot {
+            lot_id, lot_name, ..
+        } => {
+            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
+            format!("Residential Lot: {lot_name}")
+        }
+        UsageContext::World { world_name, .. } => {
+            let world_name = sanitize_file_name(world_name);
+            let world_name = if world_name.trim().is_empty() || world_name == "resource" {
+                "World".to_string()
+            } else {
+                world_name
+            };
+            format!("World: {world_name}")
+        }
+        UsageContext::Unresolved => "Unresolved".to_string(),
+    }
+}
+
+fn usage_context_output_prefix(context: &UsageContext) -> String {
+    match context {
+        UsageContext::Sim {
+            sim_id,
+            sim_name,
+            household_name,
+            is_npc,
+            ..
+        } => {
+            let sim_name = unique_fallback_name(sim_name, *sim_id, "Sim");
+            if *is_npc {
+                format!("Packages/NPC/{sim_name}")
+            } else if let Some(household_name) = household_name
+                .as_ref()
+                .map(|name| sanitize_file_name(name))
+                .filter(|name| !name.is_empty() && name != "resource")
+            {
+                format!("Packages/Household {household_name}/{sim_name}")
+            } else {
+                format!("Packages/{sim_name}")
+            }
+        }
+        UsageContext::HouseholdObjects {
+            household_id,
+            household_name,
+            ..
+        } => {
+            let household_name = unique_fallback_name(household_name, *household_id, "Household");
+            format!("Packages/Household {household_name}/Household Objects")
+        }
+        UsageContext::CommunityLot {
+            lot_id, lot_name, ..
+        } => {
+            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
+            format!("Packages/Community Lots/{lot_name}")
+        }
+        UsageContext::ResidentialLot {
+            lot_id, lot_name, ..
+        } => {
+            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
+            format!("Packages/Residential Lots/{lot_name}")
+        }
+        UsageContext::World { world_name, .. } => {
+            let world_name = sanitize_file_name(world_name);
+            format!("Packages/{world_name} CCs")
+        }
+        UsageContext::Unresolved => "Packages/Unresolved".to_string(),
+    }
+}
+
+fn unique_fallback_name(name: &str, id: u64, label: &str) -> String {
+    let sanitized = sanitize_file_name(name);
+    if sanitized == "resource" || sanitized.trim().is_empty() {
+        sanitize_file_name(&format!("{label} [{}]", short_hex(id)))
+    } else {
+        sanitized
+    }
+}
+
+fn usage_relative_dir(context: &UsageContext, existing_rel_dir: &str) -> String {
+    let prefix = usage_context_output_prefix(context);
+    let tail = existing_rel_dir
+        .strip_prefix("Packages/")
+        .or_else(|| existing_rel_dir.strip_prefix("Packages"))
+        .unwrap_or(existing_rel_dir)
+        .trim_matches('/')
+        .trim_matches('\\');
+
+    // Source-storage buckets are useful in the normal export tree, but they are
+    // implementation details once the user explicitly asks for usage-based output.
+    // Keep meaningful Mods subfolders (Hair, Clothing, etc.) while dropping the
+    // DCBackup/DCCache/Downloads source labels from inside Sim/World contexts.
+    let tail = if matches!(
+        tail.to_ascii_lowercase().as_str(),
+        "packages (dcbackup)" | "packages (dccache)" | "downloads"
+    ) {
+        ""
+    } else {
+        tail
+    };
+
+    if tail.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}/{tail}")
+    }
+}
+
+fn usage_contexts_for_keys(
+    keys: &[String],
+    usage_by_key: &HashMap<String, Vec<UsageContext>>,
+) -> Vec<(UsageContext, Vec<String>)> {
+    let mut grouped: Vec<(UsageContext, Vec<String>)> = Vec::new();
+    for key in expand_compound_keys(&keys.iter().cloned().collect::<HashSet<_>>()) {
+        let Some(contexts) = usage_by_key.get(&key) else {
+            continue;
+        };
+        for context in contexts {
+            match grouped.iter_mut().find(|(existing, _)| existing == context) {
+                Some((_, keys)) => {
+                    if !keys.iter().any(|existing| existing == &key) {
+                        keys.push(key.clone());
+                    }
+                }
+                None => grouped.push((context.clone(), vec![key.clone()])),
+            }
+        }
+    }
+    grouped
+}
+
+fn verify_stats_for_items(
+    find_keys: &HashSet<String>,
+    items: &[FoundPackage],
+    suppressed_candidates: usize,
+    usage_data: Option<&InputUsageData>,
+) -> VerifyStats {
+    let referenced = expand_compound_keys(find_keys);
+    let mut covered = HashSet::new();
+
+    for item in items {
+        let item_keys = item.selected_keys.iter().cloned().collect::<HashSet<_>>();
+        for key in expand_compound_keys(&item_keys) {
+            if referenced.contains(&key) {
+                covered.insert(key);
+            }
+        }
+    }
+
+    let mut missing_keys = referenced.difference(&covered).cloned().collect::<Vec<_>>();
+    missing_keys.sort_unstable();
+
+    let mut sim_ids = HashSet::new();
+    let mut household_ids = HashSet::new();
+    let mut lot_ids = HashSet::new();
+    let mut world_ids = HashSet::new();
+
+    if let Some(data) = usage_data {
+        for reference in &data.usage {
+            match &reference.context {
+                UsageContext::Sim {
+                    sim_id,
+                    household_id,
+                    ..
+                } => {
+                    sim_ids.insert(*sim_id);
+                    if let Some(id) = household_id {
+                        household_ids.insert(*id);
+                    }
+                }
+                UsageContext::HouseholdObjects {
+                    household_id,
+                    lot_id,
+                    ..
+                } => {
+                    household_ids.insert(*household_id);
+                    if let Some(id) = lot_id {
+                        lot_ids.insert(*id);
+                    }
+                }
+                UsageContext::CommunityLot {
+                    lot_id, world_id, ..
+                }
+                | UsageContext::ResidentialLot {
+                    lot_id, world_id, ..
+                } => {
+                    lot_ids.insert(*lot_id);
+                    if let Some(id) = world_id {
+                        world_ids.insert(format!("id:{id}"));
+                    }
+                }
+                UsageContext::World {
+                    world_id,
+                    world_name,
+                } => {
+                    world_ids.insert(
+                        world_id
+                            .map(|id| format!("id:{id}"))
+                            .unwrap_or_else(|| format!("name:{}", world_name.to_lowercase())),
+                    );
+                }
+                UsageContext::Unresolved => {}
+            }
+        }
+    }
+
+    VerifyStats {
+        referenced_keys: referenced.len(),
+        matched_keys: covered.len(),
+        missing_keys,
+        found_items: items.len(),
+        suppressed_candidates,
+        sim_contexts: sim_ids.len(),
+        household_contexts: household_ids.len(),
+        lot_contexts: lot_ids.len(),
+        world_contexts: world_ids.len(),
+    }
+}
+
+fn export_file_name(entry: &DBPFEntry<'_>, name_map: &BTreeMap<u64, String>) -> String {
+    let base = name_map
+        .get(&entry.instance)
+        .cloned()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "{}-{}",
+                kind_from_type(entry.resource_type),
+                key_string(entry).replace(':', "_")
+            )
+        });
+    let base = if entry.resource_type == TYPE_SKINTONE {
+        let stem = Path::new(&base)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| base.clone());
+        normalized_tone_name(&stem)
+    } else {
+        base
+    };
+    format!(
+        "{}.{}",
+        sanitize_file_name(&base),
+        extension_from_type(entry.resource_type)
+    )
+}
+
+fn export_file_stem(entry: &DBPFEntry<'_>, name_map: &BTreeMap<u64, String>) -> String {
+    let file_name = export_file_name(entry, name_map);
+    Path::new(&file_name)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or(file_name)
+}
+
+fn tone_display_name(entry: &DBPFEntry<'_>, name_map: &BTreeMap<u64, String>) -> String {
+    normalized_tone_name(&export_file_stem(entry, name_map))
+}
+
+fn normalized_face_name(name: &str) -> String {
+    let mut s = name.trim().to_string();
+    loop {
+        let trimmed = s.trim_end();
+        let mut changed = false;
+        for suffix in ["Left", "Right"] {
+            if trimmed.len() > suffix.len()
+                && trimmed.to_lowercase().ends_with(&suffix.to_lowercase())
+            {
+                s = trimmed[..trimmed.len() - suffix.len()]
+                    .trim_end_matches(['_', '-', ' '])
+                    .to_string();
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    s
+}
+
+fn normalized_face_bundle_name(name: &str) -> String {
+    let mut s = name.trim().to_string();
+    loop {
+        let trimmed = s.trim_end();
+        let lower = trimmed.to_lowercase();
+        let mut changed = false;
+        for suffix in ["male", "female", "left", "right"] {
+            if lower.ends_with(suffix) && trimmed.len() > suffix.len() {
+                s = trimmed[..trimmed.len() - suffix.len()]
+                    .trim_end_matches(['_', '-', ' '])
+                    .to_string();
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    s
+}
+
+fn text_matches_face_bundle(text: &str, bundle_base: &str) -> bool {
+    let target = normalized_face_name(bundle_base).trim().to_lowercase();
+    if target.is_empty() {
+        return false;
+    }
+
+    for piece in text.split(|c: char| c == '\0' || c == '\n' || c == '\r') {
+        let normalized = normalized_face_name(piece).trim().to_lowercase();
+        if normalized.is_empty() {
+            continue;
+        }
+        if normalized == target || normalized.contains(&target) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn extract_ascii_runs(data: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+
+    for &b in data {
+        let printable = matches!(b, 0x20..=0x7E) || b == b'\t';
+        if printable {
+            buf.push(b);
+        } else {
+            if buf.len() >= 4 {
+                out.push(String::from_utf8_lossy(&buf).to_string());
+            }
+            buf.clear();
+        }
+    }
+
+    if buf.len() >= 4 {
+        out.push(String::from_utf8_lossy(&buf).to_string());
+    }
+
+    out
+}
+
+fn extract_utf16le_runs(data: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut words: Vec<u16> = Vec::new();
+
+    for chunk in data.chunks_exact(2) {
+        let w = u16::from_le_bytes([chunk[0], chunk[1]]);
+        let printable = matches!(w, 0x20..=0x7E) || w == 0x0009;
+        if printable {
+            words.push(w);
+        } else {
+            if words.len() >= 4 {
+                out.push(String::from_utf16_lossy(&words));
+            }
+            words.clear();
+        }
+    }
+
+    if words.len() >= 4 {
+        out.push(String::from_utf16_lossy(&words));
+    }
+
+    out
+}
+
+fn hex16_upper(value: u64) -> String {
+    format!("{value:016X}")
+}
+
+fn hex16_lower(value: u64) -> String {
+    format!("{value:016x}")
+}
+
+fn contains_u64_le(data: &[u8], value: u64) -> bool {
+    let needle = value.to_le_bytes();
+    data.windows(8).any(|w| w == needle)
+}
+
+fn contains_u64_be(data: &[u8], value: u64) -> bool {
+    let needle = value.to_be_bytes();
+    data.windows(8).any(|w| w == needle)
+}
+
+fn contains_utf16le_text(data: &[u8], needle: &str) -> bool {
+    if needle.is_empty() || data.len() < needle.len() * 2 {
+        return false;
+    }
+
+    let mut utf16 = Vec::with_capacity(needle.len() * 2);
+    for w in needle.encode_utf16() {
+        utf16.extend_from_slice(&w.to_le_bytes());
+    }
+
+    data.windows(utf16.len()).any(|w| w == utf16.as_slice())
+}
+
+fn stbl_references_instance_textually(data: &[u8], instance: u64) -> bool {
+    let hex_upper = hex16_upper(instance);
+    let hex_lower = hex16_lower(instance);
+
+    let utf8 = String::from_utf8_lossy(data);
+    if utf8.contains(&hex_upper) || utf8.contains(&hex_lower) {
+        return true;
+    }
+
+    if data.windows(2).any(|pair| pair[1] == 0) {
+        let utf16 = utf16le_lossy(data);
+        if utf16.contains(&hex_upper) || utf16.contains(&hex_lower) {
+            return true;
+        }
+    }
+
+    contains_utf16le_text(data, &hex_upper) || contains_utf16le_text(data, &hex_lower)
+}
+
+fn stbl_references_fbln_instance(data: &[u8], fbln_instance: u64) -> bool {
+    if stbl_references_instance_textually(data, fbln_instance) {
+        return true;
+    }
+
+    if contains_u64_le(data, fbln_instance) || contains_u64_be(data, fbln_instance) {
+        return true;
+    }
+
+    false
+}
+
+fn stbl_matches_face_bundle_or_fbln(
+    data: &[u8],
+    bundle_base: &str,
+    fbln_instances: &[u64],
+) -> bool {
+    for &instance in fbln_instances {
+        if stbl_references_fbln_instance(data, instance) {
+            return true;
+        }
+    }
+
+    for s in extract_ascii_runs(data) {
+        if text_matches_face_bundle(&s, bundle_base) {
+            return true;
+        }
+    }
+
+    for s in extract_utf16le_runs(data) {
+        if text_matches_face_bundle(&s, bundle_base) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn face_group_members(
+    package: &DBPF<'_>,
+    face: ResourceKeyParts,
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<ResourceKeyParts> {
+    let Some(entry) = package.files.iter().find(|entry| {
+        entry.resource_type == face.resource_type
+            && entry.resource_group == face.resource_group
+            && entry.instance == face.instance
+    }) else {
+        return Vec::new();
+    };
+
+    let bundle_base = normalized_face_bundle_name(&resource_label(entry, name_map));
+    let mut found: HashSet<ResourceKeyParts> = HashSet::new();
+    let mut vpxy_instances: HashSet<u64> = HashSet::new();
+    let allowed_face_refs = [TYPE_FACE, TYPE_BGEO, TYPE_FBLN, TYPE_VPXY];
+
+    let mut seed_parts = Vec::new();
+    let mut fbln_instances: HashSet<u64> = HashSet::new();
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_FACE)
+    {
+        if normalized_face_bundle_name(&resource_label(candidate, name_map))
+            .eq_ignore_ascii_case(&bundle_base)
+        {
+            let parts = ResourceKeyParts {
+                resource_type: candidate.resource_type,
+                resource_group: candidate.resource_group,
+                instance: candidate.instance,
+            };
+            seed_parts.push(parts);
+            found.insert(parts);
+            for companion in same_instance_companions(package, parts, false) {
+                found.insert(companion);
+            }
+        }
+    }
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_BGEO)
+    {
+        if normalized_face_bundle_name(&resource_label(candidate, name_map))
+            .eq_ignore_ascii_case(&bundle_base)
+        {
+            found.insert(ResourceKeyParts {
+                resource_type: candidate.resource_type,
+                resource_group: candidate.resource_group,
+                instance: candidate.instance,
+            });
+        }
+    }
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_FBLN)
+    {
+        if normalized_face_bundle_name(&resource_label(candidate, name_map))
+            .eq_ignore_ascii_case(&bundle_base)
+        {
+            let parts = ResourceKeyParts {
+                resource_type: candidate.resource_type,
+                resource_group: candidate.resource_group,
+                instance: candidate.instance,
+            };
+            seed_parts.push(parts);
+            found.insert(parts);
+            fbln_instances.insert(parts.instance);
+        }
+    }
+
+    // Follow direct references from FACE/FBLN resources instead of relying only on names.
+    for seed in &seed_parts {
+        if let Some(idx) = matching_entry_index(package, *seed) {
+            let data = package.files[idx].data();
+            for dep in tgi_refs_from_data(package, data, &allowed_face_refs) {
+                if dep.resource_type == TYPE_VPXY {
+                    vpxy_instances.insert(dep.instance);
+                }
+                if dep.resource_type == TYPE_FBLN {
+                    fbln_instances.insert(dep.instance);
+                }
+                found.insert(dep);
+                for companion in same_instance_companions(package, dep, false) {
+                    found.insert(companion);
+                }
+            }
+            for dep in textual_key_refs_from_data(package, data, &allowed_face_refs) {
+                if dep.resource_type == TYPE_VPXY {
+                    vpxy_instances.insert(dep.instance);
+                }
+                if dep.resource_type == TYPE_FBLN {
+                    fbln_instances.insert(dep.instance);
+                }
+                found.insert(dep);
+                for companion in same_instance_companions(package, dep, false) {
+                    found.insert(companion);
+                }
+            }
+        }
+    }
+
+    // Keep the name-based sweep too, because some merged packages rely on labels instead of direct refs.
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_VPXY)
+    {
+        if normalized_face_bundle_name(&resource_label(candidate, name_map))
+            .eq_ignore_ascii_case(&bundle_base)
+        {
+            let parts = ResourceKeyParts {
+                resource_type: candidate.resource_type,
+                resource_group: candidate.resource_group,
+                instance: candidate.instance,
+            };
+            found.insert(parts);
+            vpxy_instances.insert(candidate.instance);
+        }
+    }
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_BOND)
+    {
+        if vpxy_instances.contains(&candidate.instance) {
+            found.insert(ResourceKeyParts {
+                resource_type: candidate.resource_type,
+                resource_group: candidate.resource_group,
+                instance: candidate.instance,
+            });
+        }
+    }
+
+    // Preserve resource names on export.
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_KEY)
+    {
+        found.insert(ResourceKeyParts {
+            resource_type: candidate.resource_type,
+            resource_group: candidate.resource_group,
+            instance: candidate.instance,
+        });
+    }
+
+    // Include only the STBL resources that belong to this slider bundle.
+    let fbln_instances: Vec<u64> = fbln_instances.into_iter().collect();
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_STBL)
+    {
+        if stbl_matches_face_bundle_or_fbln(candidate.data(), &bundle_base, &fbln_instances) {
+            found.insert(ResourceKeyParts {
+                resource_type: candidate.resource_type,
+                resource_group: candidate.resource_group,
+                instance: candidate.instance,
+            });
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+fn expand_selected_for_faces(
+    package: &DBPF<'_>,
+    selected: &HashSet<String>,
+    name_map: &BTreeMap<u64, String>,
+) -> HashSet<String> {
+    let mut expanded = expand_compound_keys(selected);
+    let base_keys: Vec<String> = expanded.iter().cloned().collect();
+    for key in base_keys {
+        if let Ok(parts) = parse_key(&key) {
+            if parts.resource_type == TYPE_FACE {
+                for dep in face_group_members(package, parts, name_map) {
+                    expanded.insert(key_string_from_parts(dep));
+                }
+            }
+        }
+    }
+    expanded
+}
+
+fn build_face_group_items(
+    package: &DBPF<'_>,
+    query: &str,
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<ResourceItem> {
+    let mut groups: HashMap<String, Vec<&DBPFEntry<'_>>> = HashMap::new();
+
+    for entry in package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_FACE)
+    {
+        let label = resource_label(entry, name_map);
+        let base = normalized_face_name(&label);
+        groups.entry(base).or_default().push(entry);
+    }
+
+    let mut items = Vec::new();
+    for (base, mut entries) in groups {
+        entries.sort_by_key(|entry| entry.instance);
+        let first = entries[0];
+        let joined_key = entries
+            .iter()
+            .map(|entry| key_string(entry))
+            .collect::<Vec<_>>()
+            .join("||");
+        let details = if entries.len() > 1 {
+            format!(
+                "{} arquivos FACE agrupados • Type 0x{:08X} • Group 0x{:08X}",
+                entries.len(),
+                first.resource_type,
+                first.resource_group
+            )
+        } else {
+            format!(
+                "Type 0x{:08X} • Group 0x{:08X}",
+                first.resource_type, first.resource_group
+            )
+        };
+        let item = ResourceItem {
+            label: base,
+            key: joined_key,
+            kind: kind_from_type(first.resource_type).to_string(),
+            details,
+            usage_label: None,
+            content_categories: vec!["Sliders".to_string()],
+        };
+        if query.is_empty()
+            || item.label.to_lowercase().contains(query)
+            || item.key.to_lowercase().contains(query)
+            || item.kind.to_lowercase().contains(query)
+            || item.details.to_lowercase().contains(query)
+        {
+            items.push(item);
+        }
+    }
+
+    items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    items
+}
+
+fn tone_group_members(
+    package: &DBPF<'_>,
+    tone: ResourceKeyParts,
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<ResourceKeyParts> {
+    let Some(entry) = package.files.iter().find(|entry| {
+        entry.resource_type == tone.resource_type
+            && entry.resource_group == tone.resource_group
+            && entry.instance == tone.instance
+    }) else {
+        return Vec::new();
+    };
+
+    let base = tone_display_name(entry, name_map);
+    let mut found = HashSet::new();
+
+    let tone_instances: Vec<u64> = package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_SKINTONE)
+        .filter(|candidate| tone_display_name(candidate, name_map).eq_ignore_ascii_case(&base))
+        .map(|candidate| {
+            found.insert(key_string(candidate));
+            candidate.instance
+        })
+        .collect();
+
+    for candidate in package.files.iter().filter(|candidate| {
+        matches!(
+            candidate.resource_type,
+            TYPE_IMG | TYPE_IMAG_JPG | TYPE_IMAG_PNG | TYPE_IMAG_TGA
+        )
+    }) {
+        let same_instance = tone_instances.contains(&candidate.instance);
+        let same_name_family = name_map
+            .get(&candidate.instance)
+            .map(|name| {
+                let lowered = name.to_lowercase();
+                let lowered_base = base.to_lowercase();
+                normalized_tone_name(name).eq_ignore_ascii_case(&base)
+                    || lowered.starts_with(&lowered_base)
+            })
+            .unwrap_or(false);
+        if same_instance || same_name_family {
+            found.insert(key_string(candidate));
+        }
+    }
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|candidate| candidate.resource_type == TYPE_KEY)
+    {
+        found.insert(key_string(candidate));
+    }
+
+    let mut parts = Vec::new();
+    for key in found {
+        if let Ok(p) = parse_key(&key) {
+            parts.push(p);
+        }
+    }
+    parts
+}
+
+fn expand_selected_for_tones(
+    package: &DBPF<'_>,
+    selected: &HashSet<String>,
+    name_map: &BTreeMap<u64, String>,
+) -> HashSet<String> {
+    let mut expanded = expand_compound_keys(selected);
+    let base_keys: Vec<String> = expanded.iter().cloned().collect();
+    for key in base_keys {
+        if let Ok(parts) = parse_key(&key) {
+            if parts.resource_type == TYPE_SKINTONE {
+                for dep in tone_group_members(package, parts, name_map) {
+                    expanded.insert(key_string_from_parts(dep));
+                }
+            }
+        }
+    }
+    expanded
+}
+
+fn package_resource_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
+    safe_package_resource_names(package)
+}
+
+fn read_7bit_encoded_usize(cur: &mut Cursor<&[u8]>) -> Option<usize> {
+    let mut result: usize = 0;
+    let mut shift = 0usize;
+    loop {
+        if shift >= usize::BITS as usize {
+            return None;
+        }
+        let mut b = [0u8; 1];
+        cur.read_exact(&mut b).ok()?;
+        result |= ((b[0] & 0x7F) as usize) << shift;
+        if (b[0] & 0x80) == 0 {
+            return Some(result);
+        }
+        shift += 7;
+    }
+}
+
+fn read_be_unicode_string(cur: &mut Cursor<&[u8]>) -> Option<String> {
+    let byte_len = read_7bit_encoded_usize(cur)?;
+    if byte_len == 0 {
+        return Some(String::new());
+    }
+    if byte_len % 2 != 0 {
+        return None;
+    }
+
+    let pos = cur.position() as usize;
+    let end = pos.checked_add(byte_len)?;
+    let data = cur.get_ref().get(pos..end)?;
+    let mut words = Vec::with_capacity(byte_len / 2);
+    for chunk in data.chunks_exact(2) {
+        words.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+    }
+    cur.set_position(end as u64);
+    String::from_utf16(&words).ok()
+}
+
+fn skip_objd_material_list(cur: &mut Cursor<&[u8]>) -> Option<()> {
+    let mut buf4 = [0u8; 4];
+    cur.read_exact(&mut buf4).ok()?;
+    let count = i32::from_le_bytes(buf4);
+    if count < 0 {
+        return None;
+    }
+
+    for _ in 0..(count as usize) {
+        let mut one = [0u8; 1];
+        cur.read_exact(&mut one).ok()?;
+        let material_type = one[0];
+        if material_type != 1 {
+            cur.read_exact(&mut buf4).ok()?;
+        }
+
+        let after_rel = cur.position() + 4;
+        cur.read_exact(&mut buf4).ok()?;
+        let rel_end = u32::from_le_bytes(buf4) as u64;
+        let material_end = after_rel.checked_add(rel_end)?;
+
+        let mut buf2 = [0u8; 2];
+        cur.read_exact(&mut buf2).ok()?;
+        cur.read_exact(&mut buf4).ok()?;
+        cur.read_exact(&mut buf4).ok()?;
+
+        if material_end < cur.position() {
+            return None;
+        }
+        cur.set_position(material_end);
+        cur.read_exact(&mut buf4).ok()?;
+    }
+
+    Some(())
+}
+
+fn objd_common_name(data: &[u8]) -> Option<String> {
+    let mut cur = Cursor::new(data);
+    let mut buf4 = [0u8; 4];
+    let mut buf8 = [0u8; 8];
+
+    cur.read_exact(&mut buf4).ok()?;
+    let version = u32::from_le_bytes(buf4);
+    cur.read_exact(&mut buf4).ok()?;
+    cur.read_exact(&mut buf4).ok()?;
+
+    skip_objd_material_list(&mut cur)?;
+
+    if version >= 0x16 {
+        let _ = read_be_unicode_string(&mut cur)?;
+    }
+
+    cur.read_exact(&mut buf4).ok()?; // common version
+    cur.read_exact(&mut buf8).ok()?; // name guid
+    cur.read_exact(&mut buf8).ok()?; // desc guid
+    read_be_unicode_string(&mut cur)
+}
+
+fn objd_catalog_name(data: &[u8]) -> Option<String> {
+    let raw = objd_common_name(data)?;
+    let trimmed = raw.trim();
+    let value = trimmed
+        .rsplit_once("Name:")
+        .map(|(_, value)| value)
+        .unwrap_or(trimmed)
+        .trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn resource_label(entry: &DBPFEntry<'_>, name_map: &BTreeMap<u64, String>) -> String {
+    if entry.resource_type == TYPE_OBJD {
+        if let Some(name) = objd_catalog_name(entry.data()) {
+            return name;
+        }
+    }
+
+    name_map
+        .get(&entry.instance)
+        .cloned()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "{} {:016X}",
+                kind_from_type(entry.resource_type),
+                entry.instance
+            )
+        })
+}
+
+fn extract_xml_value_attr(text: &str, key: &str) -> Option<String> {
+    let needle = format!("key=\"{}\" value=\"", key);
+    let start = text.find(&needle)? + needle.len();
+    let tail = &text[start..];
+    let end = tail.find('"')?;
+    let value = tail[..end].trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn objk_script_class_name(data: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(data);
+    let marker = "Sims3.Gameplay.Objects.";
+    let start = text.find(marker)? + marker.len();
+    let tail = &text[start..];
+    let end = tail
+        .find(|c: char| c == '\0' || c == '\r' || c == '\n' || c == '"' || c == '<' || c == ' ')
+        .unwrap_or(tail.len());
+    let value = tail[..end].rsplit('.').next()?.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn object_display_label(
+    package: &DBPF<'_>,
+    entry: &DBPFEntry<'_>,
+    name_map: &BTreeMap<u64, String>,
+) -> String {
+    if entry.resource_type == TYPE_OBJD {
+        if let Some(name) = objd_catalog_name(entry.data()) {
+            return name;
+        }
+
+        if let Some(xml) = package.files.iter().find(|candidate| {
+            candidate.resource_type == TYPE_XML && candidate.instance == entry.instance
+        }) {
+            let text = String::from_utf8_lossy(xml.data());
+            if let Some(name) = extract_xml_value_attr(&text, "daeFileName") {
+                return name;
+            }
+        }
+
+        if let Some(objk) = package.files.iter().find(|candidate| {
+            candidate.resource_type == TYPE_OBJK && candidate.instance == entry.instance
+        }) {
+            if let Some(name) = objk_script_class_name(objk.data()) {
+                return name;
+            }
+        }
+    }
+
+    resource_label(entry, name_map)
+}
+
+fn build_item(
+    package: &DBPF<'_>,
+    entry: &DBPFEntry<'_>,
+    name_map: &BTreeMap<u64, String>,
+) -> ResourceItem {
+    let kind = kind_from_type(entry.resource_type).to_string();
+    let key = key_string(entry);
+    let content_categories = content_categories_for_key(package, &key, name_map);
+    ResourceItem {
+        label: object_display_label(package, entry, name_map),
+        key,
+        kind,
+        details: format!(
+            "Type 0x{:08X} • Group 0x{:08X}",
+            entry.resource_type, entry.resource_group
+        ),
+        usage_label: None,
+        content_categories,
+    }
+}
+
+fn build_skintone_group_items(
+    package: &DBPF<'_>,
+    query: &str,
+    name_map: &BTreeMap<u64, String>,
+) -> Vec<ResourceItem> {
+    let mut groups: HashMap<String, Vec<&DBPFEntry<'_>>> = HashMap::new();
+
+    for entry in package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_SKINTONE)
+    {
+        let base = tone_display_name(entry, name_map);
+        groups.entry(base).or_default().push(entry);
+    }
+
+    let mut items = Vec::new();
+    for (base, mut entries) in groups {
+        entries.sort_by_key(|entry| entry.instance);
+        let first = entries[0];
+        let keys: Vec<String> = entries.iter().map(|entry| key_string(entry)).collect();
+        let joined_key = keys.join("||");
+        let details = if entries.len() > 1 {
+            format!(
+                "{} arquivos TONE agrupados • Type 0x{:08X} • Group 0x{:08X}",
+                entries.len(),
+                first.resource_type,
+                first.resource_group
+            )
+        } else {
+            format!(
+                "Type 0x{:08X} • Group 0x{:08X}",
+                first.resource_type, first.resource_group
+            )
+        };
+        let item = ResourceItem {
+            label: base,
+            key: joined_key,
+            kind: kind_from_type(first.resource_type).to_string(),
+            details,
+            usage_label: None,
+            content_categories: vec!["Skins".to_string()],
+        };
+        if query.is_empty()
+            || item.label.to_lowercase().contains(query)
+            || item.key.to_lowercase().contains(query)
+            || item.kind.to_lowercase().contains(query)
+            || item.details.to_lowercase().contains(query)
+        {
+            items.push(item);
+        }
+    }
+
+    items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    items
+}
+
+fn is_valid_png(data: &[u8]) -> bool {
+    data.len() >= 8 && data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+}
+
+fn encode_best_preview(entries: impl Iterator<Item = (usize, Vec<u8>)>) -> Option<String> {
+    entries
+        .filter_map(|(size, data)| is_valid_png(&data).then_some((size, STANDARD.encode(&data))))
+        .max_by_key(|(size, _)| *size)
+        .map(|(_, b64)| b64)
+}
+
+fn parse_thumbnail_triplet(value: &str) -> Option<ResourceKeyParts> {
+    let mut parts = value.trim().split(':');
+    let resource_type = u32::from_str_radix(parts.next()?, 16).ok()?;
+    let resource_group = u32::from_str_radix(parts.next()?, 16).ok()?;
+    let instance = u64::from_str_radix(parts.next()?, 16).ok()?;
+    Some(ResourceKeyParts {
+        resource_type,
+        resource_group,
+        instance,
+    })
+}
+
+fn manifest_icon_ref(package: &DBPF<'_>, xml: ResourceKeyParts) -> Option<ResourceKeyParts> {
+    let idx = matching_entry_index(package, xml)?;
+    let text = String::from_utf8_lossy(package.files[idx].data());
+    let marker = "<thumbnail>";
+    let start = text.find(marker)? + marker.len();
+    let end = text[start..].find("</thumbnail>")? + start;
+    let parts = parse_thumbnail_triplet(text[start..end].trim())?;
+    if parts.resource_type != TYPE_ICON {
+        return None;
+    }
+    package
+        .files
+        .iter()
+        .any(|entry| {
+            entry.resource_type == parts.resource_type
+                && entry.resource_group == parts.resource_group
+                && entry.instance == parts.instance
+        })
+        .then_some(parts)
+}
+
+fn object_unique_icon_ref(package: &DBPF<'_>) -> Option<ResourceKeyParts> {
+    let mut icons = package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_ICON);
+    let first = icons.next()?;
+    if icons.next().is_some() {
+        return None;
+    }
+    Some(ResourceKeyParts {
+        resource_type: first.resource_type,
+        resource_group: first.resource_group,
+        instance: first.instance,
+    })
+}
+
+fn object_manifest_icon_ref(package: &DBPF<'_>, key: ResourceKeyParts) -> Option<ResourceKeyParts> {
+    let object_instance = match key.resource_type {
+        TYPE_OBJD | TYPE_OBJK | TYPE_VPXY | TYPE_MODL | TYPE_MLOD | TYPE_RSLT | TYPE_FTPT
+        | TYPE_LITE | TYPE_RIG => key.instance,
+        _ => return None,
+    };
+
+    let object_xmls: Vec<ResourceKeyParts> = package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_XML)
+        .filter(|entry| entry.instance == object_instance || entry.instance == 0)
+        .map(|entry| ResourceKeyParts {
+            resource_type: entry.resource_type,
+            resource_group: entry.resource_group,
+            instance: entry.instance,
+        })
+        .collect();
+
+    for xml in object_xmls {
+        if let Some(icon) = manifest_icon_ref(package, xml) {
+            return Some(icon);
+        }
+    }
+
+    None
+}
+
+fn find_preview_base64(package: &DBPF<'_>, key: ResourceKeyParts) -> Option<String> {
+    let thum_types = [
+        TYPE_THUM_SMALL,
+        TYPE_THUM_MED,
+        TYPE_THUM_LARGE,
+        0x0580A2B4,
+        0x0580A2B5,
+        0x0580A2B6,
+    ];
+
+    // 1) THUM com a mesma instance do recurso selecionado
+    if let Some(b64) = encode_best_preview(
+        package
+            .files
+            .iter()
+            .filter(|entry| entry.instance == key.instance)
+            .filter(|entry| {
+                thum_types.contains(&entry.resource_type)
+                    || (resource_is_png(entry.resource_type)
+                        && matches!(
+                            entry.resource_type,
+                            TYPE_THUM_SMALL | TYPE_THUM_MED | TYPE_THUM_LARGE
+                        ))
+            })
+            .map(|entry| (entry.data().len(), entry.data().to_vec())),
+    ) {
+        return Some(b64);
+    }
+
+    // 2) Se o próprio recurso selecionado for ICON, usar ele diretamente
+    if key.resource_type == TYPE_ICON {
+        if let Some(entry) = package.files.iter().find(|entry| {
+            entry.resource_type == TYPE_ICON
+                && entry.resource_group == key.resource_group
+                && entry.instance == key.instance
+        }) {
+            let data = entry.data();
+            if is_valid_png(data) {
+                return Some(STANDARD.encode(data));
+            }
+        }
+    }
+
+    // 3) ICON com a mesma instance do recurso selecionado
+    if let Some(b64) = encode_best_preview(
+        package
+            .files
+            .iter()
+            .filter(|entry| entry.resource_type == TYPE_ICON && entry.instance == key.instance)
+            .map(|entry| (entry.data().len(), entry.data().to_vec())),
+    ) {
+        return Some(b64);
+    }
+
+    // 4) ICON apontado por manifest / XML de objeto
+    if let Some(icon) = object_manifest_icon_ref(package, key) {
+        if let Some(entry) = package.files.iter().find(|entry| {
+            entry.resource_type == icon.resource_type
+                && entry.resource_group == icon.resource_group
+                && entry.instance == icon.instance
+        }) {
+            let data = entry.data();
+            if is_valid_png(data) {
+                return Some(STANDARD.encode(data));
+            }
+        }
+    }
+
+    // 5) IMG / IMAG (skin e afins)
+    encode_best_preview(
+        package
+            .files
+            .iter()
+            .filter(|entry| entry.instance == key.instance)
+            .filter(|entry| {
+                matches!(
+                    entry.resource_type,
+                    TYPE_IMG | TYPE_IMAG_JPG | TYPE_IMAG_PNG | TYPE_IMAG_TGA
+                )
+            })
+            .map(|entry| (entry.data().len(), entry.data().to_vec())),
+    )
+}
+
+fn selected_entry_indices(package: &DBPF<'_>, keys: &HashSet<String>) -> Vec<usize> {
+    let expanded = expand_compound_keys(keys);
+    package
+        .files
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, entry)| expanded.contains(&key_string(entry)).then_some(idx))
+        .collect()
+}
+
+fn matching_entry_index(package: &DBPF<'_>, parts: ResourceKeyParts) -> Option<usize> {
+    package.files.iter().position(|entry| {
+        entry.resource_type == parts.resource_type
+            && entry.resource_group == parts.resource_group
+            && entry.instance == parts.instance
+    })
+}
+
+fn export_folder_name(package_path: &str) -> String {
+    Path::new(package_path)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string()
+}
+
+fn validate_package_extension(package_path: &str) -> Result<(), String> {
+    let ext = Path::new(package_path)
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "package" | "dbc" => Ok(()),
+        _ => Err("Selecione apenas arquivos .package ou .dbc.".to_string()),
+    }
+}
+
+fn read_le_u32(data: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        data.get(offset..offset + 4)?.try_into().ok()?,
+    ))
+}
+
+fn read_le_i32(data: &[u8], offset: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(
+        data.get(offset..offset + 4)?.try_into().ok()?,
+    ))
+}
+
+fn read_le_u64(data: &[u8], offset: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(
+        data.get(offset..offset + 8)?.try_into().ok()?,
+    ))
+}
+
+fn known_clone_type(resource_type: u32) -> bool {
+    matches!(
+        resource_type,
+        TYPE_CASP
+            | TYPE_FACE
+            | TYPE_SKINTONE
+            | TYPE_PATTERN
+            | TYPE_XML
+            | TYPE_THUM_SMALL
+            | TYPE_THUM_MED
+            | TYPE_THUM_LARGE
+            | TYPE_IMG
+            | TYPE_IMAG_JPG
+            | TYPE_IMAG_PNG
+            | TYPE_IMAG_TGA
+            | TYPE_GEOM
+            | TYPE_VPXY
+            | TYPE_MODL
+            | TYPE_KEY
+            | TYPE_MLOD
+            | TYPE_MTST
+            | TYPE_BONE
+            | TYPE_TXTC
+            | TYPE_BOND
+            | TYPE_BBLN
+            | TYPE_BGEO
+            | TYPE_FBLN
+            | TYPE_OBJD
+            | TYPE_OBJK
+            | TYPE_RSLT
+            | TYPE_FTPT
+            | TYPE_LITE
+            | TYPE_RIG
+            | TYPE_ICON
+    )
+}
+
+fn parse_trailing_tgi_block_list(data: &[u8], required: &[u32]) -> Vec<ResourceKeyParts> {
+    if data.len() < 17 {
+        return Vec::new();
+    }
+
+    let search_start = data.len().saturating_sub(1024);
+    let mut best: Vec<ResourceKeyParts> = Vec::new();
+    let mut best_offset = 0usize;
+
+    for offset in search_start..data.len() {
+        let count = data[offset] as usize;
+        if count == 0 || count > 128 {
+            continue;
+        }
+        let end = offset + 1 + count * 16;
+        if end > data.len() {
+            continue;
+        }
+        if data.len() - end > 16 {
+            continue;
+        }
+
+        let mut blocks = Vec::with_capacity(count);
+        let mut cursor = offset + 1;
+        let mut ok = true;
+        let mut hits_required = 0usize;
+
+        for _ in 0..count {
+            let instance = match read_le_u64(data, cursor) {
+                Some(v) => v,
+                None => {
+                    ok = false;
+                    break;
+                }
+            };
+            let resource_group = match read_le_u32(data, cursor + 8) {
+                Some(v) => v,
+                None => {
+                    ok = false;
+                    break;
+                }
+            };
+            let resource_type = match read_le_u32(data, cursor + 12) {
+                Some(v) => v,
+                None => {
+                    ok = false;
+                    break;
+                }
+            };
+            cursor += 16;
+
+            if !known_clone_type(resource_type) {
+                ok = false;
+                break;
+            }
+            if required.contains(&resource_type) {
+                hits_required += 1;
+            }
+            blocks.push(ResourceKeyParts {
+                resource_type,
+                resource_group,
+                instance,
+            });
+        }
+
+        if !ok || hits_required == 0 {
+            continue;
+        }
+        if blocks.len() > best.len() || (blocks.len() == best.len() && offset > best_offset) {
+            best = blocks;
+            best_offset = offset;
+        }
+    }
+
+    best
+}
+
+fn tgi_refs_from_data(package: &DBPF<'_>, data: &[u8], allowed: &[u32]) -> Vec<ResourceKeyParts> {
+    let mut found = HashSet::new();
+    if data.len() < 16 {
+        return Vec::new();
+    }
+
+    for window in data.windows(16) {
+        let resource_type = u32::from_le_bytes([window[0], window[1], window[2], window[3]]);
+        if !allowed.contains(&resource_type) {
+            continue;
+        }
+        let resource_group = u32::from_le_bytes([window[4], window[5], window[6], window[7]]);
+        let instance = u64::from_le_bytes([
+            window[8], window[9], window[10], window[11], window[12], window[13], window[14],
+            window[15],
+        ]);
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group,
+            instance,
+        };
+        if matching_entry_index(package, parts).is_some() {
+            found.insert(parts);
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+fn utf16le_lossy(data: &[u8]) -> String {
+    let mut words = Vec::with_capacity(data.len() / 2);
+    for chunk in data.chunks_exact(2) {
+        words.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+    }
+    String::from_utf16_lossy(&words)
+}
+
+fn textual_key_refs_from_text(
+    package: &DBPF<'_>,
+    text: &str,
+    allowed: &[u32],
+) -> Vec<ResourceKeyParts> {
+    let re = Regex::new(r"(?i)key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})").unwrap();
+    let mut found = HashSet::new();
+
+    for captures in re.captures_iter(text) {
+        let resource_type = match u32::from_str_radix(&captures[1], 16) {
+            Ok(value) if allowed.contains(&value) => value,
+            _ => continue,
+        };
+        let resource_group = match u32::from_str_radix(&captures[2], 16) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        let instance = match u64::from_str_radix(&captures[3], 16) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group,
+            instance,
+        };
+        if matching_entry_index(package, parts).is_some() {
+            found.insert(parts);
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+fn textual_key_refs_from_data(
+    package: &DBPF<'_>,
+    data: &[u8],
+    allowed: &[u32],
+) -> Vec<ResourceKeyParts> {
+    let mut found = HashSet::new();
+
+    let utf8 = String::from_utf8_lossy(data);
+    for parts in textual_key_refs_from_text(package, &utf8, allowed) {
+        found.insert(parts);
+    }
+
+    if data.windows(2).any(|pair| pair[1] == 0) {
+        let utf16 = utf16le_lossy(data);
+        for parts in textual_key_refs_from_text(package, &utf16, allowed) {
+            found.insert(parts);
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+fn same_instance_companions(
+    package: &DBPF<'_>,
+    parts: ResourceKeyParts,
+    include_thumbnails: bool,
+) -> Vec<ResourceKeyParts> {
+    let mut wanted: HashSet<u32> = HashSet::new();
+    match parts.resource_type {
+        TYPE_CASP => {
+            if include_thumbnails {
+                wanted.extend([TYPE_THUM_SMALL, TYPE_THUM_MED, TYPE_THUM_LARGE]);
+            }
+        }
+        TYPE_TXTC => {
+            wanted.extend([TYPE_IMG, TYPE_IMAG_JPG, TYPE_IMAG_PNG, TYPE_IMAG_TGA]);
+        }
+        TYPE_FACE => {
+            wanted.extend([TYPE_BGEO]);
+        }
+        TYPE_VPXY => {
+            wanted.extend([
+                TYPE_BOND, TYPE_MTST, TYPE_XML, TYPE_RSLT, TYPE_FTPT, TYPE_LITE, TYPE_RIG,
+            ]);
+        }
+        TYPE_MODL | TYPE_MLOD | TYPE_GEOM => {
+            wanted.extend([TYPE_BONE]);
+        }
+        TYPE_OBJD | TYPE_OBJK => {
+            wanted.extend([
+                TYPE_VPXY, TYPE_XML, TYPE_TXTC, TYPE_RSLT, TYPE_FTPT, TYPE_LITE, TYPE_RIG,
+            ]);
+        }
+        _ => {}
+    }
+
+    package
+        .files
+        .iter()
+        .filter(|entry| entry.instance == parts.instance)
+        .filter(|entry| {
+            !(entry.resource_type == parts.resource_type
+                && entry.resource_group == parts.resource_group)
+        })
+        .filter(|entry| wanted.contains(&entry.resource_type))
+        .map(|entry| ResourceKeyParts {
+            resource_type: entry.resource_type,
+            resource_group: entry.resource_group,
+            instance: entry.instance,
+        })
+        .collect()
+}
+
+fn add_key(
+    resolved: &mut HashSet<String>,
+    queue: &mut VecDeque<ResourceKeyParts>,
+    parts: ResourceKeyParts,
+) {
+    let key = key_string_from_parts(parts);
+    if resolved.insert(key) {
+        queue.push_back(parts);
+    }
+}
+
+fn enqueue_key(
+    package: &DBPF<'_>,
+    include_thumbnails: bool,
+    resolved: &mut HashSet<String>,
+    queue: &mut VecDeque<ResourceKeyParts>,
+    parts: ResourceKeyParts,
+) {
+    add_key(resolved, queue, parts);
+    for companion in same_instance_companions(package, parts, include_thumbnails) {
+        add_key(resolved, queue, companion);
+    }
+}
+
+fn casp_direct_refs(package: &DBPF<'_>, casp: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, casp) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    if data.len() < 9 {
+        return Vec::new();
+    }
+
+    let Some(rel_tgi_pos) = read_le_i32(data, 4) else {
+        return Vec::new();
+    };
+    if rel_tgi_pos < 0 {
+        return Vec::new();
+    }
+    let tgi_pos = rel_tgi_pos as usize + 8;
+    if tgi_pos >= data.len() {
+        return Vec::new();
+    }
+
+    let count = data[tgi_pos] as usize;
+    let mut cursor = tgi_pos + 1;
+    let mut found = Vec::new();
+    let allowed = [
+        TYPE_XML,
+        TYPE_BBLN,
+        TYPE_VPXY,
+        TYPE_TXTC,
+        TYPE_BOND,
+        TYPE_BGEO,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+
+    for _ in 0..count {
+        if cursor + 16 > data.len() {
+            break;
+        }
+        let instance = match read_le_u64(data, cursor) {
+            Some(v) => v,
+            None => break,
+        };
+        let resource_group = match read_le_u32(data, cursor + 8) {
+            Some(v) => v,
+            None => break,
+        };
+        let resource_type = match read_le_u32(data, cursor + 12) {
+            Some(v) => v,
+            None => break,
+        };
+        cursor += 16;
+
+        if !allowed.contains(&resource_type) {
+            continue;
+        }
+
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group,
+            instance,
+        };
+        if matching_entry_index(package, parts).is_some() {
+            found.push(parts);
+        }
+    }
+
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn vpxy_direct_refs(package: &DBPF<'_>, vpxy: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, vpxy) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+
+    let mut found = Vec::new();
+    let allowed = [
+        TYPE_MODL, TYPE_KEY, TYPE_MLOD, TYPE_GEOM, TYPE_MTST, TYPE_XML, TYPE_TXTC, TYPE_BONE,
+        TYPE_RSLT, TYPE_FTPT, TYPE_LITE, TYPE_RIG,
+    ];
+
+    // VPXY carries a TGIBlockList that explicitly points to the BONE/GEOM chain.
+    // Prefer that structured list before any looser binary scan.
+    for parts in parse_trailing_tgi_block_list(data, &[TYPE_BONE, TYPE_GEOM]) {
+        if allowed.contains(&parts.resource_type) && matching_entry_index(package, parts).is_some()
+        {
+            found.push(parts);
+        }
+    }
+
+    if found.is_empty() {
+        found.extend(tgi_refs_from_data(package, data, &allowed));
+    }
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn modl_direct_refs(package: &DBPF<'_>, modl: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, modl) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_KEY,
+        TYPE_MLOD,
+        TYPE_GEOM,
+        TYPE_TXTC,
+        TYPE_BONE,
+        TYPE_XML,
+        TYPE_RSLT,
+        TYPE_FTPT,
+        TYPE_LITE,
+        TYPE_RIG,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn mlod_direct_refs(package: &DBPF<'_>, mlod: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, mlod) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_GEOM,
+        TYPE_TXTC,
+        TYPE_BONE,
+        TYPE_XML,
+        TYPE_RSLT,
+        TYPE_FTPT,
+        TYPE_LITE,
+        TYPE_RIG,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn geom_direct_refs(package: &DBPF<'_>, geom: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, geom) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_TXTC,
+        TYPE_BONE,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+    tgi_refs_from_data(package, data, &allowed)
+}
+
+fn txtc_direct_refs(package: &DBPF<'_>, txtc: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, txtc) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_XML,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn xml_direct_refs(package: &DBPF<'_>, xml: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, xml) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_XML,
+        TYPE_TXTC,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+    if let Some(icon) = manifest_icon_ref(package, xml) {
+        found.push(icon);
+    }
+
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn bbln_direct_refs(package: &DBPF<'_>, bbln: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, bbln) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [TYPE_BGEO];
+    tgi_refs_from_data(package, data, &allowed)
+}
+
+fn scan_existing_instances_from_bytes(
+    package: &DBPF<'_>,
+    data: &[u8],
+    allowed: &[u32],
+) -> Vec<ResourceKeyParts> {
+    let allowed_set: HashSet<u32> = allowed.iter().copied().collect();
+    let mut found = Vec::new();
+    let mut seen: HashSet<ResourceKeyParts> = HashSet::new();
+
+    for entry in package
+        .files
+        .iter()
+        .filter(|e| allowed_set.contains(&e.resource_type))
+    {
+        let le = entry.instance.to_le_bytes();
+        if data.windows(8).any(|w| w == le) {
+            let parts = ResourceKeyParts {
+                resource_type: entry.resource_type,
+                resource_group: entry.resource_group,
+                instance: entry.instance,
+            };
+            if seen.insert(parts) {
+                found.push(parts);
+            }
+        }
+    }
+
+    found
+}
+
+fn objd_direct_refs(package: &DBPF<'_>, objd: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, objd) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_OBJK,
+        TYPE_VPXY,
+        TYPE_XML,
+        TYPE_RSLT,
+        TYPE_FTPT,
+        TYPE_LITE,
+        TYPE_RIG,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn objk_direct_refs(package: &DBPF<'_>, objk: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, objk) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_VPXY,
+        TYPE_XML,
+        TYPE_RSLT,
+        TYPE_FTPT,
+        TYPE_LITE,
+        TYPE_RIG,
+        TYPE_MODL,
+        TYPE_MLOD,
+        TYPE_GEOM,
+        TYPE_TXTC,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn object_seed_refs(package: &DBPF<'_>, seed: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(idx) = matching_entry_index(package, seed) else {
+        return Vec::new();
+    };
+    let data = package.files[idx].data();
+    let allowed = [
+        TYPE_OBJK,
+        TYPE_VPXY,
+        TYPE_MODL,
+        TYPE_MLOD,
+        TYPE_GEOM,
+        TYPE_TXTC,
+        TYPE_XML,
+        TYPE_MTST,
+        TYPE_RSLT,
+        TYPE_FTPT,
+        TYPE_LITE,
+        TYPE_RIG,
+        TYPE_IMG,
+        TYPE_IMAG_JPG,
+        TYPE_IMAG_PNG,
+        TYPE_IMAG_TGA,
+    ];
+
+    let mut found = tgi_refs_from_data(package, data, &allowed);
+    found.extend(textual_key_refs_from_data(package, data, &allowed));
+    found.extend(scan_existing_instances_from_bytes(package, data, &allowed));
+
+    let mut dedup = HashSet::new();
+    found.into_iter().filter(|p| dedup.insert(*p)).collect()
+}
+
+fn object_stbl_refs(package: &DBPF<'_>, objd_instance: u64) -> Vec<ResourceKeyParts> {
+    let suffix = (objd_instance & 0xFFFF_FFFF) as u32 as u64;
+    package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_STBL)
+        .filter(|entry| (entry.instance & 0xFFFF_FFFF) == suffix)
+        .map(|entry| ResourceKeyParts {
+            resource_type: entry.resource_type,
+            resource_group: entry.resource_group,
+            instance: entry.instance,
+        })
+        .collect()
+}
+
+fn object_group_members(package: &DBPF<'_>, objd: ResourceKeyParts) -> Vec<ResourceKeyParts> {
+    let Some(entry) = package.files.iter().find(|entry| {
+        entry.resource_type == objd.resource_type
+            && entry.resource_group == objd.resource_group
+            && entry.instance == objd.instance
+    }) else {
+        return Vec::new();
+    };
+
+    let mut found: HashSet<ResourceKeyParts> = HashSet::new();
+    let mut vpxy_instances: HashSet<u64> = HashSet::new();
+    let mut modl_instances: HashSet<u64> = HashSet::new();
+
+    let objd_parts = ResourceKeyParts {
+        resource_type: entry.resource_type,
+        resource_group: entry.resource_group,
+        instance: entry.instance,
+    };
+    found.insert(objd_parts);
+
+    for dep in objd_direct_refs(package, objd_parts) {
+        if dep.resource_type == TYPE_VPXY {
+            vpxy_instances.insert(dep.instance);
+        }
+        if dep.resource_type == TYPE_MODL {
+            modl_instances.insert(dep.instance);
+        }
+        found.insert(dep);
+
+        for companion in same_instance_companions(package, dep, false) {
+            if companion.resource_type == TYPE_VPXY {
+                vpxy_instances.insert(companion.instance);
+            }
+            if companion.resource_type == TYPE_MODL {
+                modl_instances.insert(companion.instance);
+            }
+            found.insert(companion);
+        }
+    }
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|e| e.resource_type == TYPE_OBJK && e.instance == objd.instance)
+    {
+        let objk_parts = ResourceKeyParts {
+            resource_type: candidate.resource_type,
+            resource_group: candidate.resource_group,
+            instance: candidate.instance,
+        };
+        found.insert(objk_parts);
+
+        for dep in objk_direct_refs(package, objk_parts) {
+            if dep.resource_type == TYPE_VPXY {
+                vpxy_instances.insert(dep.instance);
+            }
+            if dep.resource_type == TYPE_MODL {
+                modl_instances.insert(dep.instance);
+            }
+            found.insert(dep);
+
+            for companion in same_instance_companions(package, dep, false) {
+                if companion.resource_type == TYPE_VPXY {
+                    vpxy_instances.insert(companion.instance);
+                }
+                if companion.resource_type == TYPE_MODL {
+                    modl_instances.insert(companion.instance);
+                }
+                found.insert(companion);
+            }
+        }
+    }
+
+    for candidate in package
+        .files
+        .iter()
+        .filter(|e| e.resource_type == TYPE_VPXY && e.instance == objd.instance)
+    {
+        let parts = ResourceKeyParts {
+            resource_type: candidate.resource_type,
+            resource_group: candidate.resource_group,
+            instance: candidate.instance,
+        };
+        found.insert(parts);
+        vpxy_instances.insert(parts.instance);
+    }
+
+    let vpxy_parts: Vec<ResourceKeyParts> = package
+        .files
+        .iter()
+        .filter(|e| e.resource_type == TYPE_VPXY && vpxy_instances.contains(&e.instance))
+        .map(|e| ResourceKeyParts {
+            resource_type: e.resource_type,
+            resource_group: e.resource_group,
+            instance: e.instance,
+        })
+        .collect();
+
+    for vpxy in vpxy_parts {
+        for dep in vpxy_direct_refs(package, vpxy) {
+            if dep.resource_type == TYPE_MODL {
+                modl_instances.insert(dep.instance);
+            }
+            found.insert(dep);
+            for companion in same_instance_companions(package, dep, false) {
+                if companion.resource_type == TYPE_MODL {
+                    modl_instances.insert(companion.instance);
+                }
+                found.insert(companion);
+            }
+        }
+    }
+
+    let modl_parts: Vec<ResourceKeyParts> = package
+        .files
+        .iter()
+        .filter(|e| e.resource_type == TYPE_MODL && modl_instances.contains(&e.instance))
+        .map(|e| ResourceKeyParts {
+            resource_type: e.resource_type,
+            resource_group: e.resource_group,
+            instance: e.instance,
+        })
+        .collect();
+
+    for modl in modl_parts {
+        for dep in modl_direct_refs(package, modl) {
+            found.insert(dep);
+            for companion in same_instance_companions(package, dep, false) {
+                found.insert(companion);
+            }
+        }
+    }
+
+    // Final broad sweep from the object closure to catch auxiliaries that are only
+    // referenced textually or through looser TGI chains in object resources.
+    let seeds: Vec<ResourceKeyParts> = found.iter().copied().collect();
+    for seed in seeds {
+        match seed.resource_type {
+            TYPE_OBJD | TYPE_OBJK | TYPE_VPXY | TYPE_MODL | TYPE_MLOD | TYPE_XML | TYPE_TXTC => {
+                for dep in object_seed_refs(package, seed) {
+                    found.insert(dep);
+                    for companion in same_instance_companions(package, dep, false) {
+                        found.insert(companion);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Same-instance XML/TXTC companions commonly belong to the selected object closure.
+    let anchor_instances: HashSet<u64> = found.iter().map(|p| p.instance).collect();
+    for entry in package.files.iter().filter(|e| {
+        (e.resource_type == TYPE_XML || e.resource_type == TYPE_TXTC)
+            && anchor_instances.contains(&e.instance)
+    }) {
+        found.insert(ResourceKeyParts {
+            resource_type: entry.resource_type,
+            resource_group: entry.resource_group,
+            instance: entry.instance,
+        });
+    }
+
+    // Keep package/global manifest XML when present; pull ICON only if that manifest points to it.
+    for entry in package
+        .files
+        .iter()
+        .filter(|e| e.resource_type == TYPE_XML && e.instance == 0)
+    {
+        let parts = ResourceKeyParts {
+            resource_type: entry.resource_type,
+            resource_group: entry.resource_group,
+            instance: entry.instance,
+        };
+        found.insert(parts);
+    }
+
+    let xml_parts: Vec<ResourceKeyParts> = found
+        .iter()
+        .copied()
+        .filter(|p| p.resource_type == TYPE_XML)
+        .collect();
+    let mut found_icon = false;
+    for xml in xml_parts {
+        if let Some(icon) = manifest_icon_ref(package, xml) {
+            found.insert(icon);
+            found_icon = true;
+        }
+    }
+    if !found_icon {
+        if let Some(icon) = object_unique_icon_ref(package) {
+            found.insert(icon);
+        }
+    }
+
+    for part in object_stbl_refs(package, objd.instance) {
+        found.insert(part);
+    }
+
+    found.into_iter().collect()
+}
+
+fn collect_clone_keys(
+    package: &DBPF<'_>,
+    base_keys: &HashSet<String>,
+    include_thumbnails: bool,
+) -> Result<HashSet<String>, String> {
+    let mut resolved = HashSet::new();
+    let mut queue = VecDeque::new();
+
+    for key in base_keys {
+        let parts = parse_key(key)?;
+        enqueue_key(
+            package,
+            include_thumbnails,
+            &mut resolved,
+            &mut queue,
+            parts,
+        );
+        match parts.resource_type {
+            TYPE_CASP => {
+                for part in casp_direct_refs(package, parts) {
+                    enqueue_key(package, include_thumbnails, &mut resolved, &mut queue, part);
+                }
+            }
+            TYPE_FACE => {
+                for part in face_group_members(package, parts, &package_resource_names(package)) {
+                    enqueue_key(package, include_thumbnails, &mut resolved, &mut queue, part);
+                }
+            }
+            TYPE_OBJD => {
+                for part in object_group_members(package, parts) {
+                    enqueue_key(package, include_thumbnails, &mut resolved, &mut queue, part);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    while let Some(current) = queue.pop_front() {
+        let discovered = match current.resource_type {
+            TYPE_CASP => casp_direct_refs(package, current),
+            TYPE_FACE => face_group_members(package, current, &package_resource_names(package)),
+            TYPE_OBJD => object_group_members(package, current),
+            TYPE_OBJK => objk_direct_refs(package, current),
+            TYPE_VPXY => vpxy_direct_refs(package, current),
+            TYPE_MODL => modl_direct_refs(package, current),
+            TYPE_MLOD => mlod_direct_refs(package, current),
+            TYPE_GEOM => geom_direct_refs(package, current),
+            TYPE_TXTC => txtc_direct_refs(package, current),
+            TYPE_XML => xml_direct_refs(package, current),
+            TYPE_BBLN => bbln_direct_refs(package, current),
+            _ => Vec::new(),
+        };
+
+        for part in discovered {
+            if part == current {
+                continue;
+            }
+            enqueue_key(package, include_thumbnails, &mut resolved, &mut queue, part);
+        }
+    }
+
+    Ok(resolved)
+}
+
+fn expand_selection_for_export(
+    package: &DBPF<'_>,
+    base_keys: &HashSet<String>,
+    include_thumbnails: bool,
+) -> Result<HashSet<String>, String> {
+    let name_map = package_resource_names(package);
+    let mut selected = expand_selected_for_tones(package, base_keys, &name_map);
+    selected = expand_selected_for_faces(package, &selected, &name_map);
+    let extra = collect_clone_keys(package, &selected, include_thumbnails)?;
+    selected.extend(extra);
+    Ok(selected)
+}
+
+fn selection_output_stem(package: &DBPF<'_>, base_key: &str) -> String {
+    let name_map = package_resource_names(package);
+    let expanded_parts: Vec<&str> = base_key
+        .split("||")
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+        .collect();
+
+    if expanded_parts.len() > 1 {
+        let parsed: Vec<ResourceKeyParts> = expanded_parts
+            .iter()
+            .filter_map(|part| parse_key(part).ok())
+            .collect();
+        if let Some(first) = parsed.first().copied() {
+            if first.resource_type == TYPE_SKINTONE {
+                if let Some(entry) = package.files.iter().find(|entry| {
+                    entry.resource_type == first.resource_type
+                        && entry.resource_group == first.resource_group
+                        && entry.instance == first.instance
+                }) {
+                    let label = tone_display_name(entry, &name_map);
+                    if !label.trim().is_empty() {
+                        return sanitize_file_name(label.trim());
+                    }
+                }
+            }
+            if first.resource_type == TYPE_CASP {
+                if let Some(entry) = package.files.iter().find(|entry| {
+                    entry.resource_type == first.resource_type
+                        && entry.resource_group == first.resource_group
+                        && entry.instance == first.instance
+                }) {
+                    let label = object_display_label(package, entry, &name_map);
+                    if is_bodyhair_label(&label) {
+                        return sanitize_file_name(&format!(
+                            "{}-BodyHair",
+                            normalized_bodyhair_name(&label)
+                        ));
+                    }
+                }
+            }
+            if first.resource_type == TYPE_FACE {
+                if let Some(entry) = package.files.iter().find(|entry| {
+                    entry.resource_type == first.resource_type
+                        && entry.resource_group == first.resource_group
+                        && entry.instance == first.instance
+                }) {
+                    let label = normalized_face_name(&resource_label(entry, &name_map));
+                    if !label.trim().is_empty() {
+                        return sanitize_file_name(label.trim());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(parts) = parse_key(first_compound_key(base_key)) {
+        if let Some(entry) = package.files.iter().find(|entry| {
+            entry.resource_type == parts.resource_type
+                && entry.resource_group == parts.resource_group
+                && entry.instance == parts.instance
+        }) {
+            let label = if parts.resource_type == TYPE_SKINTONE {
+                tone_display_name(entry, &name_map)
+            } else {
+                object_display_label(package, entry, &name_map)
+            };
+            let trimmed = label.trim();
+            if !trimmed.is_empty() {
+                return sanitize_file_name(trimmed);
+            }
+        }
+        return sanitize_file_name(&format!(
+            "{}-{:016X}",
+            kind_from_type(parts.resource_type),
+            parts.instance
+        ));
+    }
+    sanitize_file_name("resource")
+}
+
+fn clone_package_file_name(package: &DBPF<'_>, base_key: &str) -> String {
+    format!("{}.package", selection_output_stem(package, base_key))
+}
+
+fn selected_label_file_name(
+    package: &DBPF<'_>,
+    selected_keys: &HashSet<String>,
+    entry: &DBPFEntry<'_>,
+    name_map: &BTreeMap<u64, String>,
+) -> String {
+    let Some(base_key) = selected_keys.iter().next() else {
+        return export_file_name(entry, name_map);
+    };
+
+    let Ok(first) = parse_key(first_compound_key(base_key)) else {
+        return export_file_name(entry, name_map);
+    };
+
+    if first.resource_type == TYPE_FACE {
+        return export_file_name(entry, name_map);
+    }
+
+    let base_parts = expand_compound_keys(selected_keys);
+    if !base_parts.contains(&key_string(entry)) {
+        return export_file_name(entry, name_map);
+    }
+
+    format!(
+        "{}.{}",
+        selection_output_stem(package, base_key),
+        extension_from_type(entry.resource_type)
+    )
+}
+
+fn unique_output_name(file_name: String, seen: &mut HashMap<String, usize>) -> String {
+    let key = file_name.to_lowercase();
+    let count = seen.entry(key).or_insert(0);
+    if *count == 0 {
+        *count = 1;
+        return file_name;
+    }
+    let suffix = *count;
+    *count += 1;
+
+    let path = Path::new(&file_name);
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| file_name.clone());
+    let ext = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_string());
+    match ext {
+        Some(ext) if !ext.is_empty() => format!("{} ({}).{}", stem, suffix, ext),
+        _ => format!("{} ({})", stem, suffix),
+    }
+}
+
+fn read_raw_writable_entry(
+    source_file: &mut File,
+    entry: &WritableEntry,
+) -> Result<Vec<u8>, String> {
+    source_file
+        .seek(SeekFrom::Start(entry.chunk_offset as u64))
+        .map_err(|e| e.to_string())?;
+    let mut raw = vec![0u8; entry.file_size as usize];
+    source_file
+        .read_exact(&mut raw)
+        .map_err(|e| e.to_string())?;
+    Ok(raw)
+}
+
+fn create_clone_package_from_loaded(
+    core_package: &DBPF<'_>,
+    source_package: &WritablePackage,
+    source_file: &mut File,
+    selected_keys: &[String],
+    include_thumbnails: bool,
+    enable_compression: bool,
+    clone_path: &Path,
+) -> Result<(String, usize), String> {
+    let selected: HashSet<String> = selected_keys.iter().cloned().collect();
+    let mut clone_keys = expand_selection_for_export(core_package, &selected, include_thumbnails)?;
+    clone_keys.retain(|key| {
+        parse_key(key)
+            .map(|parts| {
+                !is_manifest_tgi(parts.resource_type, parts.resource_group, parts.instance)
+            })
+            .unwrap_or(true)
+    });
+
+    if let Some(parent) = clone_path.parent() {
+        create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    let mut out_pkg =
+        WritablePackage::new(clone_path, enable_compression).map_err(|e| e.to_string())?;
+    let mut out_f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&out_pkg.path)
+        .map_err(|e| e.to_string())?;
+    out_f
+        .seek(SeekFrom::Start(out_pkg.index_position as u64))
+        .map_err(|e| e.to_string())?;
+
+    let filtered_key_data = if has_type_key(&clone_keys) {
+        Some(build_filtered_key_data(core_package, &clone_keys))
+    } else {
+        None
+    };
+
+    let mut count = 0usize;
+    for entry in &source_package.entries {
+        let key = key_string_from_writable(entry);
+        if !clone_keys.contains(&key)
+            || entry.type_id == TYPE_KEY
+            || is_manifest_tgi(entry.type_id, entry.group, entry.instance)
+        {
+            continue;
+        }
+
+        let raw = read_raw_writable_entry(source_file, entry)?;
+        let chunk_offset = out_f.stream_position().map_err(|e| e.to_string())? as u32;
+        out_f.write_all(&raw).map_err(|e| e.to_string())?;
+        out_pkg.entries.push(WritableEntry {
+            type_id: entry.type_id,
+            group: entry.group,
+            id1: entry.id1,
+            id2: entry.id2,
+            instance: entry.instance,
+            chunk_offset,
+            file_size: entry.file_size,
+            mem_size: entry.mem_size,
+            compressed: entry.compressed,
+            unknown2: entry.unknown2,
+        });
+        count += 1;
+    }
+
+    if let Some(raw) = filtered_key_data.filter(|raw| !raw.is_empty()) {
+        if let Some(template) = source_package
+            .entries
+            .iter()
+            .find(|entry| entry.type_id == TYPE_KEY)
+        {
+            let chunk_offset = out_f.stream_position().map_err(|e| e.to_string())? as u32;
+            out_f.write_all(&raw).map_err(|e| e.to_string())?;
+            out_pkg.entries.push(WritableEntry {
+                type_id: template.type_id,
+                group: template.group,
+                id1: template.id1,
+                id2: template.id2,
+                instance: template.instance,
+                chunk_offset,
+                file_size: raw.len() as u32,
+                mem_size: raw.len() as u32,
+                compressed: 0,
+                unknown2: template.unknown2,
+            });
+            count += 1;
+        }
+    }
+
+    out_pkg.index_position = out_f.stream_position().map_err(|e| e.to_string())? as u32;
+    out_pkg
+        .write_index_and_header()
+        .map_err(|e| e.to_string())?;
+    Ok((clone_path.display().to_string(), count))
+}
+
+fn create_clone_package_single(
+    payload: &ExportSelectionPayload,
+    clone_path: &Path,
+) -> Result<(String, usize), String> {
+    let package_bytes = read_dbpf_bytes(&payload.package_path)?;
+    let core_package =
+        DBPF::new(&package_bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+    let source_package = WritablePackage::load(&payload.package_path).map_err(|e| e.to_string())?;
+    let mut source_file = File::open(&payload.package_path).map_err(|e| e.to_string())?;
+
+    create_clone_package_from_loaded(
+        &core_package,
+        &source_package,
+        &mut source_file,
+        &payload.selected_keys,
+        payload.include_thumbnails,
+        payload.enable_compression,
+        clone_path,
+    )
+}
+
+fn export_selected_resources_single(
+    payload: &ExportSelectionPayload,
+    export_root: &Path,
+) -> Result<String, String> {
+    let mmap = open_package(&payload.package_path)?;
+    let package = parse_package(&mmap)?;
+    let name_map = package_resource_names(&package);
+    let selected_compound: HashSet<String> = payload.selected_keys.iter().cloned().collect();
+    let selected =
+        expand_selection_for_export(&package, &selected_compound, payload.include_thumbnails)?;
+    create_dir_all(export_root).map_err(|e| e.to_string())?;
+
+    let filtered_key_data = if has_type_key(&selected) {
+        Some(build_filtered_key_data(&package, &selected))
+    } else {
+        None
+    };
+
+    let mut seen_names = HashMap::new();
+    for idx in selected_entry_indices(&package, &selected) {
+        let entry = &package.files[idx];
+        if entry.resource_type == TYPE_KEY {
+            continue;
+        }
+        let file_name = unique_output_name(
+            selected_label_file_name(&package, &selected_compound, entry, &name_map),
+            &mut seen_names,
+        );
+        std::fs::write(export_root.join(file_name), entry.data()).map_err(|e| e.to_string())?;
+    }
+
+    if let Some(raw) = filtered_key_data.filter(|raw| !raw.is_empty()) {
+        if let Some(entry) = package
+            .files
+            .iter()
+            .find(|entry| entry.resource_type == TYPE_KEY)
+        {
+            let file_name = unique_output_name(export_file_name(entry, &name_map), &mut seen_names);
+            std::fs::write(export_root.join(file_name), raw).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(export_root.display().to_string())
+}
+
+fn zip_selected_resources_single(
+    payload: &ExportSelectionPayload,
+    zip_path: &Path,
+) -> Result<String, String> {
+    if payload.create_clone_package {
+        let temp_clone = zip_path.with_extension("package");
+        let (clone_path, _count) = create_clone_package_single(payload, &temp_clone)?;
+        let clone_pathbuf = PathBuf::from(&clone_path);
+        let zip_file = File::create(zip_path).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipWriter::new(zip_file);
+        let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let file_name = clone_pathbuf
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        zip.start_file(file_name, options)
+            .map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(&clone_pathbuf).map_err(|e| e.to_string())?;
+        zip.write_all(&bytes).map_err(|e| e.to_string())?;
+        zip.finish().map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&clone_pathbuf);
+        return Ok(zip_path.display().to_string());
+    }
+
+    let mmap = open_package(&payload.package_path)?;
+    let package = parse_package(&mmap)?;
+    let name_map = package_resource_names(&package);
+    let selected_compound: HashSet<String> = payload.selected_keys.iter().cloned().collect();
+    let selected =
+        expand_selection_for_export(&package, &selected_compound, payload.include_thumbnails)?;
+
+    let zip_file = File::create(zip_path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipWriter::new(zip_file);
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    let filtered_key_data = if has_type_key(&selected) {
+        Some(build_filtered_key_data(&package, &selected))
+    } else {
+        None
+    };
+
+    let mut seen_names = HashMap::new();
+    for idx in selected_entry_indices(&package, &selected) {
+        let entry = &package.files[idx];
+        if entry.resource_type == TYPE_KEY {
+            continue;
+        }
+        let file_name = unique_output_name(
+            selected_label_file_name(&package, &selected_compound, entry, &name_map),
+            &mut seen_names,
+        );
+        zip.start_file(file_name, options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(entry.data()).map_err(|e| e.to_string())?;
+    }
+
+    if let Some(raw) = filtered_key_data.filter(|raw| !raw.is_empty()) {
+        if let Some(entry) = package
+            .files
+            .iter()
+            .find(|entry| entry.resource_type == TYPE_KEY)
+        {
+            let file_name = unique_output_name(export_file_name(entry, &name_map), &mut seen_names);
+            zip.start_file(file_name, options)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(&raw).map_err(|e| e.to_string())?;
+        }
+    }
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(zip_path.display().to_string())
+}
+
+fn reveal_in_file_manager(path: &Path) {
+    let target = if path.exists() {
+        path.to_path_buf()
+    } else if let Some(parent) = path.parent() {
+        if parent.exists() {
+            parent.to_path_buf()
+        } else {
+            return;
+        }
+    } else {
+        return;
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("explorer").arg(target).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(target).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = Command::new("xdg-open").arg(target).spawn();
+    }
+}
+
+fn create_clone_package(payload: &ExportSelectionPayload) -> Result<(String, usize), String> {
+    let destination_dir = PathBuf::from(&payload.destination_folder);
+    create_dir_all(&destination_dir).map_err(|e| e.to_string())?;
+
+    if payload.selected_keys.len() <= 1 {
+        let clone_path = if let Some(key) = payload.selected_keys.first() {
+            let mmap = open_package(&payload.package_path)?;
+            let package = parse_package(&mmap)?;
+            destination_dir.join(clone_package_file_name(&package, key))
+        } else {
+            destination_dir.join(format!(
+                "{}-clone.package",
+                export_folder_name(&payload.package_path)
+            ))
+        };
+        return create_clone_package_single(payload, &clone_path);
+    }
+
+    let batch_root = multi_export_root(&payload.destination_folder, &payload.package_path);
+    create_dir_all(&batch_root).map_err(|e| e.to_string())?;
+
+    let mmap = open_package(&payload.package_path)?;
+    let package = parse_package(&mmap)?;
+    let mut total_count = 0usize;
+    for key in &payload.selected_keys {
+        let clone_path = batch_root.join(clone_package_file_name(&package, key));
+        let single_payload = ExportSelectionPayload {
+            package_path: payload.package_path.clone(),
+            destination_folder: payload.destination_folder.clone(),
+            selected_keys: vec![key.clone()],
+            include_thumbnails: payload.include_thumbnails,
+            enable_compression: payload.enable_compression,
+            create_clone_package: true,
+        };
+        let (_path, count) = create_clone_package_single(&single_payload, &clone_path)?;
+        total_count += count;
+    }
+
+    Ok((batch_root.display().to_string(), total_count))
+}
+
+#[tauri::command]
+pub fn scan_package_resources(payload: ScanPayload) -> Result<ScanResult, String> {
+    let package_path = payload.package_path.trim();
+    if package_path.is_empty() {
+        return Err("Nenhum package foi selecionado.".to_string());
+    }
+    validate_package_extension(package_path)?;
+
+    let mode_raw = payload.resource_type.trim().to_lowercase();
+    let resource_type = match mode_raw.as_str() {
+        "" => "all".to_string(),
+        "all" | "casp" | "face" | "skintone" | "pattern" | "object" => mode_raw,
+        _ => "all".to_string(),
+    };
+
+    std::panic::catch_unwind(|| {
+        let mmap = open_package(package_path)?;
+        let package = parse_package(&mmap)?;
+        let query = payload.search.unwrap_or_default().to_lowercase();
+        let name_map = package_resource_names(&package);
+
+        let items = if resource_type == "skintone" {
+            build_skintone_group_items(&package, &query, &name_map)
+        } else if resource_type == "face" {
+            build_face_group_items(&package, &query, &name_map)
+        } else if resource_type == "casp" {
+            build_casp_group_items(&package, &query, &name_map)
+        } else if resource_type == "all" {
+            let mut items: Vec<ResourceItem> = package
+                .files
+                .iter()
+                .filter(|entry| filter_matches(entry, "all"))
+                .filter(|entry| entry.resource_type != TYPE_SKINTONE)
+                .filter(|entry| entry.resource_type != TYPE_FACE)
+                .filter(|entry| entry.resource_type != TYPE_XML)
+                .filter(|entry| entry.resource_type != TYPE_CASP)
+                .map(|entry| build_item(&package, entry, &name_map))
+                .filter(|item| {
+                    query.is_empty()
+                        || item.label.to_lowercase().contains(&query)
+                        || item.key.to_lowercase().contains(&query)
+                        || item.kind.to_lowercase().contains(&query)
+                        || item.details.to_lowercase().contains(&query)
+                })
+                .collect();
+
+            items.extend(build_casp_group_items(&package, &query, &name_map));
+            items.extend(build_skintone_group_items(&package, &query, &name_map));
+            items.extend(build_face_group_items(&package, &query, &name_map));
+            items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+            items
+        } else {
+            let mut items: Vec<ResourceItem> = package
+                .files
+                .iter()
+                .filter(|entry| filter_matches(entry, &resource_type))
+                .filter(|entry| !(resource_type == "casp" && entry.resource_type == TYPE_XML))
+                .map(|entry| build_item(&package, entry, &name_map))
+                .filter(|item| {
+                    query.is_empty()
+                        || item.label.to_lowercase().contains(&query)
+                        || item.key.to_lowercase().contains(&query)
+                        || item.kind.to_lowercase().contains(&query)
+                        || item.details.to_lowercase().contains(&query)
+                })
+                .collect();
+
+            items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+            items
+        };
+
+        Ok(ScanResult { items })
+    })
+    .map_err(|_| "Falha ao carregar a lista de recursos deste package.".to_string())?
+}
+
+#[tauri::command]
+pub fn get_resource_preview(payload: PreviewPayload) -> Result<PreviewResult, String> {
+    validate_package_extension(&payload.package_path)?;
+    let mmap = open_package(&payload.package_path)?;
+    let package = parse_package(&mmap)?;
+    let key = parse_key(first_compound_key(&payload.resource_key))?;
+    let entry = package
+        .files
+        .iter()
+        .find(|entry| {
+            entry.resource_type == key.resource_type
+                && entry.resource_group == key.resource_group
+                && entry.instance == key.instance
+        })
+        .ok_or_else(|| "Resource not found in package.".to_string())?;
+
+    let name_map = package_resource_names(&package);
+
+    Ok(PreviewResult {
+        label: object_display_label(&package, entry, &name_map),
+        key: key_string(entry),
+        kind: kind_from_type(entry.resource_type).to_string(),
+        details: format!(
+            "Type 0x{:08X} • Group 0x{:08X}",
+            entry.resource_type, entry.resource_group
+        ),
+        thumb_base64: find_preview_base64(&package, key),
+    })
+}
+
+#[tauri::command]
+pub fn export_selected_resources(payload: ExportSelectionPayload) -> Result<String, String> {
+    if payload.destination_folder.trim().is_empty() {
+        return Err("Escolha uma pasta de destino.".to_string());
+    }
+    validate_package_extension(&payload.package_path)?;
+    if payload.create_clone_package {
+        let (path, _count) = create_clone_package(&payload)?;
+        return Ok(path);
+    }
+
+    let mmap = open_package(&payload.package_path)?;
+    let package = parse_package(&mmap)?;
+    let name_map = package_resource_names(&package);
+
+    if payload.selected_keys.len() <= 1 {
+        let export_root = PathBuf::from(&payload.destination_folder);
+        return export_selected_resources_single(&payload, &export_root);
+    }
+
+    let destination_dir = PathBuf::from(&payload.destination_folder);
+    create_dir_all(&destination_dir).map_err(|e| e.to_string())?;
+    let batch_root = multi_export_root(&payload.destination_folder, &payload.package_path);
+    create_dir_all(&batch_root).map_err(|e| e.to_string())?;
+    let batch_root_string = batch_root.display().to_string();
+    for key in &payload.selected_keys {
+        let export_root = selection_export_root(&package, &batch_root_string, key, &name_map);
+        let single_payload = ExportSelectionPayload {
+            package_path: payload.package_path.clone(),
+            destination_folder: payload.destination_folder.clone(),
+            selected_keys: vec![key.clone()],
+            include_thumbnails: payload.include_thumbnails,
+            enable_compression: payload.enable_compression,
+            create_clone_package: false,
+        };
+        let _ = export_selected_resources_single(&single_payload, &export_root)?;
+    }
+
+    Ok(batch_root.display().to_string())
+}
+
+#[tauri::command]
+pub fn zip_selected_resources(payload: ExportSelectionPayload) -> Result<String, String> {
+    if payload.destination_folder.trim().is_empty() {
+        return Err("Escolha uma pasta de destino.".to_string());
+    }
+    validate_package_extension(&payload.package_path)?;
+    if payload.selected_keys.len() <= 1 {
+        let zip_name = if let Some(base_key) = payload.selected_keys.first() {
+            format!("{}.zip", {
+                let mmap = open_package(&payload.package_path)?;
+                let package = parse_package(&mmap)?;
+                selection_output_stem(&package, base_key)
+            })
+        } else {
+            format!("{}.zip", export_folder_name(&payload.package_path))
+        };
+        let zip_path = PathBuf::from(&payload.destination_folder).join(zip_name);
+        return zip_selected_resources_single(&payload, &zip_path);
+    }
+
+    let mmap = open_package(&payload.package_path)?;
+    let package = parse_package(&mmap)?;
+    let destination_dir = PathBuf::from(&payload.destination_folder);
+    create_dir_all(&destination_dir).map_err(|e| e.to_string())?;
+    let batch_root = multi_export_root(&payload.destination_folder, &payload.package_path);
+    create_dir_all(&batch_root).map_err(|e| e.to_string())?;
+
+    for key in &payload.selected_keys {
+        let zip_path = batch_root.join(format!("{}.zip", selection_output_stem(&package, key)));
+        let single_payload = ExportSelectionPayload {
+            package_path: payload.package_path.clone(),
+            destination_folder: payload.destination_folder.clone(),
+            selected_keys: vec![key.clone()],
+            include_thumbnails: payload.include_thumbnails,
+            enable_compression: payload.enable_compression,
+            create_clone_package: payload.create_clone_package,
+        };
+        let _ = zip_selected_resources_single(&single_payload, &zip_path)?;
+    }
+    let name_map = package_resource_names(&package);
+    let batch_root_string = batch_root.display().to_string();
+    Ok(batch_root.display().to_string())
+}
+
+fn emit_progress(app: &AppHandle, progress: u8, message: impl Into<String>) {
+    let _ = app.emit(
+        "verify-progress",
+        ProgressPayload {
+            progress,
+            message: message.into(),
+        },
+    );
+}
+
+fn normalized_path_key(path: &Path) -> String {
+    let value = path.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        value.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        value
+    }
+}
+
+fn path_extension_lower(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+}
+
+fn source_priority(source_type: &str) -> u8 {
+    match source_type {
+        "mods" => 0,
+        "downloads" => 1,
+        "dcbackup" => 2,
+        "dccache" => 3,
+        _ => 10,
+    }
+}
+
+fn source_is_enabled(payload: &VerifyPayload, source_type: &str) -> bool {
+    match source_type {
+        "downloads" => payload.downloads_enabled,
+        "dcbackup" => payload.dcbackup_enabled,
+        "dccache" => payload.dccache_enabled,
+        _ => false,
+    }
+}
+
+fn preferred_candidate(existing: &FoundPackage, candidate: &FoundPackage) -> bool {
+    let existing_priority = source_priority(&existing.source_type);
+    let candidate_priority = source_priority(&candidate.source_type);
+    if candidate_priority != existing_priority {
+        return candidate_priority < existing_priority;
+    }
+    if existing.output_mode != candidate.output_mode {
+        return candidate.output_mode == "copy";
+    }
+    let existing_name = existing.name.to_ascii_lowercase();
+    let candidate_name = candidate.name.to_ascii_lowercase();
+    candidate_name < existing_name
+}
+
+fn is_null_resource_key(parts: ResourceKeyParts) -> bool {
+    parts.resource_type == 0 && parts.resource_group == 0 && parts.instance == 0
+}
+
+fn is_null_key_string(key: &str) -> bool {
+    parse_key(key).map(is_null_resource_key).unwrap_or(false)
+}
+
+fn collect_all_package_keys(package: &DBPF<'_>) -> HashSet<String> {
+    package
+        .files
+        .iter()
+        .map(key_string)
+        .filter(|key| !is_null_key_string(key))
+        .collect()
+}
+
+fn suppress_saved_sim_merged_candidates(
+    candidates: Vec<SavedSimCandidate>,
+) -> Vec<SavedSimCandidate> {
+    let mut keep = vec![true; candidates.len()];
+
+    for (merged_idx, merged) in candidates.iter().enumerate() {
+        if merged.matched_keys.is_empty() {
+            keep[merged_idx] = false;
+            continue;
+        }
+
+        let mut covering_children = 0usize;
+        let mut covered_matches = HashSet::new();
+
+        for (child_idx, child) in candidates.iter().enumerate() {
+            if child_idx == merged_idx
+                || child.all_keys.len() >= merged.all_keys.len()
+                || !child.all_keys.is_subset(&merged.all_keys)
+                || child.matched_keys.is_empty()
+            {
+                continue;
+            }
+
+            covering_children += 1;
+            covered_matches.extend(child.matched_keys.iter().cloned());
+        }
+
+        if covering_children >= 2 && merged.matched_keys.is_subset(&covered_matches) {
+            keep[merged_idx] = false;
+        }
+    }
+
+    candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, candidate)| keep[idx].then_some(candidate))
+        .collect()
+}
+
+fn detect_sims3_sources_inner(app: &AppHandle) -> Sims3SourcesResult {
+    let Ok(documents) = app.path().document_dir() else {
+        return Sims3SourcesResult {
+            root_folder: None,
+            downloads_folder: None,
+            dcbackup_folder: None,
+            dccache_folder: None,
+            downloads_available: false,
+            dcbackup_available: false,
+            dccache_available: false,
+            message: Some("Could not resolve the Windows Documents folder.".to_string()),
+        };
+    };
+
+    let root = documents.join("Electronic Arts").join("The Sims 3");
+    let downloads = root.join("Downloads");
+    let dcbackup = root.join("DCBackup");
+    let dccache = root.join("DCCache");
+    let root_exists = root.is_dir();
+
+    Sims3SourcesResult {
+        root_folder: Some(root.display().to_string()),
+        downloads_folder: Some(downloads.display().to_string()),
+        dcbackup_folder: Some(dcbackup.display().to_string()),
+        dccache_folder: Some(dccache.display().to_string()),
+        downloads_available: downloads.is_dir(),
+        dcbackup_available: dcbackup.is_dir(),
+        dccache_available: dccache.is_dir(),
+        message: if root_exists {
+            None
+        } else {
+            Some(format!(
+                "The Sims 3 folder was not found at {}.",
+                root.display()
+            ))
+        },
+    }
+}
+
+fn parse_sim_reskey(value: &str) -> Option<SavedSimManifestKey> {
+    let mut parts = value.trim().split(':');
+    let dependency_index = parts.next()?.trim().parse::<usize>().ok()?;
+    let resource_type = u32::from_str_radix(parts.next()?.trim(), 16).ok()?;
+    let resource_group = u32::from_str_radix(parts.next()?.trim(), 16).ok()?;
+    let instance = u64::from_str_radix(parts.next()?.trim(), 16).ok()?;
+
+    if parts.next().is_some() {
+        return None;
+    }
+
+    Some(SavedSimManifestKey {
+        dependency_index,
+        key: key_string_from_parts(ResourceKeyParts {
+            resource_type,
+            resource_group,
+            instance,
+        }),
+    })
+}
+
+fn collect_sim_manifest_keys(manifest: &str) -> Vec<SavedSimManifestKey> {
+    let mut keys = Vec::new();
+    let mut remaining = manifest;
+    const OPEN: &str = "<reskey>";
+    const CLOSE: &str = "</reskey>";
+
+    while let Some(open_pos) = remaining.find(OPEN) {
+        let value_start = open_pos + OPEN.len();
+        let after_open = &remaining[value_start..];
+        let Some(close_pos) = after_open.find(CLOSE) else {
+            break;
+        };
+
+        if let Some(parts) = parse_sim_reskey(&after_open[..close_pos]) {
+            keys.push(parts);
+        }
+
+        remaining = &after_open[close_pos + CLOSE.len()..];
+    }
+
+    keys
+}
+
+fn first_tag_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let rest = &xml[start..];
+    let end = rest.find(&close)?;
+    Some(rest[..end].trim())
+}
+
+fn dependency_package_ids(manifest: &str) -> Vec<&str> {
+    const OPEN: &str = "<dependencylist>";
+    const CLOSE: &str = "</dependencylist>";
+
+    let Some(start) = manifest.find(OPEN).map(|pos| pos + OPEN.len()) else {
+        return Vec::new();
+    };
+    let Some(end_rel) = manifest[start..].find(CLOSE) else {
+        return Vec::new();
+    };
+    let dependency_xml = &manifest[start..start + end_rel];
+
+    let mut ids = Vec::new();
+    let mut remaining = dependency_xml;
+    const PACKAGE_OPEN: &str = "<packageid>";
+    const PACKAGE_CLOSE: &str = "</packageid>";
+
+    while let Some(open_pos) = remaining.find(PACKAGE_OPEN) {
+        let value_start = open_pos + PACKAGE_OPEN.len();
+        let after_open = &remaining[value_start..];
+        let Some(close_pos) = after_open.find(PACKAGE_CLOSE) else {
+            break;
+        };
+
+        let value = after_open[..close_pos].trim();
+        if !value.is_empty() {
+            ids.push(value);
+        }
+
+        remaining = &after_open[close_pos + PACKAGE_CLOSE.len()..];
+    }
+
+    ids
+}
+
+fn collect_sim_owned_dependency_keys(manifest: &str) -> Result<HashSet<String>, String> {
+    let own_package_id = first_tag_value(manifest, "packageid")
+        .ok_or_else(|| "The .sim manifest does not contain a packageid.".to_string())?;
+
+    let dependency_ids = dependency_package_ids(manifest);
+    let own_dependency_index = dependency_ids
+        .iter()
+        .position(|package_id| package_id.eq_ignore_ascii_case(own_package_id))
+        .ok_or_else(|| {
+            "The .sim manifest packageid was not found in its dependencylist.".to_string()
+        })?;
+
+    let keys = collect_sim_manifest_keys(manifest)
+        .into_iter()
+        .filter(|manifest_key| manifest_key.dependency_index == own_dependency_index)
+        .map(|manifest_key| manifest_key.key)
+        .filter(|key| !is_null_key_string(key))
+        .filter(|key| {
+            parse_key(key)
+                .map(|parts| {
+                    matches!(
+                        parts.resource_type,
+                        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD | TYPE_XML
+                    )
+                })
+                .unwrap_or(false)
+        })
+        .collect::<HashSet<_>>();
+
+    if keys.is_empty() {
+        return Err(
+            "The .sim manifest does not contain ResourceKeys for its own dependency group."
+                .to_string(),
+        );
+    }
+
+    Ok(keys)
+}
+
+impl SimReader {
+    fn resource_keys(path: &Path) -> Result<HashSet<String>, String> {
+        let mem = File::open(path)
+            .and_then(|file| unsafe { Mmap::map(&file) })
+            .map_err(|e| format!("Could not open the .sim file: {e}"))?;
+        let sim = DBPF::new(&mem).map_err(|e| format!("Invalid .sim file: {e:?}"))?;
+
+        let manifest_entry = sim
+            .files
+            .iter()
+            .find(|entry| entry.resource_type == ResourceType::XMLManifest.to_u32().unwrap());
+
+        let Some(manifest_entry) = manifest_entry else {
+            return collect_sim_simo_fallback_keys(&sim);
+        };
+
+        let manifest = std::str::from_utf8(manifest_entry.data())
+            .map_err(|_| "The .sim XML manifest is not valid UTF-8.".to_string())?;
+        collect_sim_owned_dependency_keys(manifest)
+    }
+
+    fn usage_data(path: &Path) -> Result<InputUsageData, String> {
+        let keys = Self::resource_keys(path)?;
+        let sim_name = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .filter(|stem| !stem.trim().is_empty())
+            .map(|stem| sanitize_file_name(&stem))
+            .unwrap_or_else(|| "Sim".to_string());
+        let sim_id = stable_name_id(&sim_name);
+        let context = UsageContext::Sim {
+            sim_id,
+            sim_name,
+            household_id: None,
+            household_name: None,
+            is_npc: false,
+        };
+        let usage = keys
+            .iter()
+            .cloned()
+            .map(|key| UsageReference {
+                key,
+                context: context.clone(),
+            })
+            .collect();
+        Ok(InputUsageData {
+            all_keys: keys,
+            usage,
+        })
+    }
+}
+
+fn read_simo_resource_keys(data: &[u8]) -> Result<HashSet<String>, String> {
+    let table_offset = read_le_u32(data, 4)
+        .and_then(|offset| (offset as usize).checked_add(8))
+        .ok_or_else(|| "Invalid SIMO resource table offset.".to_string())?;
+    let count_bytes = data
+        .get(table_offset..table_offset + 2)
+        .ok_or_else(|| "Truncated SIMO resource table count.".to_string())?;
+    let count = u16::from_le_bytes(count_bytes.try_into().unwrap()) as usize;
+    let table_end = table_offset
+        .checked_add(2)
+        .and_then(|offset| {
+            count
+                .checked_mul(16)
+                .and_then(|size| offset.checked_add(size))
+        })
+        .ok_or_else(|| "Invalid SIMO resource table size.".to_string())?;
+    if table_end > data.len() {
+        return Err("Truncated SIMO resource table.".to_string());
+    }
+
+    let mut keys = HashSet::new();
+    for index in 0..count {
+        let offset = table_offset + 2 + index * 16;
+        let Some(instance) = read_le_u64(data, offset) else {
+            continue;
+        };
+        let Some(resource_group) = read_le_u32(data, offset + 8) else {
+            continue;
+        };
+        let Some(resource_type) = read_le_u32(data, offset + 12) else {
+            continue;
+        };
+        if !matches!(resource_type, TYPE_CASP | TYPE_FACE | TYPE_SKINTONE) {
+            continue;
+        }
+
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group,
+            instance,
+        };
+        if !is_null_resource_key(parts) {
+            keys.insert(key_string_from_parts(parts));
+        }
+    }
+    Ok(keys)
+}
+
+fn collect_sim_simo_fallback_keys(sim: &DBPF<'_>) -> Result<HashSet<String>, String> {
+    if sim
+        .files
+        .iter()
+        .all(|entry| entry.resource_type != TYPE_SIME)
+    {
+        return Err(
+            "The .sim file contains neither an XML manifest nor a SIME resource.".to_string(),
+        );
+    }
+
+    let mut keys = HashSet::new();
+    let mut valid_simo_resources = 0usize;
+    let mut first_error = None;
+    for entry in sim
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_SIMO)
+    {
+        match read_simo_resource_keys(entry.data()) {
+            Ok(simo_keys) => {
+                valid_simo_resources += 1;
+                keys.extend(simo_keys);
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+
+    if valid_simo_resources == 0 {
+        return Err(first_error
+            .unwrap_or_else(|| "The .sim file has no readable SIMO resource tables.".to_string()));
+    }
+
+    remove_official_game_keys(&mut keys)?;
+    if keys.is_empty() {
+        return Err("The .sim file does not contain referenced CC keys.".to_string());
+    }
+    Ok(keys)
+}
+
+fn collect_type_first_reference_keys(data: &[u8], resource_type: u32) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for window in data.windows(16) {
+        let found_type = u32::from_le_bytes(window[0..4].try_into().unwrap());
+        if found_type != resource_type {
+            continue;
+        }
+        let parts = ResourceKeyParts {
+            resource_type: found_type,
+            resource_group: u32::from_le_bytes(window[4..8].try_into().unwrap()),
+            instance: u64::from_le_bytes(window[8..16].try_into().unwrap()),
+        };
+        if !is_null_resource_key(parts) && parts.instance != 0 {
+            keys.insert(key_string_from_parts(parts));
+        }
+    }
+    keys
+}
+
+fn collect_household_object_keys(package: &DBPF<'_>) -> HashSet<String> {
+    package
+        .files
+        .iter()
+        .flat_map(|entry| collect_type_first_reference_keys(entry.data(), TYPE_OBJD))
+        .collect()
+}
+
+fn collect_sime_save_references(
+    data: &[u8],
+    simo_refs: &mut HashSet<(u32, u64)>,
+    direct_keys: &mut HashSet<String>,
+) {
+    for window in data.windows(16) {
+        let resource_type = u32::from_le_bytes(window[12..16].try_into().unwrap());
+        if !matches!(resource_type, TYPE_SIMO | TYPE_SKINTONE) {
+            continue;
+        }
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group: u32::from_le_bytes(window[8..12].try_into().unwrap()),
+            instance: u64::from_le_bytes(window[0..8].try_into().unwrap()),
+        };
+        if is_null_resource_key(parts) || parts.instance == 0 {
+            continue;
+        }
+        if resource_type == TYPE_SIMO {
+            simo_refs.insert((parts.resource_group, parts.instance));
+        } else {
+            direct_keys.insert(key_string_from_parts(parts));
+        }
+    }
+}
+
+fn add_usage_reference(usage: &mut Vec<UsageReference>, key: String, context: UsageContext) {
+    if usage.iter().any(|r| r.key == key && r.context == context) {
+        return;
+    }
+    usage.push(UsageReference { key, context });
+}
+
+fn collect_sime_usage_references(
+    data: &[u8],
+    context: &UsageContext,
+    simo_refs: &mut HashMap<(u32, u64), Vec<UsageContext>>,
+    usage: &mut Vec<UsageReference>,
+) {
+    for window in data.windows(16) {
+        let resource_type = u32::from_le_bytes(window[12..16].try_into().unwrap());
+        if !matches!(resource_type, TYPE_SIMO | TYPE_SKINTONE) {
+            continue;
+        }
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group: u32::from_le_bytes(window[8..12].try_into().unwrap()),
+            instance: u64::from_le_bytes(window[0..8].try_into().unwrap()),
+        };
+        if is_null_resource_key(parts) || parts.instance == 0 {
+            continue;
+        }
+        if resource_type == TYPE_SIMO {
+            simo_refs
+                .entry((parts.resource_group, parts.instance))
+                .or_default()
+                .push(context.clone());
+        } else {
+            add_usage_reference(usage, key_string_from_parts(parts), context.clone());
+        }
+    }
+}
+
+fn filter_usage_to_keys(data: &mut InputUsageData, allowed_keys: &HashSet<String>) {
+    data.all_keys.retain(|key| allowed_keys.contains(key));
+    data.usage
+        .retain(|reference| allowed_keys.contains(&reference.key));
+}
+
+fn usage_by_key(references: &[UsageReference]) -> HashMap<String, Vec<UsageContext>> {
+    let mut by_key: HashMap<String, Vec<UsageContext>> = HashMap::new();
+    for reference in references {
+        let contexts = by_key.entry(reference.key.clone()).or_default();
+        if !contexts.iter().any(|context| context == &reference.context) {
+            contexts.push(reference.context.clone());
+        }
+    }
+    by_key
+}
+
+fn save_game_child_files(path: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = std::fs::read_dir(path)
+        .map_err(|e| format!("Could not read save game folder {}: {e}", path.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .collect::<Vec<_>>();
+    files.sort();
+    Ok(files)
+}
+
+fn famd_member_sim_ids(data: &[u8], known_sim_ids: &HashSet<u64>) -> Vec<u64> {
+    const NAME_LENGTH_OFFSET: usize = 16;
+    const NAME_OFFSET: usize = 20;
+
+    let Some(count_bytes) = data.get(NAME_LENGTH_OFFSET..NAME_OFFSET) else {
+        return Vec::new();
+    };
+    let count = u32::from_le_bytes(count_bytes.try_into().unwrap()) as usize;
+    let Some(scan_start) = NAME_OFFSET.checked_add(count.saturating_mul(2)) else {
+        return Vec::new();
+    };
+    if scan_start >= data.len() {
+        return Vec::new();
+    }
+
+    let mut found = HashSet::new();
+    for window in data[scan_start..].windows(8) {
+        let sim_id = u64::from_le_bytes(window.try_into().unwrap());
+        if sim_id != 0 && known_sim_ids.contains(&sim_id) {
+            found.insert(sim_id);
+        }
+    }
+
+    let mut found = found.into_iter().collect::<Vec<_>>();
+    found.sort_unstable();
+    found
+}
+
+fn save_households_by_id(files: &[PathBuf]) -> HashMap<u64, String> {
+    let mut households = HashMap::new();
+    let mut ambiguous = HashSet::new();
+
+    for nhd in files
+        .iter()
+        .filter(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")))
+    {
+        let Ok(bytes) = read_dbpf_bytes(&nhd.to_string_lossy()) else {
+            continue;
+        };
+        let Ok(package) = DBPF::new(&bytes) else {
+            continue;
+        };
+
+        for entry in package
+            .files
+            .iter()
+            .filter(|entry| entry.resource_type == TYPE_FAMD)
+        {
+            if entry.instance == 0 {
+                continue;
+            }
+            let Some(name) = family_name_from_famd(entry.data()) else {
+                continue;
+            };
+            match households.get(&entry.instance) {
+                Some(existing) if existing != &name => {
+                    ambiguous.insert(entry.instance);
+                }
+                None => {
+                    households.insert(entry.instance, name);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    households.retain(|id, _| !ambiguous.contains(id));
+    households
+}
+
+fn inferred_save_households(
+    files: &[PathBuf],
+    known_sim_ids: &HashSet<u64>,
+) -> HashMap<u64, (u64, String)> {
+    let mut candidates: HashMap<u64, Vec<(u64, String)>> = HashMap::new();
+
+    for nhd in files
+        .iter()
+        .filter(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")))
+    {
+        let Ok(bytes) = read_dbpf_bytes(&nhd.to_string_lossy()) else {
+            continue;
+        };
+        let Ok(package) = DBPF::new(&bytes) else {
+            continue;
+        };
+
+        for entry in package
+            .files
+            .iter()
+            .filter(|entry| entry.resource_type == TYPE_FAMD)
+        {
+            let Some(household_name) = family_name_from_famd(entry.data()) else {
+                continue;
+            };
+            let household_id = if entry.instance != 0 {
+                entry.instance
+            } else {
+                stable_name_id(&household_name)
+            };
+
+            for sim_id in famd_member_sim_ids(entry.data(), known_sim_ids) {
+                candidates
+                    .entry(sim_id)
+                    .or_default()
+                    .push((household_id, household_name.clone()));
+            }
+        }
+    }
+
+    // Only accept unambiguous memberships. A guessed association is worse than
+    // leaving the object at world level.
+    candidates
+        .into_iter()
+        .filter_map(|(sim_id, households)| {
+            let mut unique = households;
+            unique.sort();
+            unique.dedup();
+            (unique.len() == 1).then(|| (sim_id, unique.remove(0)))
+        })
+        .collect()
+}
+
+fn with_inferred_household(
+    context: &UsageContext,
+    households: &HashMap<u64, (u64, String)>,
+) -> UsageContext {
+    match context {
+        UsageContext::Sim {
+            sim_id,
+            sim_name,
+            is_npc,
+            ..
+        } => {
+            let Some((household_id, household_name)) = households.get(sim_id) else {
+                return context.clone();
+            };
+            UsageContext::Sim {
+                sim_id: *sim_id,
+                sim_name: sim_name.clone(),
+                household_id: Some(*household_id),
+                household_name: Some(household_name.clone()),
+                is_npc: *is_npc,
+            }
+        }
+        _ => context.clone(),
+    }
+}
+
+impl SaveGameReader {
+    fn supports(path: &Path) -> bool {
+        if !path.is_dir() {
+            return false;
+        }
+        let Ok(files) = save_game_child_files(path) else {
+            return false;
+        };
+        let has_nhd = files
+            .iter()
+            .any(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")));
+        let has_save_database = files.iter().any(|file| {
+            let name = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            name == "traveldb.package" || name.ends_with("exportdb.package")
+        });
+        has_nhd && has_save_database
+    }
+
+    fn resource_keys(path: &Path) -> Result<HashSet<String>, String> {
+        if !Self::supports(path) {
+            return Err(
+                "The selected folder is not a recognizable The Sims 3 save game.".to_string(),
+            );
+        }
+        let files = save_game_child_files(path)?;
+        let mut keys = HashSet::new();
+        let mut referenced_simos = HashSet::new();
+        let mut readable_simo_count = 0usize;
+
+        if let Some(travel_db) = files.iter().find(|file| {
+            file.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.eq_ignore_ascii_case("TravelDB.package"))
+                .unwrap_or(false)
+        }) {
+            let bytes = read_dbpf_bytes(&travel_db.to_string_lossy())?;
+            let package =
+                DBPF::new(&bytes).map_err(|e| format!("Invalid TravelDB.package: {e:?}"))?;
+            for entry in package
+                .files
+                .iter()
+                .filter(|entry| entry.resource_type == TYPE_SIME)
+            {
+                collect_sime_save_references(entry.data(), &mut referenced_simos, &mut keys);
+            }
+        }
+
+        let mut referenced_simo_keys = HashSet::new();
+        let mut fallback_simo_keys = HashSet::new();
+        let mut referenced_simo_count = 0usize;
+        for export_db in files.iter().filter(|file| {
+            file.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_ascii_lowercase().ends_with("exportdb.package"))
+                .unwrap_or(false)
+        }) {
+            let bytes = read_dbpf_bytes(&export_db.to_string_lossy())?;
+            let package = DBPF::new(&bytes)
+                .map_err(|e| format!("Invalid ExportDB package {}: {e:?}", export_db.display()))?;
+            for entry in package
+                .files
+                .iter()
+                .filter(|entry| entry.resource_type == TYPE_SIMO)
+            {
+                let Ok(simo_keys) = read_simo_resource_keys(entry.data()) else {
+                    continue;
+                };
+                readable_simo_count += 1;
+                fallback_simo_keys.extend(simo_keys.iter().cloned());
+                if referenced_simos.contains(&(entry.resource_group, entry.instance)) {
+                    referenced_simo_count += 1;
+                    referenced_simo_keys.extend(simo_keys);
+                }
+            }
+        }
+        if referenced_simo_count > 0 {
+            keys.extend(referenced_simo_keys);
+        } else {
+            keys.extend(fallback_simo_keys);
+        }
+
+        for nhd in files
+            .iter()
+            .filter(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")))
+        {
+            let bytes = read_dbpf_bytes(&nhd.to_string_lossy())?;
+            let package = DBPF::new(&bytes)
+                .map_err(|e| format!("Invalid NHD world database {}: {e:?}", nhd.display()))?;
+            for entry in &package.files {
+                match entry.resource_type {
+                    TYPE_REFS | TYPE_INV => {
+                        keys.extend(collect_type_first_reference_keys(entry.data(), TYPE_OBJD))
+                    }
+                    TYPE_OBJD => {
+                        let key = key_string(entry);
+                        if !is_null_key_string(&key) {
+                            keys.insert(key);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if readable_simo_count == 0 && keys.is_empty() {
+            return Err("The save game contains no readable Sim or object references.".to_string());
+        }
+        remove_official_game_keys(&mut keys)?;
+        if keys.is_empty() {
+            return Err(
+                "The save game does not contain referenced custom-content keys.".to_string(),
+            );
+        }
+        Ok(keys)
+    }
+
+    fn usage_data(path: &Path) -> Result<InputUsageData, String> {
+        if !Self::supports(path) {
+            return Err(
+                "The selected folder is not a recognizable The Sims 3 save game.".to_string(),
+            );
+        }
+        let files = save_game_child_files(path)?;
+        let mut all_keys = HashSet::new();
+        let mut usage = Vec::new();
+        let mut referenced_simos: HashMap<(u32, u64), Vec<UsageContext>> = HashMap::new();
+        let mut readable_simo_count = 0usize;
+        let mut known_sim_ids = HashSet::new();
+
+        if let Some(travel_db) = files.iter().find(|file| {
+            file.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.eq_ignore_ascii_case("TravelDB.package"))
+                .unwrap_or(false)
+        }) {
+            let bytes = read_dbpf_bytes(&travel_db.to_string_lossy())?;
+            let package =
+                DBPF::new(&bytes).map_err(|e| format!("Invalid TravelDB.package: {e:?}"))?;
+            for entry in package
+                .files
+                .iter()
+                .filter(|entry| entry.resource_type == TYPE_SIME)
+            {
+                let sim_id = entry.instance;
+                known_sim_ids.insert(sim_id);
+                let context = UsageContext::Sim {
+                    sim_id,
+                    sim_name: fallback_sim_name(sim_id),
+                    household_id: None,
+                    household_name: None,
+                    is_npc: false,
+                };
+                collect_sime_usage_references(
+                    entry.data(),
+                    &context,
+                    &mut referenced_simos,
+                    &mut usage,
+                );
+            }
+        }
+
+        let households_by_id = save_households_by_id(&files);
+        let inferred_households = inferred_save_households(&files, &known_sim_ids);
+        if !inferred_households.is_empty() {
+            for contexts in referenced_simos.values_mut() {
+                for context in contexts.iter_mut() {
+                    *context = with_inferred_household(context, &inferred_households);
+                }
+            }
+            for reference in usage.iter_mut() {
+                reference.context =
+                    with_inferred_household(&reference.context, &inferred_households);
+            }
+        }
+
+        let mut fallback_simo_keys = HashSet::new();
+        let mut referenced_simo_count = 0usize;
+        for export_db in files.iter().filter(|file| {
+            file.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_ascii_lowercase().ends_with("exportdb.package"))
+                .unwrap_or(false)
+        }) {
+            let bytes = read_dbpf_bytes(&export_db.to_string_lossy())?;
+            let package = DBPF::new(&bytes)
+                .map_err(|e| format!("Invalid ExportDB package {}: {e:?}", export_db.display()))?;
+            for entry in package
+                .files
+                .iter()
+                .filter(|entry| entry.resource_type == TYPE_SIMO)
+            {
+                let Ok(simo_keys) = read_simo_resource_keys(entry.data()) else {
+                    continue;
+                };
+                readable_simo_count += 1;
+                fallback_simo_keys.extend(simo_keys.iter().cloned());
+                if let Some(contexts) =
+                    referenced_simos.get(&(entry.resource_group, entry.instance))
+                {
+                    referenced_simo_count += 1;
+                    for key in simo_keys {
+                        all_keys.insert(key.clone());
+                        for context in contexts {
+                            add_usage_reference(&mut usage, key.clone(), context.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if referenced_simo_count == 0 {
+            for key in fallback_simo_keys {
+                all_keys.insert(key.clone());
+                add_usage_reference(&mut usage, key, UsageContext::Unresolved);
+            }
+        } else {
+            for reference in &usage {
+                all_keys.insert(reference.key.clone());
+            }
+        }
+
+        for nhd in files
+            .iter()
+            .filter(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")))
+        {
+            let world_name = world_name_from_nhd(nhd);
+            let context = UsageContext::World {
+                world_id: None,
+                world_name,
+            };
+            let bytes = read_dbpf_bytes(&nhd.to_string_lossy())?;
+            let package = DBPF::new(&bytes)
+                .map_err(|e| format!("Invalid NHD world database {}: {e:?}", nhd.display()))?;
+            for entry in &package.files {
+                let (object_keys, object_context) = match entry.resource_type {
+                    TYPE_REFS => (
+                        collect_type_first_reference_keys(entry.data(), TYPE_OBJD),
+                        context.clone(),
+                    ),
+                    TYPE_INV => {
+                        let object_keys =
+                            collect_type_first_reference_keys(entry.data(), TYPE_OBJD);
+                        let object_context = households_by_id
+                            .get(&entry.instance)
+                            .map(|household_name| UsageContext::HouseholdObjects {
+                                household_id: entry.instance,
+                                household_name: household_name.clone(),
+                                lot_id: None,
+                                lot_name: None,
+                            })
+                            .or_else(|| {
+                                inferred_households.get(&entry.instance).map(
+                                    |(household_id, household_name)| {
+                                        UsageContext::HouseholdObjects {
+                                            household_id: *household_id,
+                                            household_name: household_name.clone(),
+                                            lot_id: None,
+                                            lot_name: None,
+                                        }
+                                    },
+                                )
+                            })
+                            .unwrap_or_else(|| context.clone());
+                        (object_keys, object_context)
+                    }
+                    TYPE_OBJD => {
+                        let key = key_string(entry);
+                        let keys = if is_null_key_string(&key) {
+                            HashSet::new()
+                        } else {
+                            HashSet::from([key])
+                        };
+                        (keys, context.clone())
+                    }
+                    _ => (HashSet::new(), context.clone()),
+                };
+                for key in object_keys {
+                    all_keys.insert(key.clone());
+                    add_usage_reference(&mut usage, key, object_context.clone());
+                }
+            }
+        }
+
+        if readable_simo_count == 0 && all_keys.is_empty() {
+            return Err("The save game contains no readable Sim or object references.".to_string());
+        }
+        let mut filtered = all_keys.clone();
+        remove_official_game_keys(&mut filtered)?;
+        let mut data = InputUsageData { all_keys, usage };
+        filter_usage_to_keys(&mut data, &filtered);
+        if data.all_keys.is_empty() {
+            return Err(
+                "The save game does not contain referenced custom-content keys.".to_string(),
+            );
+        }
+        Ok(data)
+    }
+}
+
+fn is_sims3_install_root(root: &Path) -> bool {
+    root.join("GameData")
+        .join("Shared")
+        .join("Packages")
+        .is_dir()
+}
+
+fn normalize_sims3_install_root(value: &str) -> Option<PathBuf> {
+    let value = value.trim().trim_matches('"');
+    if value.is_empty() {
+        return None;
+    }
+
+    let path = PathBuf::from(value);
+
+    // Accept either the install directory itself or a registry value that points
+    // somewhere below it (for example <root>/Game/Bin/TS3W.exe).
+    let mut candidate = Some(path.as_path());
+    for _ in 0..=3 {
+        let root = candidate?;
+        if is_sims3_install_root(root) {
+            return Some(root.to_path_buf());
+        }
+        candidate = root.parent();
+    }
+
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn registry_string_value(key: &str, value: &str, registry_view: Option<&str>) -> Option<String> {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let mut command = Command::new("reg.exe");
+    command.creation_flags(CREATE_NO_WINDOW);
+    command.args(["query", key, "/v", value]);
+    if let Some(view) = registry_view {
+        command.arg(format!("/reg:{view}"));
+    }
+
+    let output = command.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().find_map(|line| {
+        ["REG_EXPAND_SZ", "REG_SZ"].iter().find_map(|kind| {
+            let marker = line.find(kind)? + kind.len();
+            let value = line[marker..].trim();
+            (!value.is_empty()).then(|| value.to_string())
+        })
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_registry_sims3_install_root() -> Option<PathBuf> {
+    const REGISTRY_KEYS: [&str; 8] = [
+        r"HKLM\SOFTWARE\Sims\The Sims 3",
+        r"HKCU\SOFTWARE\Sims\The Sims 3",
+        r"HKLM\SOFTWARE\Electronic Arts\Sims\The Sims 3",
+        r"HKCU\SOFTWARE\Electronic Arts\Sims\The Sims 3",
+        r"HKLM\SOFTWARE\Sims(Steam)\The Sims 3",
+        r"HKCU\SOFTWARE\Sims(Steam)\The Sims 3",
+        r"HKLM\SOFTWARE\Electronic Arts\Sims(Steam)\The Sims 3",
+        r"HKCU\SOFTWARE\Electronic Arts\Sims(Steam)\The Sims 3",
+    ];
+    const REGISTRY_VIEWS: [Option<&str>; 3] = [Some("32"), Some("64"), None];
+    const REGISTRY_VALUES: [&str; 3] = ["Install Dir", "InstallDir", "ExePath"];
+
+    REGISTRY_KEYS.iter().find_map(|key| {
+        REGISTRY_VIEWS.iter().find_map(|view| {
+            REGISTRY_VALUES.iter().find_map(|value| {
+                let raw = registry_string_value(key, value, *view)?;
+                normalize_sims3_install_root(&raw)
+            })
+        })
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_common_sims3_install_root() -> Option<PathBuf> {
+    const RELATIVE_INSTALL_DIRS: [&str; 4] = [
+        "EA Games/The Sims 3",
+        "Origin Games/The Sims 3",
+        "Electronic Arts/The Sims 3",
+        "Steam/steamapps/common/The Sims 3",
+    ];
+
+    ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|variable| std::env::var_os(variable).map(PathBuf::from))
+        .find_map(|program_files| {
+            RELATIVE_INSTALL_DIRS.iter().find_map(|relative| {
+                let root = program_files.join(relative);
+                is_sims3_install_root(&root).then_some(root)
+            })
+        })
+}
+
+fn detect_sims3_install_root_uncached() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("VEIGA_TEST_GAME_ROOT") {
+        if let Some(root) = normalize_sims3_install_root(&path) {
+            return Some(root);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(root) = windows_registry_sims3_install_root() {
+            return Some(root);
+        }
+        if let Some(root) = windows_common_sims3_install_root() {
+            return Some(root);
+        }
+    }
+
+    None
+}
+
+fn detected_sims3_install_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        return detect_sims3_install_root_uncached();
+    }
+
+    #[cfg(not(test))]
+    {
+        DETECTED_SIMS3_INSTALL_ROOT
+            .get_or_init(detect_sims3_install_root_uncached)
+            .clone()
+    }
+}
+
+fn official_game_package_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut components = vec![root.to_path_buf()];
+    if let Ok(entries) = std::fs::read_dir(root) {
+        components.extend(entries.filter_map(|entry| {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
+            let is_pack = (name.starts_with("EP") || name.starts_with("SP"))
+                && name[2..]
+                    .chars()
+                    .all(|character| character.is_ascii_digit());
+            is_pack.then(|| entry.path())
+        }));
+    }
+
+    components
+        .into_iter()
+        .map(|component| component.join("GameData").join("Shared").join("Packages"))
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
+fn collect_official_game_resource_keys(root: &Path) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for package_dir in official_game_package_dirs(root) {
+        let Ok(entries) = std::fs::read_dir(package_dir) else {
+            continue;
+        };
+        for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+            if !path.is_file() || !matches!(path_extension_lower(&path).as_deref(), Some("package"))
+            {
+                continue;
+            }
+            let Ok(file) = File::open(&path) else {
+                continue;
+            };
+            let Ok(mmap) = (unsafe { Mmap::map(&file) }) else {
+                continue;
+            };
+            let Ok(package) = DBPF::new(&mmap) else {
+                continue;
+            };
+            keys.extend(
+                package
+                    .files
+                    .iter()
+                    .filter(|entry| {
+                        matches!(
+                            entry.resource_type,
+                            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
+                        )
+                    })
+                    .map(key_string)
+                    .filter(|key| !is_null_key_string(key)),
+            );
+        }
+    }
+    keys
+}
+
+fn remove_keys_present_in_official_set(
+    keys: &mut HashSet<String>,
+    official_keys: &HashSet<String>,
+) -> usize {
+    let before = keys.len();
+    keys.retain(|key| !official_keys.contains(key));
+    before - keys.len()
+}
+
+fn remove_official_game_keys(keys: &mut HashSet<String>) -> Result<usize, String> {
+    #[cfg(test)]
+    let Some(root) = std::env::var("VEIGA_TEST_GAME_ROOT")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|root| root.is_dir())
+    else {
+        return Ok(0);
+    };
+    #[cfg(not(test))]
+    let Some(root) = detected_sims3_install_root() else {
+        // The official-game comparison is a false-positive filter, not a prerequisite for
+        // reading the input. If the game is installed in an unusual/custom location, keep
+        // verification usable and simply skip this optional filter.
+        return Ok(0);
+    };
+
+    #[cfg(test)]
+    let official_keys_storage = collect_official_game_resource_keys(&root);
+    #[cfg(test)]
+    let official_keys = &official_keys_storage;
+    #[cfg(not(test))]
+    let official_keys = &OFFICIAL_GAME_RESOURCE_KEYS
+        .get_or_init(|| {
+            let keys = collect_official_game_resource_keys(&root);
+            (root.clone(), keys)
+        })
+        .1;
+
+    if official_keys.is_empty() {
+        // Treat this index as optional for the same reason as install detection above.
+        // A readable input should never fail verification only because the local game
+        // files cannot be indexed for replacement filtering.
+        return Ok(0);
+    }
+
+    Ok(remove_keys_present_in_official_set(keys, official_keys))
+}
+
+impl HouseholdReader {
+    fn supports(package: &DBPF<'_>) -> bool {
+        package
+            .files
+            .iter()
+            .any(|entry| entry.resource_type == TYPE_SIMO)
+    }
+
+    fn supports_sims3pack(package: &DBPF<'_>) -> bool {
+        Self::supports(package)
+            && package
+                .files
+                .iter()
+                .all(|entry| entry.resource_type != TYPE_SIME)
+    }
+
+    fn resource_keys(package: &DBPF<'_>) -> Result<HashSet<String>, String> {
+        let mut keys = package
+            .files
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.resource_type,
+                    TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
+                )
+            })
+            .map(key_string)
+            .filter(|key| !is_null_key_string(key))
+            .collect::<HashSet<_>>();
+        let mut valid_simo_resources = 0usize;
+        let mut first_error = None;
+        for entry in package
+            .files
+            .iter()
+            .filter(|entry| entry.resource_type == TYPE_SIMO)
+        {
+            match read_simo_resource_keys(entry.data()) {
+                Ok(simo_keys) => {
+                    valid_simo_resources += 1;
+                    keys.extend(simo_keys);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if valid_simo_resources == 0 {
+            return Err(first_error.unwrap_or_else(|| {
+                "The household package has no readable SIMO resources.".to_string()
+            }));
+        }
+        keys.extend(collect_household_object_keys(package));
+        remove_official_game_keys(&mut keys)?;
+        if keys.is_empty() {
+            return Err("The household package does not contain referenced CC keys.".to_string());
+        }
+        Ok(keys)
+    }
+
+    fn usage_data(package: &DBPF<'_>, input_path: &Path) -> Result<InputUsageData, String> {
+        let household_name = package
+            .files
+            .iter()
+            .find(|entry| entry.resource_type == TYPE_FAMD)
+            .and_then(|entry| family_name_from_famd(entry.data()))
+            .unwrap_or_else(|| {
+                input_path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().to_string())
+                    .filter(|stem| !stem.trim().is_empty())
+                    .map(|stem| sanitize_file_name(&stem))
+                    .unwrap_or_else(|| "Household".to_string())
+            });
+        let household_id = stable_name_id(&household_name);
+        let mut all_keys = HashSet::new();
+        let mut usage = Vec::new();
+        let mut valid_simo_resources = 0usize;
+        let mut first_error = None;
+        for entry in package
+            .files
+            .iter()
+            .filter(|entry| entry.resource_type == TYPE_SIMO)
+        {
+            match read_simo_resource_keys(entry.data()) {
+                Ok(simo_keys) => {
+                    valid_simo_resources += 1;
+                    let sim_id = entry.instance;
+                    let context = UsageContext::Sim {
+                        sim_id,
+                        sim_name: fallback_sim_name(sim_id),
+                        household_id: Some(household_id),
+                        household_name: Some(household_name.clone()),
+                        is_npc: false,
+                    };
+                    for key in simo_keys {
+                        all_keys.insert(key.clone());
+                        add_usage_reference(&mut usage, key, context.clone());
+                    }
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if valid_simo_resources == 0 {
+            return Err(first_error.unwrap_or_else(|| {
+                "The household package has no readable SIMO resources.".to_string()
+            }));
+        }
+        let context = UsageContext::HouseholdObjects {
+            household_id,
+            household_name,
+            lot_id: None,
+            lot_name: None,
+        };
+        for key in collect_household_object_keys(package) {
+            all_keys.insert(key.clone());
+            add_usage_reference(&mut usage, key, context.clone());
+        }
+        let mut filtered = all_keys.clone();
+        remove_official_game_keys(&mut filtered)?;
+        let mut data = InputUsageData { all_keys, usage };
+        filter_usage_to_keys(&mut data, &filtered);
+        if data.all_keys.is_empty() {
+            return Err("The household package does not contain referenced CC keys.".to_string());
+        }
+        Ok(data)
+    }
+}
+
+fn family_name_from_famd(data: &[u8]) -> Option<String> {
+    const NAME_LENGTH_OFFSET: usize = 16;
+    const NAME_OFFSET: usize = 20;
+    const MAX_NAME_UNITS: usize = 128;
+
+    let count =
+        u32::from_le_bytes(data.get(NAME_LENGTH_OFFSET..NAME_OFFSET)?.try_into().ok()?) as usize;
+    if count == 0 || count > MAX_NAME_UNITS {
+        return None;
+    }
+
+    let byte_count = count.checked_mul(2)?;
+    let raw_name = data.get(NAME_OFFSET..NAME_OFFSET.checked_add(byte_count)?)?;
+    let words = raw_name
+        .chunks_exact(2)
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect::<Vec<_>>();
+    let decoded = String::from_utf16(&words).ok()?;
+    let trimmed = decoded.trim();
+    let family_name = trimmed
+        .strip_prefix("NRaas.Porter:")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(trimmed);
+    if family_name.is_empty() {
+        return None;
+    }
+
+    let sanitized = sanitize_file_name(family_name);
+    (sanitized != "resource").then_some(sanitized)
+}
+
+fn household_package_output_name(input_path: &Path) -> Option<String> {
+    if !matches!(path_extension_lower(input_path).as_deref(), Some("package")) {
+        return None;
+    }
+
+    let bytes = read_dbpf_bytes(input_path.to_str()?).ok()?;
+    let package = DBPF::new(&bytes).ok()?;
+    if !HouseholdReader::supports(&package)
+        || package
+            .files
+            .iter()
+            .any(|entry| entry.resource_type == TYPE_SIME)
+    {
+        return None;
+    }
+
+    package
+        .files
+        .iter()
+        .find(|entry| entry.resource_type == TYPE_FAMD)
+        .and_then(|entry| family_name_from_famd(entry.data()))
+}
+
+fn input_match_keys(input_file: &str) -> Result<HashSet<String>, String> {
+    let input_path = Path::new(input_file);
+    if SaveGameReader::supports(input_path) {
+        return SaveGameReader::resource_keys(input_path);
+    }
+    if input_path.is_dir() {
+        return Err("The selected folder is not a recognizable The Sims 3 save game.".to_string());
+    }
+    if matches!(path_extension_lower(input_path).as_deref(), Some("sim")) {
+        return SimReader::resource_keys(input_path);
+    }
+
+    let resolved = resolve_input(input_file).map_err(|e| e.to_string())?;
+    let package_path = resolved.merged_package.to_string_lossy().to_string();
+    let package_bytes = read_dbpf_bytes(&package_path)?;
+    let package =
+        DBPF::new(&package_bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+    let input_extension = path_extension_lower(input_path);
+    let is_library_household = matches!(input_extension.as_deref(), Some("package"))
+        && HouseholdReader::supports(&package);
+    let is_sims3pack_household = matches!(input_extension.as_deref(), Some("sims3pack"))
+        && HouseholdReader::supports_sims3pack(&package);
+    if is_library_household || is_sims3pack_household {
+        return HouseholdReader::resource_keys(&package);
+    }
+    let mut keys: HashSet<String> = package
+        .files
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.resource_type,
+                TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD | TYPE_XML
+            )
+        })
+        .map(key_string)
+        .collect();
+    if keys.is_empty() {
+        keys.extend(
+            package
+                .files
+                .iter()
+                .filter(|entry| entry.resource_type == TYPE_XML)
+                .map(key_string),
+        );
+    }
+    Ok(keys)
+}
+
+fn input_usage_data(input_file: &str) -> Result<InputUsageData, String> {
+    let input_path = Path::new(input_file);
+    if SaveGameReader::supports(input_path) {
+        return SaveGameReader::usage_data(input_path);
+    }
+    if input_path.is_dir() {
+        return Err("The selected folder is not a recognizable The Sims 3 save game.".to_string());
+    }
+    if matches!(path_extension_lower(input_path).as_deref(), Some("sim")) {
+        return SimReader::usage_data(input_path);
+    }
+    let resolved = resolve_input(input_file).map_err(|e| e.to_string())?;
+    let package_path = resolved.merged_package.to_string_lossy().to_string();
+    let bytes = read_dbpf_bytes(&package_path)?;
+    let package = DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+    let ext = path_extension_lower(input_path);
+    let library = matches!(ext.as_deref(), Some("package")) && HouseholdReader::supports(&package);
+    let s3p = matches!(ext.as_deref(), Some("sims3pack"))
+        && HouseholdReader::supports_sims3pack(&package);
+    if library || s3p {
+        return HouseholdReader::usage_data(&package, input_path);
+    }
+    let keys = input_match_keys(input_file)?;
+    let usage = keys
+        .iter()
+        .cloned()
+        .map(|key| UsageReference {
+            key,
+            context: UsageContext::Unresolved,
+        })
+        .collect();
+    Ok(InputUsageData {
+        all_keys: keys,
+        usage,
+    })
+}
+
+fn build_logical_items(package: &DBPF<'_>) -> Vec<ResourceItem> {
+    let name_map = package_resource_names(package);
+    let mut items = Vec::new();
+    items.extend(build_casp_group_items(package, "", &name_map));
+    items.extend(build_skintone_group_items(package, "", &name_map));
+    items.extend(build_face_group_items(package, "", &name_map));
+    items.extend(
+        package
+            .files
+            .iter()
+            .filter(|entry| entry.resource_type == TYPE_OBJD)
+            .map(|entry| build_item(package, entry, &name_map)),
+    );
+
+    let mut deduped = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items {
+        if seen.insert(item.key.clone()) {
+            deduped.push(item);
+        }
+    }
+    deduped.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    deduped
+}
+
+fn fallback_items_from_matches(
+    package: &DBPF<'_>,
+    find_keys: &HashSet<String>,
+) -> Vec<ResourceItem> {
+    let name_map = package_resource_names(package);
+    package
+        .files
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.resource_type,
+                TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD | TYPE_XML
+            )
+        })
+        .filter(|entry| find_keys.contains(&key_string(entry)))
+        .map(|entry| build_item(package, entry, &name_map))
+        .collect()
+}
+
+fn matched_logical_items(package: &DBPF<'_>, find_keys: &HashSet<String>) -> Vec<ResourceItem> {
+    let mut matched: Vec<ResourceItem> = build_logical_items(package)
+        .into_iter()
+        .filter(|item| {
+            let mut keys = HashSet::new();
+            keys.insert(item.key.clone());
+            expand_compound_keys(&keys)
+                .iter()
+                .any(|key| find_keys.contains(key))
+        })
+        .collect();
+
+    if matched.is_empty() {
+        matched = fallback_items_from_matches(package, find_keys);
+    }
+
+    let mut deduped = Vec::new();
+    let mut seen = HashSet::new();
+    for item in matched {
+        if seen.insert(item.key.clone()) {
+            deduped.push(item);
+        }
+    }
+    deduped
+}
+
+fn exact_matched_keys(package: &DBPF<'_>, find_keys: &HashSet<String>) -> Vec<String> {
+    let mut keys = package
+        .files
+        .iter()
+        .map(key_string)
+        .filter(|key| !is_null_key_string(key))
+        .filter(|key| find_keys.contains(key))
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+fn is_safe_logical_identifier(parts: ResourceKeyParts) -> bool {
+    matches!(
+        parts.resource_type,
+        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
+    )
+}
+
+fn logical_identities_for_key(base_key: &str) -> Vec<String> {
+    let mut identities = base_key
+        .split("||")
+        .filter_map(|key| parse_key(key).ok())
+        .filter(|parts| !is_null_resource_key(*parts))
+        .filter(|parts| is_safe_logical_identifier(*parts))
+        .map(|parts| format!("logical:{}", key_string_from_parts(parts)))
+        .collect::<Vec<_>>();
+    identities.sort_unstable();
+    identities.dedup();
+    identities
+}
+
+fn logical_identity(base_key: &str) -> Option<String> {
+    logical_identities_for_key(base_key).into_iter().next()
+}
+
+fn logical_identities_from_keys(keys: &[String]) -> Vec<String> {
+    let mut identities = keys
+        .iter()
+        .flat_map(|key| logical_identities_for_key(key))
+        .collect::<Vec<_>>();
+    identities.sort_unstable();
+    identities.dedup();
+    identities
+}
+
+fn logical_content_fingerprint(package: &DBPF<'_>, base_keys: &[String]) -> Option<String> {
+    let selected = base_keys.iter().cloned().collect::<HashSet<_>>();
+    let expanded = expand_selection_for_export(package, &selected, false)
+        .unwrap_or_else(|_| expand_compound_keys(&selected));
+    let expanded = expand_compound_keys(&expanded);
+    let manifest_type = ResourceType::XMLManifest.to_u32().unwrap();
+    let mut entries = package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type != TYPE_KEY)
+        .filter(|entry| entry.resource_type != manifest_type)
+        .filter(|entry| expanded.contains(&key_string(entry)))
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| (entry.resource_type, entry.resource_group, entry.instance));
+
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut hasher = Sha256::new();
+    for entry in entries {
+        hasher.update(entry.resource_type.to_le_bytes());
+        hasher.update(entry.resource_group.to_le_bytes());
+        hasher.update(entry.instance.to_le_bytes());
+        let data = entry.data();
+        hasher.update((data.len() as u64).to_le_bytes());
+        hasher.update(data);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+fn item_display_name(package: &DBPF<'_>, item: &ResourceItem) -> String {
+    let stem = selection_output_stem(package, &item.key);
+    if !stem.trim().is_empty() && stem != "resource" {
+        stem
+    } else {
+        item.label.clone()
+    }
+}
+
+fn result_display_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
+}
+
+fn source_result_display_name(
+    source_type: &str,
+    source_path: &Path,
+    package: &DBPF<'_>,
+    base_key: &str,
+) -> String {
+    if matches!(source_type, "downloads" | "dcbackup" | "dccache") {
+        let logical_name = selection_output_stem(package, base_key);
+        if !logical_name.trim().is_empty() && logical_name != "resource" {
+            return logical_name;
+        }
+    }
+    result_display_name(source_path)
+}
+
+fn mods_output_relative_dir(mods_folder: &Path, source: &Path) -> String {
+    let parent = source
+        .strip_prefix(mods_folder)
+        .ok()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new(""));
+    let mut components = parent.components();
+    let trimmed = match components.next() {
+        Some(std::path::Component::Normal(first))
+            if first.to_string_lossy().eq_ignore_ascii_case("Packages") =>
+        {
+            components.as_path()
+        }
+        _ => parent,
+    };
+
+    let relative = trimmed.to_string_lossy().replace('\\', "/");
+    if relative.is_empty() {
+        "Packages".to_string()
+    } else {
+        format!("Packages/{relative}")
+    }
+}
+
+fn safe_manifest_package_file_name(name: &str) -> String {
+    let file_name = Path::new(name)
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| name.to_string());
+    let stem = Path::new(&file_name)
+        .file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Recovered CC".to_string());
+    format!("{}.package", sanitize_file_name(&stem))
+}
+
+fn logical_package_file_name(name: &str) -> String {
+    let mut stem = sanitize_file_name(name);
+    if stem.to_ascii_lowercase().ends_with(".package") {
+        stem.truncate(stem.len().saturating_sub(".package".len()));
+        stem = sanitize_file_name(&stem);
+    }
+    format!("{stem}.package")
+}
+
+fn build_found_item(
+    source_path: &Path,
+    source_type: &str,
+    output_mode: &str,
+    output_rel_dir: &str,
+    package: &DBPF<'_>,
+    item: &ResourceItem,
+    merge_manifest: Option<&MergeManifest>,
+) -> FoundPackage {
+    let manifest_package =
+        merge_manifest.and_then(|manifest| manifest.package_for_selected_keys(&[item.key.clone()]));
+    let effective_output_mode = if manifest_package.is_some() {
+        "clone"
+    } else {
+        output_mode
+    };
+
+    let display_name = manifest_package
+        .map(|original| {
+            Path::new(&original.name)
+                .file_stem()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_else(|| original.name.clone())
+        })
+        .unwrap_or_else(|| {
+            source_result_display_name(source_type, source_path, package, &item.key)
+        });
+
+    let output_file_name = if let Some(original) = manifest_package {
+        safe_manifest_package_file_name(&original.name)
+    } else if effective_output_mode == "clone" {
+        logical_package_file_name(&item_display_name(package, item))
+    } else {
+        source_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| clone_package_file_name(package, &item.key))
+    };
+
+    let selected_keys = manifest_package
+        .map(|original| {
+            original
+                .resources
+                .iter()
+                .map(|resource| resource.key.clone())
+                .collect()
+        })
+        .unwrap_or_else(|| vec![item.key.clone()]);
+    let preview_key = manifest_package
+        .and_then(|original| {
+            original
+                .anchors
+                .iter()
+                .find(|anchor| item.key.split("||").any(|key| key == anchor.key))
+                .map(|anchor| anchor.key.clone())
+                .or_else(|| original.anchors.first().map(|anchor| anchor.key.clone()))
+        })
+        .or_else(|| Some(first_compound_key(&item.key).to_string()));
+    let details = manifest_package
+        .map(|original| format!("{} | Merge Manifest: {}", item.details, original.name))
+        .unwrap_or_else(|| item.details.clone());
+
+    FoundPackage {
+        id: format!(
+            "{}|{}|{}|{}",
+            source_type,
+            normalized_path_key(source_path),
+            effective_output_mode,
+            item.key
+        ),
+        name: display_name,
+        path: source_path.display().to_string(),
+        container_path: source_path.display().to_string(),
+        source_type: source_type.to_string(),
+        output_mode: effective_output_mode.to_string(),
+        output_rel_dir: output_rel_dir.to_string(),
+        output_file_name,
+        selected_keys,
+        preview_key,
+        details,
+        usage_label: item.usage_label.clone(),
+        content_categories: item.content_categories.clone(),
+        preserve_selected_keys: manifest_package.is_some(),
+    }
+}
+
+fn build_found_file_candidate(
+    source_path: &Path,
+    source_type: &str,
+    output_mode: &str,
+    output_rel_dir: &str,
+    package: &DBPF<'_>,
+    matches: &[String],
+) -> Option<FoundPackage> {
+    let first = matches.first()?;
+    let display_name = source_result_display_name(source_type, source_path, package, first);
+    let output_file_name = if output_mode == "clone" {
+        logical_package_file_name(&display_name)
+    } else {
+        source_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| clone_package_file_name(package, first))
+    };
+
+    Some(FoundPackage {
+        id: format!(
+            "{}|{}|{}|file",
+            source_type,
+            normalized_path_key(source_path),
+            output_mode
+        ),
+        name: display_name,
+        path: source_path.display().to_string(),
+        container_path: source_path.display().to_string(),
+        source_type: source_type.to_string(),
+        output_mode: output_mode.to_string(),
+        output_rel_dir: output_rel_dir.to_string(),
+        output_file_name,
+        selected_keys: matches.to_vec(),
+        preview_key: Some(first_compound_key(first).to_string()),
+        details: format!("{} matching TGIs", matches.len()),
+        usage_label: None,
+        content_categories: {
+            let name_map = package_resource_names(package);
+            content_categories_for_keys(package, matches, &name_map)
+        },
+        preserve_selected_keys: false,
+    })
+}
+
+fn deduplicate_detected_candidates(candidates: Vec<DetectedCandidate>) -> Vec<FoundPackage> {
+    let installed_source = |source: &str| matches!(source, "dcbackup" | "dccache");
+    let same_logical_content = |higher: &DetectedCandidate, lower: &DetectedCandidate| {
+        let shares_identifier = higher.logical_identities.iter().any(|identity| {
+            lower
+                .logical_identities
+                .iter()
+                .any(|candidate_identity| candidate_identity == identity)
+        });
+        let shares_fingerprint = higher
+            .content_fingerprint
+            .as_ref()
+            .zip(lower.content_fingerprint.as_ref())
+            .map(|(higher, lower)| higher == lower)
+            .unwrap_or(false);
+        shares_identifier || shares_fingerprint
+    };
+
+    let suppressed = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, lower)| installed_source(&lower.found.source_type))
+        .filter(|(_, lower)| {
+            candidates.iter().any(|higher| {
+                source_priority(&higher.found.source_type)
+                    < source_priority(&lower.found.source_type)
+                    && same_logical_content(higher, lower)
+            })
+        })
+        .map(|(idx, _)| idx)
+        .collect::<HashSet<_>>();
+
+    let candidates = candidates
+        .into_iter()
+        .enumerate()
+        .filter(|(idx, _)| !suppressed.contains(idx))
+        .map(|(_, candidate)| candidate)
+        .collect::<Vec<_>>();
+
+    let mut winners: HashMap<String, usize> = HashMap::new();
+
+    for (candidate_idx, candidate) in candidates.iter().enumerate() {
+        for identity in &candidate.logical_identities {
+            match winners.get(identity).copied() {
+                Some(existing_idx)
+                    if !preferred_candidate(&candidates[existing_idx].found, &candidate.found) => {}
+                _ => {
+                    winners.insert(identity.clone(), candidate_idx);
+                }
+            }
+        }
+    }
+
+    let mut selected_indices = winners.into_values().collect::<HashSet<_>>();
+    selected_indices.extend(
+        candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| candidate.logical_identities.is_empty())
+            .map(|(idx, _)| idx),
+    );
+
+    let mut seen_ids = HashSet::new();
+    let mut items = candidates
+        .into_iter()
+        .enumerate()
+        .filter(|(idx, _)| selected_indices.contains(idx))
+        .map(|(_, candidate)| candidate.found)
+        .filter(|found| seen_ids.insert(found.id.clone()))
+        .collect::<Vec<_>>();
+    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items
+}
+
+fn scan_package_container(
+    path: &Path,
+    source_type: &str,
+    output_rel_dir: &str,
+    force_clone: bool,
+    aggregate_by_file: bool,
+    find_keys: &HashSet<String>,
+    results: &mut Vec<DetectedCandidate>,
+    mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+) {
+    let path_str = path.to_string_lossy().to_string();
+    let Ok(package_bytes) = read_dbpf_bytes(&path_str) else {
+        return;
+    };
+    let Ok(package) = DBPF::new(&package_bytes) else {
+        return;
+    };
+    let all_keys = collect_all_package_keys(&package);
+    let merge_manifest = read_from_dbpf(&package)
+        .ok()
+        .flatten()
+        .filter(|manifest| manifest.validate_keys(&all_keys).is_ok());
+
+    if aggregate_by_file && merge_manifest.is_none() {
+        let matches = exact_matched_keys(&package, find_keys);
+        if matches.is_empty() {
+            return;
+        }
+        if let Some(candidate) = build_found_file_candidate(
+            path,
+            source_type,
+            if force_clone { "clone" } else { "copy" },
+            output_rel_dir,
+            &package,
+            &matches,
+        ) {
+            if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
+                candidates.push(SavedSimCandidate {
+                    found: candidate,
+                    all_keys: all_keys.clone(),
+                    matched_keys: matches.into_iter().collect(),
+                });
+            } else {
+                results.push(DetectedCandidate {
+                    found: candidate,
+                    logical_identities: logical_identities_from_keys(&matches),
+                    content_fingerprint: logical_content_fingerprint(&package, &matches),
+                });
+            }
+        }
+        return;
+    }
+
+    let matches = matched_logical_items(&package, find_keys);
+    if matches.is_empty() {
+        return;
+    }
+
+    let logical_total = build_logical_items(&package).len();
+    let clone_mode = force_clone || logical_total > 1 || matches.len() > 1;
+
+    for item in matches {
+        let candidate = build_found_item(
+            path,
+            source_type,
+            if clone_mode { "clone" } else { "copy" },
+            output_rel_dir,
+            &package,
+            &item,
+            merge_manifest.as_ref(),
+        );
+        let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
+        if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
+            candidates.push(SavedSimCandidate {
+                found: candidate,
+                all_keys: all_keys.clone(),
+                matched_keys,
+            });
+        } else {
+            results.push(DetectedCandidate {
+                found: candidate,
+                logical_identities: logical_identities_for_key(&item.key),
+                content_fingerprint: logical_content_fingerprint(&package, &[item.key.clone()]),
+            });
+        }
+    }
+}
+
+fn scan_downloads_container(
+    path: &Path,
+    _aggregate_by_file: bool,
+    find_keys: &HashSet<String>,
+    results: &mut Vec<DetectedCandidate>,
+    saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+) {
+    let Ok(sims3pack) = read_sims3pack(path) else {
+        return;
+    };
+    let mut saved_sim_candidates = saved_sim_candidates;
+
+    for packaged in sims3pack.packaged_files.iter().filter(|pf| pf.length > 0) {
+        let Ok(payload) = read_packaged_payload(path, &sims3pack, packaged) else {
+            continue;
+        };
+        let Ok(package) = DBPF::new(&payload) else {
+            continue;
+        };
+
+        let all_keys = collect_all_package_keys(&package);
+        let merge_manifest = read_from_dbpf(&package)
+            .ok()
+            .flatten()
+            .filter(|manifest| manifest.validate_keys(&all_keys).is_ok());
+        for item in matched_logical_items(&package, find_keys) {
+            let mut candidate = build_found_item(
+                path,
+                "downloads",
+                "clone",
+                "Packages",
+                &package,
+                &item,
+                merge_manifest.as_ref(),
+            );
+            candidate.details = format!("{} | Sims3Pack: {}", item.details, packaged.name);
+
+            let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
+            if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
+                candidates.push(SavedSimCandidate {
+                    found: candidate,
+                    all_keys: all_keys.clone(),
+                    matched_keys,
+                });
+            } else {
+                results.push(DetectedCandidate {
+                    logical_identities: logical_identities_for_key(&item.key),
+                    content_fingerprint: logical_content_fingerprint(&package, &[item.key.clone()]),
+                    found: candidate,
+                });
+            }
+        }
+    }
+}
+
+fn reserve_unique_path(path: &Path, reserved: &mut HashSet<String>) -> PathBuf {
+    let mut candidate = path.to_path_buf();
+    let mut attempt = 1usize;
+
+    loop {
+        let key = normalized_path_key(&candidate);
+        if reserved.insert(key) {
+            return candidate;
+        }
+
+        let stem = candidate
+            .file_stem()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        let ext = candidate
+            .extension()
+            .map(|value| value.to_string_lossy().to_string());
+        let file_name = match &ext {
+            Some(ext) if !ext.is_empty() => format!("{stem} ({attempt}).{ext}"),
+            _ => format!("{stem} ({attempt})"),
+        };
+        candidate = candidate.with_file_name(file_name);
+        attempt += 1;
+    }
+}
+
+fn clone_download_item_to_path(item: &FoundPackage, output_path: &Path) -> Result<(), String> {
+    let sims3pack = read_sims3pack(&item.path).map_err(|e| e.to_string())?;
+    let selected =
+        expand_compound_keys(&item.selected_keys.iter().cloned().collect::<HashSet<_>>());
+
+    let temp_root = temporary_output_root()?;
+    let result = (|| -> Result<(), String> {
+        for (index, packaged) in sims3pack
+            .packaged_files
+            .iter()
+            .filter(|pf| pf.length > 0)
+            .enumerate()
+        {
+            let payload_bytes = read_packaged_payload(&item.path, &sims3pack, packaged)
+                .map_err(|e| e.to_string())?;
+            let Ok(package) = DBPF::new(&payload_bytes) else {
+                continue;
+            };
+
+            let contains_selection = package
+                .files
+                .iter()
+                .any(|entry| selected.contains(&key_string(entry)));
+            if !contains_selection {
+                continue;
+            }
+
+            let temp_package = temp_root.join(format!("embedded-{index}.package"));
+            std::fs::write(&temp_package, &payload_bytes).map_err(|e| e.to_string())?;
+            let payload = ExportSelectionPayload {
+                package_path: temp_package.display().to_string(),
+                destination_folder: output_path
+                    .parent()
+                    .unwrap_or_else(|| Path::new(""))
+                    .display()
+                    .to_string(),
+                selected_keys: item.selected_keys.clone(),
+                include_thumbnails: true,
+                enable_compression: false,
+                create_clone_package: true,
+            };
+            create_clone_package_single(&payload, output_path)?;
+            return Ok(());
+        }
+
+        Err(format!(
+            "Could not locate the selected CC inside Sims3Pack: {}",
+            item.path
+        ))
+    })();
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+    result
+}
+
+fn clone_item_to_path(item: &FoundPackage, output_path: &Path) -> Result<(), String> {
+    if item.source_type == "downloads"
+        && matches!(
+            path_extension_lower(Path::new(&item.container_path)).as_deref(),
+            Some("sims3pack")
+        )
+    {
+        return clone_download_item_to_path(item, output_path);
+    }
+
+    let payload = ExportSelectionPayload {
+        package_path: item.container_path.clone(),
+        destination_folder: output_path
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .display()
+            .to_string(),
+        selected_keys: item.selected_keys.clone(),
+        include_thumbnails: true,
+        enable_compression: false,
+        create_clone_package: true,
+    };
+    create_clone_package_single(&payload, output_path)?;
+    Ok(())
+}
+
+fn collect_runtime_package_keys(package: &DBPF<'_>) -> HashSet<String> {
+    package
+        .files
+        .iter()
+        .filter(|entry| {
+            entry.resource_type != TYPE_KEY
+                && entry.resource_type != ResourceType::XMLManifest.to_u32().unwrap()
+        })
+        .map(key_string)
+        .filter(|key| !is_null_key_string(key))
+        .collect()
+}
+
+fn should_extract_merged_copy_item(
+    item: &FoundPackage,
+    input_keys: Option<&HashSet<String>>,
+) -> Result<bool, String> {
+    if item.source_type != "mods"
+        || item.output_mode != "copy"
+        || !matches!(
+            path_extension_lower(Path::new(&item.container_path)).as_deref(),
+            Some("package")
+        )
+    {
+        return Ok(false);
+    }
+
+    let Some(input_keys) = input_keys else {
+        return Ok(false);
+    };
+
+    let package_bytes = read_dbpf_bytes(&item.container_path)?;
+    let package =
+        DBPF::new(&package_bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+    let seed_keys = exact_matched_keys(&package, input_keys)
+        .into_iter()
+        .collect::<HashSet<_>>();
+    if seed_keys.is_empty() {
+        return Ok(false);
+    }
+    let selected_runtime_keys = expand_selection_for_export(&package, &seed_keys, true)?
+        .into_iter()
+        .filter(|key| {
+            parse_key(key)
+                .map(|parts| {
+                    parts.resource_type != TYPE_KEY
+                        && parts.resource_type != ResourceType::XMLManifest.to_u32().unwrap()
+                })
+                .unwrap_or(false)
+        })
+        .collect::<HashSet<_>>();
+    let all_runtime_keys = collect_runtime_package_keys(&package);
+
+    Ok(!selected_runtime_keys.is_empty() && !all_runtime_keys.is_subset(&selected_runtime_keys))
+}
+
+fn copy_item_to_path(
+    item: &FoundPackage,
+    output_path: &Path,
+    input_keys: Option<&HashSet<String>>,
+) -> Result<(), String> {
+    if should_extract_merged_copy_item(item, input_keys)? {
+        let package_bytes = read_dbpf_bytes(&item.container_path)?;
+        let package =
+            DBPF::new(&package_bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+        let seed_keys = exact_matched_keys(&package, input_keys.unwrap())
+            .into_iter()
+            .collect::<HashSet<_>>();
+        let payload = ExportSelectionPayload {
+            package_path: item.container_path.clone(),
+            destination_folder: output_path
+                .parent()
+                .unwrap_or_else(|| Path::new(""))
+                .display()
+                .to_string(),
+            selected_keys: seed_keys.into_iter().collect(),
+            include_thumbnails: true,
+            enable_compression: false,
+            create_clone_package: true,
+        };
+        create_clone_package_single(&payload, output_path)?;
+    } else {
+        std::fs::copy(&item.path, output_path).map_err(|e| {
+            format!(
+                "Could not copy '{}' to '{}': {}",
+                item.path,
+                output_path.display(),
+                e
+            )
+        })?;
+    }
+
+    Ok(())
+}
+
+fn prepare_output_tree(
+    root: &Path,
+    items: &[FoundPackage],
+    input_keys: Option<&HashSet<String>>,
+) -> Result<(), String> {
+    create_dir_all(root)
+        .map_err(|e| format!("Could not create export folder '{}': {}", root.display(), e))?;
+    let mut reserved_paths = HashSet::new();
+    let mut planned = Vec::with_capacity(items.len());
+
+    for item in items {
+        let desired = root.join(&item.output_rel_dir).join(&item.output_file_name);
+        let target = reserve_unique_path(&desired, &mut reserved_paths);
+        if let Some(parent) = target.parent() {
+            create_dir_all(parent).map_err(|e| {
+                format!(
+                    "Could not create export subfolder '{}': {}",
+                    parent.display(),
+                    e
+                )
+            })?;
+        }
+        planned.push((item, target));
+    }
+
+    let mut clone_groups: BTreeMap<String, Vec<(&FoundPackage, PathBuf)>> = BTreeMap::new();
+
+    for (item, target) in planned {
+        let is_sims3pack = item.source_type == "downloads"
+            && matches!(
+                path_extension_lower(Path::new(&item.container_path)).as_deref(),
+                Some("sims3pack")
+            );
+
+        if item.output_mode == "clone" && !is_sims3pack {
+            clone_groups
+                .entry(normalized_path_key(Path::new(&item.container_path)))
+                .or_default()
+                .push((item, target));
+            continue;
+        }
+
+        if item.output_mode == "copy" {
+            copy_item_to_path(item, &target, input_keys)?;
+        } else {
+            clone_item_to_path(item, &target)?;
+        }
+    }
+
+    for group in clone_groups.into_values() {
+        let Some((first, _)) = group.first() else {
+            continue;
+        };
+        let package_bytes = read_dbpf_bytes(&first.container_path)?;
+        let package =
+            DBPF::new(&package_bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+        let source_package =
+            WritablePackage::load(&first.container_path).map_err(|e| e.to_string())?;
+        let mut source_file = File::open(&first.container_path).map_err(|e| e.to_string())?;
+
+        for (item, target) in group {
+            create_clone_package_from_loaded(
+                &package,
+                &source_package,
+                &mut source_file,
+                &item.selected_keys,
+                true,
+                false,
+                &target,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+fn apply_usage_contexts_to_found_items(
+    items: Vec<FoundPackage>,
+    usage_data: &InputUsageData,
+) -> Vec<FoundPackage> {
+    let by_key = usage_by_key(&usage_data.usage);
+    let mut expanded = Vec::new();
+    for item in items {
+        let contexts = usage_contexts_for_keys(&item.selected_keys, &by_key);
+        if contexts.is_empty() {
+            let mut unresolved = item.clone();
+            let usage_label = usage_context_label(&UsageContext::Unresolved);
+            unresolved.id = format!(
+                "{}|usage|{}",
+                item.id,
+                usage_context_key(&UsageContext::Unresolved)
+            );
+            unresolved.output_rel_dir =
+                usage_relative_dir(&UsageContext::Unresolved, &item.output_rel_dir);
+            unresolved.details = format!("{} | Usage: {}", item.details, usage_label);
+            unresolved.usage_label = Some(usage_label);
+            expanded.push(unresolved);
+            continue;
+        }
+        for (context, context_keys) in contexts {
+            let mut scoped = item.clone();
+            let usage_label = usage_context_label(&context);
+            scoped.id = format!("{}|usage|{}", item.id, usage_context_key(&context));
+            scoped.output_rel_dir = usage_relative_dir(&context, &item.output_rel_dir);
+            if !item.preserve_selected_keys
+                && item.selected_keys.len() > 1
+                && !context_keys.is_empty()
+            {
+                scoped.selected_keys = context_keys;
+            }
+            scoped.details = format!("{} | Usage: {}", item.details, usage_label);
+            scoped.usage_label = Some(usage_label);
+            expanded.push(scoped);
+        }
+    }
+    expanded.sort_by(|a, b| {
+        a.output_rel_dir
+            .to_lowercase()
+            .cmp(&b.output_rel_dir.to_lowercase())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    expanded
+}
+
+fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
+    let base = root.parent().unwrap_or(root);
+    let file = File::create(zip_path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    for entry in WalkDir::new(root)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+    {
+        if !entry.path().is_file() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(base)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = std::fs::read(entry.path()).map_err(|e| e.to_string())?;
+        zip.start_file(rel, options).map_err(|e| e.to_string())?;
+        zip.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn output_base_name(input_path: &str) -> String {
+    let path = Path::new(input_path);
+    household_package_output_name(path).unwrap_or_else(|| {
+        path.file_stem()
+            .map(|value| value.to_string_lossy().to_string())
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "Output".to_string())
+    })
+}
+
+fn output_folder_path(destination: &str, input_path: &str) -> PathBuf {
+    PathBuf::from(destination).join(output_base_name(input_path))
+}
+
+fn output_zip_path(destination: &str, input_path: &str) -> PathBuf {
+    PathBuf::from(destination).join(format!("{}.zip", output_base_name(input_path)))
+}
+
+fn temporary_output_root() -> Result<PathBuf, String> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let root = std::env::temp_dir().join(format!("veiga_s3cc_packer_{nonce}"));
+    create_dir_all(&root).map_err(|e| e.to_string())?;
+    Ok(root)
+}
+
+fn preview_from_package(package: &DBPF<'_>, key: Option<&str>) -> Option<String> {
+    let parsed = key.and_then(|value| parse_key(value).ok());
+    if let Some(parts) = parsed {
+        if let Some(found) = find_preview_base64(package, parts) {
+            return Some(found);
+        }
+    }
+    package.files.iter().find_map(|entry| {
+        let data = entry.data();
+        if is_valid_png(data) {
+            Some(STANDARD.encode(data))
+        } else {
+            None
+        }
+    })
+}
+
+#[tauri::command]
+pub fn detect_sims3_sources(app: AppHandle) -> Result<Sims3SourcesResult, String> {
+    Ok(detect_sims3_sources_inner(&app))
+}
+
+#[tauri::command]
+fn verify_non_sim_ccs_legacy(
+    app: &AppHandle,
+    payload: &VerifyPayload,
+) -> Result<VerifyResult, String> {
+    let find_keys = input_match_keys(&payload.input_file)?;
+    if find_keys.is_empty() {
+        emit_progress(
+            app,
+            100,
+            "No compatible resources were found in the selected file.",
+        );
+        return Ok(VerifyResult {
+            items: Vec::new(),
+            stats: verify_stats_for_items(&find_keys, &[], 0, None),
+        });
+    }
+
+    let mut results = Vec::new();
+    emit_progress(app, 10, "Reading the selected Sim or Lot...");
+
+    if let Some(mods_folder) = payload.mods_folder.as_deref() {
+        emit_progress(app, 25, "Scanning Mods/Packages...");
+        for entry in WalkDir::new(mods_folder)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+        {
+            if !entry.path().is_file() {
+                continue;
+            }
+            if !matches!(
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.to_ascii_lowercase())
+                    .as_deref(),
+                Some("package")
+            ) {
+                continue;
+            }
+
+            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), entry.path());
+
+            scan_package_container(
+                entry.path(),
+                "mods",
+                &relative_dir,
+                false,
+                false,
+                &find_keys,
+                &mut results,
+                None,
+            );
+        }
+    }
+
+    if source_is_enabled(payload, "downloads") {
+        if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
+            if Path::new(downloads_folder).is_dir() {
+                emit_progress(app, 55, "Scanning Downloads...");
+                for entry in WalkDir::new(downloads_folder)
+                    .into_iter()
+                    .filter_map(|entry| entry.ok())
+                {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if !matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("sims3pack")
+                    ) {
+                        continue;
+                    }
+                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None);
+                }
+            }
+        }
+    }
+
+    if source_is_enabled(payload, "dcbackup") {
+        if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
+            if Path::new(dcbackup_folder).is_dir() {
+                emit_progress(app, 72, "Scanning DCBackup...");
+                for entry in WalkDir::new(dcbackup_folder)
+                    .into_iter()
+                    .filter_map(|entry| entry.ok())
+                {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if !matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("package")
+                    ) {
+                        continue;
+                    }
+                    scan_package_container(
+                        entry.path(),
+                        "dcbackup",
+                        "Packages/Packages (DCBackup)",
+                        false,
+                        false,
+                        &find_keys,
+                        &mut results,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    if source_is_enabled(payload, "dccache") {
+        if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
+            if Path::new(dccache_folder).is_dir() {
+                emit_progress(app, 88, "Scanning DCCache...");
+                for entry in WalkDir::new(dccache_folder)
+                    .into_iter()
+                    .filter_map(|entry| entry.ok())
+                {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if !matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("dbc") | Some("ebc")
+                    ) {
+                        continue;
+                    }
+                    scan_package_container(
+                        entry.path(),
+                        "dccache",
+                        "Packages/Packages (DCCache)",
+                        true,
+                        false,
+                        &find_keys,
+                        &mut results,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    let candidate_count = results.len();
+    let items = deduplicate_detected_candidates(results);
+    let stats = verify_stats_for_items(
+        &find_keys,
+        &items,
+        candidate_count.saturating_sub(items.len()),
+        None,
+    );
+    emit_progress(app, 100, "Done.");
+    Ok(VerifyResult { items, stats })
+}
+
+#[tauri::command]
+fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<VerifyResult, String> {
+    let find_keys = input_match_keys(&payload.input_file)?;
+    if find_keys.is_empty() {
+        emit_progress(
+            app,
+            100,
+            "No compatible resources were found in the selected file.",
+        );
+        return Ok(VerifyResult {
+            items: Vec::new(),
+            stats: verify_stats_for_items(&find_keys, &[], 0, None),
+        });
+    }
+
+    let mut results = Vec::new();
+    let mut saved_sim_candidates = Vec::new();
+    emit_progress(app, 10, "Reading SavedSim dependency group...");
+
+    if let Some(mods_folder) = payload.mods_folder.as_deref() {
+        emit_progress(app, 25, "Scanning Mods/Packages...");
+        for entry in WalkDir::new(mods_folder)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+        {
+            if !entry.path().is_file() {
+                continue;
+            }
+            if !matches!(
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.to_ascii_lowercase())
+                    .as_deref(),
+                Some("package")
+            ) {
+                continue;
+            }
+
+            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), entry.path());
+
+            scan_package_container(
+                entry.path(),
+                "mods",
+                &relative_dir,
+                false,
+                true,
+                &find_keys,
+                &mut results,
+                Some(&mut saved_sim_candidates),
+            );
+        }
+    }
+
+    if source_is_enabled(payload, "downloads") {
+        if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
+            if Path::new(downloads_folder).is_dir() {
+                emit_progress(app, 55, "Scanning Downloads...");
+                for entry in WalkDir::new(downloads_folder)
+                    .into_iter()
+                    .filter_map(|entry| entry.ok())
+                {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if !matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("sims3pack")
+                    ) {
+                        continue;
+                    }
+                    scan_downloads_container(
+                        entry.path(),
+                        true,
+                        &find_keys,
+                        &mut results,
+                        Some(&mut saved_sim_candidates),
+                    );
+                }
+            }
+        }
+    }
+
+    if source_is_enabled(payload, "dcbackup") {
+        if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
+            if Path::new(dcbackup_folder).is_dir() {
+                emit_progress(app, 72, "Scanning DCBackup...");
+                for entry in WalkDir::new(dcbackup_folder)
+                    .into_iter()
+                    .filter_map(|entry| entry.ok())
+                {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if !matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("package")
+                    ) {
+                        continue;
+                    }
+                    scan_package_container(
+                        entry.path(),
+                        "dcbackup",
+                        "Packages/Packages (DCBackup)",
+                        false,
+                        true,
+                        &find_keys,
+                        &mut results,
+                        Some(&mut saved_sim_candidates),
+                    );
+                }
+            }
+        }
+    }
+
+    if source_is_enabled(payload, "dccache") {
+        if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
+            if Path::new(dccache_folder).is_dir() {
+                emit_progress(app, 88, "Scanning DCCache...");
+                for entry in WalkDir::new(dccache_folder)
+                    .into_iter()
+                    .filter_map(|entry| entry.ok())
+                {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if !matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("dbc") | Some("ebc")
+                    ) {
+                        continue;
+                    }
+                    scan_package_container(
+                        entry.path(),
+                        "dccache",
+                        "Packages/Packages (DCCache)",
+                        true,
+                        true,
+                        &find_keys,
+                        &mut results,
+                        Some(&mut saved_sim_candidates),
+                    );
+                }
+            }
+        }
+    }
+
+    let candidate_count_before_suppression = results.len() + saved_sim_candidates.len();
+    for candidate in suppress_saved_sim_merged_candidates(saved_sim_candidates) {
+        let logical_identities = logical_identities_from_keys(&candidate.found.selected_keys);
+        results.push(DetectedCandidate {
+            found: candidate.found,
+            logical_identities,
+            content_fingerprint: None,
+        });
+    }
+
+    let items = deduplicate_detected_candidates(results);
+    let stats = verify_stats_for_items(
+        &find_keys,
+        &items,
+        candidate_count_before_suppression.saturating_sub(items.len()),
+        None,
+    );
+    emit_progress(app, 100, "Done.");
+    Ok(VerifyResult { items, stats })
+}
+
+fn verify_ccs_by_usage(app: &AppHandle, payload: &VerifyPayload) -> Result<VerifyResult, String> {
+    emit_progress(app, 5, "Collecting usage contexts...");
+    let usage_data = input_usage_data(&payload.input_file)?;
+    if usage_data.all_keys.is_empty() {
+        emit_progress(
+            app,
+            100,
+            "No compatible resources were found in the selected file.",
+        );
+        return Ok(VerifyResult {
+            items: Vec::new(),
+            stats: verify_stats_for_items(&usage_data.all_keys, &[], 0, Some(&usage_data)),
+        });
+    }
+
+    let legacy = VerifyPayload {
+        input_file: payload.input_file.clone(),
+        mods_folder: payload.mods_folder.clone(),
+        downloads_folder: payload.downloads_folder.clone(),
+        dcbackup_folder: payload.dcbackup_folder.clone(),
+        dccache_folder: payload.dccache_folder.clone(),
+        downloads_enabled: payload.downloads_enabled,
+        dcbackup_enabled: payload.dcbackup_enabled,
+        dccache_enabled: payload.dccache_enabled,
+        organize_by_usage: false,
+    };
+
+    let found = verify_non_sim_ccs_legacy(app, &legacy)?;
+    let stats = verify_stats_for_items(
+        &usage_data.all_keys,
+        &found.items,
+        found.stats.suppressed_candidates,
+        Some(&usage_data),
+    );
+    let items = apply_usage_contexts_to_found_items(found.items, &usage_data);
+    emit_progress(app, 100, "Done.");
+    Ok(VerifyResult { items, stats })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifyRoute {
+    Usage,
+    SavedSim,
+    Standard,
+}
+
+fn verify_route(payload: &VerifyPayload) -> VerifyRoute {
+    if payload.organize_by_usage {
+        VerifyRoute::Usage
+    } else if matches!(
+        path_extension_lower(Path::new(&payload.input_file)).as_deref(),
+        Some("sim")
+    ) {
+        VerifyRoute::SavedSim
+    } else {
+        VerifyRoute::Standard
+    }
+}
+
+#[tauri::command]
+pub async fn verify_ccs(app: AppHandle, payload: VerifyPayload) -> Result<VerifyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || match verify_route(&payload) {
+        VerifyRoute::Usage => verify_ccs_by_usage(&app, &payload),
+        VerifyRoute::SavedSim => verify_saved_sim_ccs(&app, &payload),
+        VerifyRoute::Standard => verify_non_sim_ccs_legacy(&app, &payload),
+    })
+    .await
+    .map_err(|e| format!("Verification task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn export_ccs(payload: ExportPayload) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || export_ccs_inner(payload))
+        .await
+        .map_err(|e| format!("Export task failed: {e}"))?
+}
+
+fn export_ccs_inner(payload: ExportPayload) -> Result<String, String> {
+    if payload.dest_folder.trim().is_empty() {
+        return Err("Destination folder not selected.".to_string());
+    }
+    let root = output_folder_path(&payload.dest_folder, &payload.input_file);
+    let input_keys = input_match_keys(&payload.input_file)?;
+    prepare_output_tree(&root, &payload.selected_items, Some(&input_keys))?;
+    Ok(root.display().to_string())
+}
+
+#[tauri::command]
+pub async fn zip_ccs(payload: ExportPayload) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || zip_ccs_inner(payload))
+        .await
+        .map_err(|e| format!("Zip task failed: {e}"))?
+}
+
+fn zip_ccs_inner(payload: ExportPayload) -> Result<String, String> {
+    if payload.dest_folder.trim().is_empty() {
+        return Err("Destination folder not selected.".to_string());
+    }
+    let base_name = output_base_name(&payload.input_file);
+    let zip_path = output_zip_path(&payload.dest_folder, &payload.input_file);
+    let temp_root = temporary_output_root()?;
+    let staged_root = temp_root.join(&base_name);
+    let input_keys = input_match_keys(&payload.input_file)?;
+    prepare_output_tree(&staged_root, &payload.selected_items, Some(&input_keys))?;
+    zip_tree(&staged_root, &zip_path)?;
+    let _ = std::fs::remove_dir_all(&temp_root);
+    Ok(zip_path.display().to_string())
+}
+
+#[tauri::command]
+pub async fn get_package_preview(
+    payload: FoundPreviewPayload,
+) -> Result<FoundPreviewResult, String> {
+    tauri::async_runtime::spawn_blocking(move || get_package_preview_inner(payload))
+        .await
+        .map_err(|e| format!("Preview task failed: {e}"))?
+}
+
+fn get_package_preview_inner(payload: FoundPreviewPayload) -> Result<FoundPreviewResult, String> {
+    let item = payload.item;
+    let preview_key = item.preview_key.as_deref();
+    let thumb_base64 = if item.source_type == "downloads" {
+        let sims3pack = read_sims3pack(&item.path).map_err(|e| e.to_string())?;
+        let mut best = None;
+        for packaged in sims3pack.packaged_files.iter().filter(|pf| pf.length > 0) {
+            let payload = read_packaged_payload(&item.path, &sims3pack, packaged)
+                .map_err(|e| e.to_string())?;
+            let Ok(package) = DBPF::new(&payload) else {
+                continue;
+            };
+            let preview = preview_from_package(&package, preview_key);
+            if preview.is_some() {
+                best = preview;
+                break;
+            }
+        }
+        best
+    } else {
+        let bytes = read_dbpf_bytes(&item.container_path)?;
+        let package = DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+        preview_from_package(&package, preview_key)
+    };
+    Ok(FoundPreviewResult {
+        id: item.id,
+        name: item.name,
+        path: item.path,
+        thumb_base64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_test_dir(name: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("veiga_packer_{name}_{nonce}"));
+        create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn write_test_package_full(path: &Path, entries: &[(u32, u32, u64, &[u8])]) {
+        let mut package = WritablePackage::new(path, false).unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        file.seek(SeekFrom::Start(96)).unwrap();
+
+        for (resource_type, group, instance, data) in entries {
+            let chunk_offset = file.stream_position().unwrap() as u32;
+            file.write_all(data).unwrap();
+            package.entries.push(WritableEntry {
+                type_id: *resource_type,
+                group: *group,
+                id1: (*instance >> 32) as u32,
+                id2: *instance as u32,
+                instance: *instance,
+                chunk_offset,
+                file_size: data.len() as u32,
+                mem_size: data.len() as u32,
+                compressed: 0,
+                unknown2: 0,
+            });
+        }
+
+        package.index_position = file.stream_position().unwrap() as u32;
+        drop(file);
+        package.write_index_and_header().unwrap();
+    }
+
+    fn write_test_package(path: &Path, entries: &[(u32, u64, &[u8])]) {
+        let full = entries
+            .iter()
+            .map(|(resource_type, instance, data)| (*resource_type, 0u32, *instance, *data))
+            .collect::<Vec<_>>();
+        write_test_package_full(path, &full);
+    }
+
+    fn write_test_sims3pack(path: &Path, payloads: &[(&str, Vec<u8>)]) {
+        let mut xml = String::from("<Sims3Package>");
+        let mut offset = 0u64;
+        for (index, (name, payload)) in payloads.iter().enumerate() {
+            xml.push_str(&format!(
+                "<PackagedFile><Name>{name}</Name><GUID>TEST-{index}</GUID><Length>{}</Length><Offset>{offset}</Offset><ContentType>package</ContentType></PackagedFile>",
+                payload.len()
+            ));
+            offset += payload.len() as u64;
+        }
+        xml.push_str("</Sims3Package>");
+
+        let mut header = [0u8; 17];
+        header[4..11].copy_from_slice(b"TS3Pack");
+        header[13..17].copy_from_slice(&(xml.len() as u32).to_le_bytes());
+
+        let mut file = File::create(path).unwrap();
+        file.write_all(&header).unwrap();
+        file.write_all(xml.as_bytes()).unwrap();
+        for (_, payload) in payloads {
+            file.write_all(payload).unwrap();
+        }
+    }
+
+    fn found_for_source(source_type: &str, id: &str, name: &str) -> FoundPackage {
+        FoundPackage {
+            id: id.to_string(),
+            name: name.to_string(),
+            path: format!("{source_type}/{name}"),
+            container_path: format!("{source_type}/{name}"),
+            source_type: source_type.to_string(),
+            output_mode: "copy".to_string(),
+            output_rel_dir: "Packages".to_string(),
+            output_file_name: format!("{name}.package"),
+            selected_keys: vec!["0x0333406C-0x00000000-0x0000000000000001".to_string()],
+            preview_key: None,
+            details: String::new(),
+            usage_label: None,
+            content_categories: Vec::new(),
+            preserve_selected_keys: false,
+        }
+    }
+
+    fn test_found(name: &str, path: &str, selected_keys: Vec<&str>) -> FoundPackage {
+        FoundPackage {
+            id: format!("test|{path}"),
+            name: name.to_string(),
+            path: path.to_string(),
+            container_path: path.to_string(),
+            source_type: "mods".to_string(),
+            output_mode: "copy".to_string(),
+            output_rel_dir: "Packages".to_string(),
+            output_file_name: Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.to_string()),
+            selected_keys: selected_keys.into_iter().map(str::to_string).collect(),
+            preview_key: None,
+            details: String::new(),
+            usage_label: None,
+            content_categories: Vec::new(),
+            preserve_selected_keys: false,
+        }
+    }
+
+    fn detected_for_source(
+        source: &str,
+        id: &str,
+        name: &str,
+        logical_identities: Vec<String>,
+    ) -> DetectedCandidate {
+        DetectedCandidate {
+            found: found_for_source(source, id, name),
+            logical_identities,
+            content_fingerprint: None,
+        }
+    }
+
+    fn key_set_fingerprint(keys: &HashSet<String>) -> String {
+        let mut sorted = keys.iter().collect::<Vec<_>>();
+        sorted.sort_unstable();
+        let mut hasher = Sha256::new();
+        for key in sorted {
+            hasher.update(key.as_bytes());
+            hasher.update([0]);
+        }
+        format!("{:x}", hasher.finalize())
+    }
+
+    #[test]
+    fn logical_export_file_names_follow_display_names() {
+        assert_eq!(
+            logical_package_file_name("GalataCounter"),
+            "GalataCounter.package"
+        );
+        assert_eq!(
+            logical_package_file_name("SomeObject"),
+            "SomeObject.package"
+        );
+        assert_eq!(
+            logical_package_file_name("[Creator] Galata Counter.package"),
+            "[Creator] Galata Counter.package"
+        );
+        assert_eq!(
+            safe_manifest_package_file_name("TShirtMickey.package"),
+            "TShirtMickey.package"
+        );
+        assert_eq!(logical_package_file_name("Bad:Name"), "Bad_Name.package");
+    }
+
+    #[test]
+    fn duplicate_logical_export_names_use_unique_paths() {
+        let temp = temporary_test_dir("duplicate_logical_export_names");
+        let source_a = temp.join("SourceA.package");
+        let source_b = temp.join("SourceB.package");
+        std::fs::write(&source_a, b"a").unwrap();
+        std::fs::write(&source_b, b"b").unwrap();
+
+        let make_item = |id: &str, path: &Path| FoundPackage {
+            id: id.to_string(),
+            name: "GalataCounter".to_string(),
+            path: path.display().to_string(),
+            container_path: path.display().to_string(),
+            source_type: "dcbackup".to_string(),
+            output_mode: "copy".to_string(),
+            output_rel_dir: "Packages".to_string(),
+            output_file_name: logical_package_file_name("GalataCounter"),
+            selected_keys: vec![format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001")],
+            preview_key: None,
+            details: String::new(),
+            usage_label: None,
+            content_categories: vec!["Decor".to_string()],
+            preserve_selected_keys: false,
+        };
+
+        let output = temp.join("Output");
+        prepare_output_tree(
+            &output,
+            &[make_item("a", &source_a), make_item("b", &source_b)],
+            None,
+        )
+        .unwrap();
+
+        assert!(output
+            .join("Packages")
+            .join("GalataCounter.package")
+            .exists());
+        assert!(output
+            .join("Packages")
+            .join("GalataCounter (1).package")
+            .exists());
+        assert_eq!(
+            std::fs::read(output.join("Packages").join("GalataCounter.package")).unwrap(),
+            b"a"
+        );
+        assert_eq!(
+            std::fs::read(output.join("Packages").join("GalataCounter (1).package")).unwrap(),
+            b"b"
+        );
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn usage_context_labels_are_readable_and_serialized() {
+        let keys = (1..=5)
+            .map(|instance| format!("0x{TYPE_OBJD:08X}-0x00000000-0x{instance:016X}"))
+            .collect::<Vec<_>>();
+        let item = test_found(
+            "Shared Save CC",
+            "C:/Mods/Shared Save CC.package",
+            keys.iter().map(String::as_str).collect(),
+        );
+        let usage = InputUsageData {
+            all_keys: keys.iter().cloned().collect(),
+            usage: vec![
+                UsageReference {
+                    key: keys[0].clone(),
+                    context: UsageContext::HouseholdObjects {
+                        household_id: 10,
+                        household_name: "Familia Silva".to_string(),
+                        lot_id: None,
+                        lot_name: None,
+                    },
+                },
+                UsageReference {
+                    key: keys[1].clone(),
+                    context: UsageContext::CommunityLot {
+                        lot_id: 20,
+                        lot_name: "Central Park".to_string(),
+                        world_id: None,
+                        world_name: None,
+                    },
+                },
+                UsageReference {
+                    key: keys[2].clone(),
+                    context: UsageContext::ResidentialLot {
+                        lot_id: 30,
+                        lot_name: "Goth Manor".to_string(),
+                        world_id: None,
+                        world_name: None,
+                    },
+                },
+                UsageReference {
+                    key: keys[3].clone(),
+                    context: UsageContext::World {
+                        world_id: Some(40),
+                        world_name: "Sunset Valley".to_string(),
+                    },
+                },
+                UsageReference {
+                    key: keys[4].clone(),
+                    context: UsageContext::Sim {
+                        sim_id: 50,
+                        sim_name: "Bella Goth".to_string(),
+                        household_id: Some(10),
+                        household_name: Some("Familia Silva".to_string()),
+                        is_npc: false,
+                    },
+                },
+            ],
+        };
+
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        let labels = scoped
+            .iter()
+            .filter_map(|item| item.usage_label.clone())
+            .collect::<HashSet<_>>();
+        assert_eq!(scoped.len(), 5);
+        assert!(labels.contains("Household Objects: Familia Silva"));
+        assert!(labels.contains("Community Lot: Central Park"));
+        assert!(labels.contains("Residential Lot: Goth Manor"));
+        assert!(labels.contains("World: Sunset Valley"));
+        assert!(labels.contains("Sim: Bella Goth"));
+
+        let serialized = serde_json::to_value(&scoped[0]).unwrap();
+        assert!(serialized
+            .get("usageLabel")
+            .and_then(|value| value.as_str())
+            .is_some());
+    }
+
+    fn simo_fixture(keys: &[ResourceKeyParts]) -> Vec<u8> {
+        let mut data = Vec::with_capacity(10 + keys.len() * 16);
+        data.extend(0x15u32.to_le_bytes());
+        data.extend(0u32.to_le_bytes());
+        data.extend((keys.len() as u16).to_le_bytes());
+        for key in keys {
+            data.extend(key.instance.to_le_bytes());
+            data.extend(key.resource_group.to_le_bytes());
+            data.extend(key.resource_type.to_le_bytes());
+        }
+        data
+    }
+
+    fn famd_fixture(name: &str) -> Vec<u8> {
+        let words = name.encode_utf16().collect::<Vec<_>>();
+        let mut data = vec![0; 16];
+        data.extend((words.len() as u32).to_le_bytes());
+        for word in words {
+            data.extend(word.to_le_bytes());
+        }
+        data
+    }
+
+    fn tgi_sime_fixture(parts: &[ResourceKeyParts]) -> Vec<u8> {
+        let mut data = Vec::with_capacity(parts.len() * 16);
+        for part in parts {
+            data.extend(part.instance.to_le_bytes());
+            data.extend(part.resource_group.to_le_bytes());
+            data.extend(part.resource_type.to_le_bytes());
+        }
+        data
+    }
+
+    fn type_first_tgi_fixture(parts: &[ResourceKeyParts]) -> Vec<u8> {
+        let mut data = Vec::with_capacity(parts.len() * 16);
+        for part in parts {
+            data.extend(part.resource_type.to_le_bytes());
+            data.extend(part.resource_group.to_le_bytes());
+            data.extend(part.instance.to_le_bytes());
+        }
+        data
+    }
+
+    fn write_minimal_save_folder(path: &Path) {
+        create_dir_all(path).unwrap();
+        write_test_package(&path.join("World.nhd"), &[(TYPE_REFS, 1, b"")]);
+        write_test_package(
+            &path.join("WorldExportDB.package"),
+            &[(TYPE_SIMO, 1, &simo_fixture(&[]))],
+        );
+    }
+
+    #[test]
+    fn save_game_reader_supports_sims3_and_backup_folders() {
+        let temp = temporary_test_dir("save_game_supports");
+        let save = temp.join("Sunset Valley.sims3");
+        let backup = temp.join("Sunset Valley.sims3.backup");
+        write_minimal_save_folder(&save);
+        write_minimal_save_folder(&backup);
+        assert!(SaveGameReader::supports(&save));
+        assert!(SaveGameReader::supports(&backup));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_game_reader_rejects_file_paths_and_non_save_dirs() {
+        let temp = temporary_test_dir("save_game_rejects");
+        let file_path = temp.join("Sunset Valley.sims3");
+        std::fs::write(&file_path, b"not a folder").unwrap();
+        let plain_dir = temp.join("PlainFolder");
+        create_dir_all(&plain_dir).unwrap();
+        assert!(!SaveGameReader::supports(&file_path));
+        assert!(!SaveGameReader::supports(&plain_dir));
+        assert!(input_match_keys(plain_dir.to_str().unwrap())
+            .unwrap_err()
+            .contains("save game"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn sime_parser_collects_simo_and_skintone_refs() {
+        let simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x1111,
+        };
+        let skin = ResourceKeyParts {
+            resource_type: TYPE_SKINTONE,
+            resource_group: 0,
+            instance: 0x2222,
+        };
+        let ignored_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x3333,
+        };
+        let data = tgi_sime_fixture(&[simo, skin, ignored_casp, simo]);
+        let mut simo_refs = HashSet::new();
+        let mut direct_keys = HashSet::new();
+        collect_sime_save_references(&data, &mut simo_refs, &mut direct_keys);
+        assert_eq!(simo_refs, HashSet::from([(0, simo.instance)]));
+        assert_eq!(direct_keys, HashSet::from([key_string_from_parts(skin)]));
+    }
+
+    #[test]
+    fn save_usage_keeps_full_manifest_resource_set_for_scoped_clone() {
+        let anchor = "0x319E4F1D-0x00000000-0x0000000000000101".to_string();
+        let dependency = "0x00B2D882-0x00000000-0x0000000000000202".to_string();
+        let item = FoundPackage {
+            id: "manifest-item".to_string(),
+            name: "Original Chair".to_string(),
+            path: "C:/Mods/Merged.package".to_string(),
+            container_path: "C:/Mods/Merged.package".to_string(),
+            source_type: "mods".to_string(),
+            output_mode: "clone".to_string(),
+            output_rel_dir: "Packages".to_string(),
+            output_file_name: "Original Chair.package".to_string(),
+            selected_keys: vec![anchor.clone(), dependency.clone()],
+            preview_key: Some(anchor.clone()),
+            details: "Merge Manifest: Original Chair.package".to_string(),
+            usage_label: None,
+            content_categories: vec!["Comfort".to_string()],
+            preserve_selected_keys: true,
+        };
+        let usage = InputUsageData {
+            all_keys: HashSet::from([anchor.clone()]),
+            usage: vec![UsageReference {
+                key: anchor,
+                context: UsageContext::Sim {
+                    sim_id: 1,
+                    sim_name: "Test Sim".to_string(),
+                    household_id: None,
+                    household_name: None,
+                    is_npc: false,
+                },
+            }],
+        };
+
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].selected_keys.len(), 2);
+        assert!(scoped[0].selected_keys.contains(&dependency));
+        assert!(scoped[0].output_rel_dir.contains("Test Sim"));
+    }
+
+    #[test]
+    fn save_usage_keeps_two_sims_separate_and_duplicates_shared_cc_by_context() {
+        let temp = temporary_test_dir("save_usage_two_sims");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+
+        let simo_a = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x101,
+        };
+        let simo_b = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x202,
+        };
+        let shared_hair = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x9999,
+        };
+
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[
+                (TYPE_SIME, 0xAAA1, &tgi_sime_fixture(&[simo_a])),
+                (TYPE_SIME, 0xBBB2, &tgi_sime_fixture(&[simo_b])),
+            ],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[
+                (TYPE_SIMO, simo_a.instance, &simo_fixture(&[shared_hair])),
+                (TYPE_SIMO, simo_b.instance, &simo_fixture(&[shared_hair])),
+            ],
+        );
+        write_test_package(&save.join("Sunset Valley.nhd"), &[(TYPE_REFS, 1, b"")]);
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        let item = test_found(
+            "HairShared",
+            "C:/Mods/HairShared.package",
+            vec![&key_string_from_parts(shared_hair)],
+        );
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        let dirs = scoped
+            .iter()
+            .map(|item| item.output_rel_dir.clone())
+            .collect::<HashSet<_>>();
+        assert_eq!(scoped.len(), 2);
+        assert!(dirs.iter().any(|dir| dir.contains("Sim [AAA1]")));
+        assert!(dirs.iter().any(|dir| dir.contains("Sim [BBB2]")));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_usage_places_nhd_objects_under_world_context() {
+        let temp = temporary_test_dir("save_usage_world_object");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let world_object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x600,
+        };
+
+        write_test_package(&save.join("TravelDB.package"), &[(TYPE_SIME, 1, b"")]);
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[(TYPE_SIMO, 1, &simo_fixture(&[]))],
+        );
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[(TYPE_REFS, 1, &type_first_tgi_fixture(&[world_object]))],
+        );
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        let item = test_found(
+            "WorldTree",
+            "C:/Mods/WorldTree.package",
+            vec![&key_string_from_parts(world_object)],
+        );
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        assert_eq!(scoped.len(), 1);
+        assert!(scoped[0]
+            .output_rel_dir
+            .starts_with("Packages/Sunset Valley CCs"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_game_reader_prefers_sime_referenced_simos_and_reads_all_nhds() {
+        let temp = temporary_test_dir("save_game_reader_full");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+
+        let referenced_simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x100,
+        };
+        let skin = ResourceKeyParts {
+            resource_type: TYPE_SKINTONE,
+            resource_group: 0,
+            instance: 0x200,
+        };
+        let casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x300,
+        };
+        let face = ResourceKeyParts {
+            resource_type: TYPE_FACE,
+            resource_group: 0,
+            instance: 0x400,
+        };
+        let stale_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x500,
+        };
+        let world_object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x600,
+        };
+        let inventory_object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x700,
+        };
+
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[(TYPE_SIME, 1, &tgi_sime_fixture(&[referenced_simo, skin]))],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[
+                (
+                    TYPE_SIMO,
+                    referenced_simo.instance,
+                    &simo_fixture(&[casp, face]),
+                ),
+                (TYPE_SIMO, 0x999, &simo_fixture(&[stale_casp])),
+            ],
+        );
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[(TYPE_REFS, 1, &type_first_tgi_fixture(&[world_object]))],
+        );
+        write_test_package(
+            &save.join("France.nhd"),
+            &[(
+                TYPE_INV,
+                1,
+                &type_first_tgi_fixture(&[inventory_object, world_object]),
+            )],
+        );
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&key_string_from_parts(casp)));
+        assert!(keys.contains(&key_string_from_parts(face)));
+        assert!(keys.contains(&key_string_from_parts(skin)));
+        assert!(keys.contains(&key_string_from_parts(world_object)));
+        assert!(keys.contains(&key_string_from_parts(inventory_object)));
+        assert!(!keys.contains(&key_string_from_parts(stale_casp)));
+        assert_eq!(keys.len(), 5);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_usage_scopes_inventory_object_to_unambiguous_household() {
+        let temp = temporary_test_dir("save_usage_household_inventory");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+
+        let sim_id = 0xAAA1u64;
+        let household_id = 0x1234u64;
+        let simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x101,
+        };
+        let hair = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x9999,
+        };
+        let object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x7777,
+        };
+
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[(TYPE_SIME, sim_id, &tgi_sime_fixture(&[simo]))],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[(TYPE_SIMO, simo.instance, &simo_fixture(&[hair]))],
+        );
+
+        let mut famd = famd_fixture("Veiga");
+        famd.extend(sim_id.to_le_bytes());
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[
+                (TYPE_FAMD, household_id, &famd),
+                (TYPE_INV, sim_id, &type_first_tgi_fixture(&[object])),
+            ],
+        );
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+
+        let sim_item = test_found(
+            "Hair",
+            "C:/Mods/Hair.package",
+            vec![&key_string_from_parts(hair)],
+        );
+        let sim_scoped = apply_usage_contexts_to_found_items(vec![sim_item], &usage);
+        assert_eq!(sim_scoped.len(), 1);
+        assert!(sim_scoped[0]
+            .output_rel_dir
+            .starts_with("Packages/Household Veiga/Sim [AAA1]"));
+
+        let object_item = test_found(
+            "Chair",
+            "C:/Mods/Chair.package",
+            vec![&key_string_from_parts(object)],
+        );
+        let object_scoped = apply_usage_contexts_to_found_items(vec![object_item], &usage);
+        assert_eq!(object_scoped.len(), 1);
+        assert_eq!(
+            object_scoped[0].output_rel_dir,
+            "Packages/Household Veiga/Household Objects"
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_usage_scopes_inventory_when_inv_instance_matches_famd_id() {
+        let temp = temporary_test_dir("save_usage_household_id_inventory");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+
+        let household_id = 0x445566u64;
+        let object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x8888,
+        };
+
+        write_test_package(&save.join("TravelDB.package"), &[(TYPE_SIME, 1, b"")]);
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[(TYPE_SIMO, 1, &simo_fixture(&[]))],
+        );
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[
+                (TYPE_FAMD, household_id, &famd_fixture("Goth")),
+                (TYPE_INV, household_id, &type_first_tgi_fixture(&[object])),
+            ],
+        );
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        let item = test_found(
+            "Chair",
+            "C:/Mods/Chair.package",
+            vec![&key_string_from_parts(object)],
+        );
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(
+            scoped[0].output_rel_dir,
+            "Packages/Household Goth/Household Objects"
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn splitter_merge_manifest_restores_original_name_and_is_not_exported() {
+        let temp = temporary_test_dir("splitter_manifest_restore");
+        let merged = temp.join("Merged.package");
+        let object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xABCD,
+        };
+        let key = key_string_from_parts(object);
+        let manifest_xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<VeigaS3CCMergeManifest version=\"1\" packageCount=\"1\">\n  <Package id=\"1\" name=\"ArtVitalex Original Chair.package\" originalSize=\"123\" resourceCount=\"1\">\n    <Anchor kind=\"OBJD\" instance=\"0x{instance:016X}\" key=\"{key}\" />\n    <Resource key=\"{key}\" />\n  </Package>\n</VeigaS3CCMergeManifest>\n",
+            instance = object.instance,
+        );
+
+        write_test_package_full(
+            &merged,
+            &[
+                (TYPE_OBJD, object.resource_group, object.instance, b"chair"),
+                (
+                    crate::merge_manifest::MANIFEST_TYPE,
+                    crate::merge_manifest::MANIFEST_GROUP,
+                    crate::merge_manifest::MANIFEST_INSTANCE,
+                    manifest_xml.as_bytes(),
+                ),
+            ],
+        );
+
+        let mut detected = Vec::new();
+        scan_package_container(
+            &merged,
+            "mods",
+            "Packages",
+            false,
+            false,
+            &HashSet::from([key.clone()]),
+            &mut detected,
+            None,
+        );
+        assert_eq!(detected.len(), 1);
+        let item = &detected[0].found;
+        assert_eq!(item.name, "ArtVitalex Original Chair");
+        assert_eq!(item.output_file_name, "ArtVitalex Original Chair.package");
+        assert_eq!(item.output_mode, "clone");
+        assert!(item.preserve_selected_keys);
+        assert_eq!(item.selected_keys, vec![key.clone()]);
+        assert!(item.details.contains("Merge Manifest"));
+
+        let output = temp.join("Output");
+        prepare_output_tree(&output, &[item.clone()], None).unwrap();
+        let clone_path = output
+            .join("Packages")
+            .join("ArtVitalex Original Chair.package");
+        let clone_bytes = read_dbpf_bytes(&clone_path.display().to_string()).unwrap();
+        let clone = DBPF::new(&clone_bytes).unwrap();
+        assert!(clone.files.iter().any(|entry| key_string(entry) == key));
+        assert!(!clone.files.iter().any(|entry| {
+            is_manifest_tgi(entry.resource_type, entry.resource_group, entry.instance)
+        }));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn batch_clone_reuses_one_container_without_mixing_selected_ccs() {
+        let temp = temporary_test_dir("batch_clone_same_container");
+        let merged = temp.join("Merged.package");
+        let a = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xA1,
+        };
+        let b = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xB2,
+        };
+        write_test_package(
+            &merged,
+            &[
+                (TYPE_OBJD, a.instance, b"object-a"),
+                (TYPE_OBJD, b.instance, b"object-b"),
+            ],
+        );
+
+        let make_item = |name: &str, key: String| FoundPackage {
+            id: format!("mods|{name}"),
+            name: name.to_string(),
+            path: merged.display().to_string(),
+            container_path: merged.display().to_string(),
+            source_type: "mods".to_string(),
+            output_mode: "clone".to_string(),
+            output_rel_dir: "Packages".to_string(),
+            output_file_name: format!("{name}.package"),
+            selected_keys: vec![key],
+            preview_key: None,
+            details: String::new(),
+            usage_label: None,
+            content_categories: vec!["Other Objects".to_string()],
+            preserve_selected_keys: false,
+        };
+
+        let items = vec![
+            make_item("Object A", key_string_from_parts(a)),
+            make_item("Object B", key_string_from_parts(b)),
+        ];
+        let output = temp.join("Output");
+        prepare_output_tree(&output, &items, None).unwrap();
+
+        let a_bytes = read_dbpf_bytes(
+            &output
+                .join("Packages/Object A.package")
+                .display()
+                .to_string(),
+        )
+        .unwrap();
+        let b_bytes = read_dbpf_bytes(
+            &output
+                .join("Packages/Object B.package")
+                .display()
+                .to_string(),
+        )
+        .unwrap();
+        let a_pkg = DBPF::new(&a_bytes).unwrap();
+        let b_pkg = DBPF::new(&b_bytes).unwrap();
+
+        assert!(a_pkg
+            .files
+            .iter()
+            .any(|entry| entry.resource_type == TYPE_OBJD && entry.instance == a.instance));
+        assert!(!a_pkg
+            .files
+            .iter()
+            .any(|entry| entry.resource_type == TYPE_OBJD && entry.instance == b.instance));
+        assert!(b_pkg
+            .files
+            .iter()
+            .any(|entry| entry.resource_type == TYPE_OBJD && entry.instance == b.instance));
+        assert!(!b_pkg
+            .files
+            .iter()
+            .any(|entry| entry.resource_type == TYPE_OBJD && entry.instance == a.instance));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn mods_package_wins_equivalent_downloads_sims3pack_cc() {
+        let temp = temporary_test_dir("mods_vs_downloads_sims3pack");
+        let mods_package = temp.join("Chair.package");
+        let embedded_package = temp.join("EmbeddedChair.package");
+        let selected = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xCAFE,
+        };
+
+        write_test_package(
+            &mods_package,
+            &[(TYPE_OBJD, selected.instance, b"same-chair")],
+        );
+        write_test_package(
+            &embedded_package,
+            &[(TYPE_OBJD, selected.instance, b"same-chair")],
+        );
+
+        let sims3pack_path = temp.join("ChairSet.sims3pack");
+        write_test_sims3pack(
+            &sims3pack_path,
+            &[("Chair.package", std::fs::read(&embedded_package).unwrap())],
+        );
+
+        let selected_key = key_string_from_parts(selected);
+        let find_keys = HashSet::from([selected_key]);
+        let mut detected = Vec::new();
+
+        scan_package_container(
+            &mods_package,
+            "mods",
+            "Packages",
+            false,
+            false,
+            &find_keys,
+            &mut detected,
+            None,
+        );
+        scan_downloads_container(&sims3pack_path, false, &find_keys, &mut detected, None);
+
+        assert_eq!(detected.len(), 2);
+        let items = deduplicate_detected_candidates(detected);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "mods");
+        assert_eq!(items[0].container_path, mods_package.display().to_string());
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn downloads_sims3pack_exports_only_the_matched_internal_cc() {
+        let temp = temporary_test_dir("downloads_sims3pack_selective");
+        let internal_a = temp.join("A.package");
+        let internal_b = temp.join("B.package");
+        let selected = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x200,
+        };
+        let unrelated_a = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x100,
+        };
+        let unrelated_b = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x300,
+        };
+
+        write_test_package(
+            &internal_a,
+            &[(TYPE_OBJD, unrelated_a.instance, b"unrelated-a")],
+        );
+        write_test_package(
+            &internal_b,
+            &[
+                (TYPE_OBJD, selected.instance, b"selected"),
+                (TYPE_OBJD, unrelated_b.instance, b"unrelated-b"),
+            ],
+        );
+
+        let sims3pack_path = temp.join("WorldSet.sims3pack");
+        write_test_sims3pack(
+            &sims3pack_path,
+            &[
+                ("A.package", std::fs::read(&internal_a).unwrap()),
+                ("B.package", std::fs::read(&internal_b).unwrap()),
+            ],
+        );
+
+        let selected_key = key_string_from_parts(selected);
+        let mut detected = Vec::new();
+        scan_downloads_container(
+            &sims3pack_path,
+            false,
+            &HashSet::from([selected_key.clone()]),
+            &mut detected,
+            None,
+        );
+
+        let items = deduplicate_detected_candidates(detected);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "downloads");
+        assert_eq!(items[0].output_mode, "clone");
+        assert_eq!(items[0].output_rel_dir, "Packages");
+        assert!(items[0].output_file_name.ends_with(".package"));
+        assert!(!items[0].output_file_name.ends_with(".sims3pack"));
+        assert_ne!(items[0].output_file_name, "WorldSet.package");
+
+        let output = temp.join("Output");
+        prepare_output_tree(&output, &items, None).unwrap();
+        let created = WalkDir::new(output.join("Packages"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_file())
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+
+        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone = DBPF::new(&clone_bytes).unwrap();
+        assert!(clone.files.iter().any(|entry| {
+            entry.resource_type == TYPE_OBJD && entry.instance == selected.instance
+        }));
+        assert!(!clone.files.iter().any(|entry| {
+            entry.resource_type == TYPE_OBJD && entry.instance == unrelated_a.instance
+        }));
+        assert!(!clone.files.iter().any(|entry| {
+            entry.resource_type == TYPE_OBJD && entry.instance == unrelated_b.instance
+        }));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn household_reader_extracts_simo_and_object_references() {
+        let temp = temporary_test_dir("household_reader");
+        let household_path = temp.join("Household.package");
+        let casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x1111_2222_3333_4444,
+        };
+        let face = ResourceKeyParts {
+            resource_type: TYPE_FACE,
+            resource_group: 0,
+            instance: 0x5555_6666_7777_8888,
+        };
+        let ignored_texture = ResourceKeyParts {
+            resource_type: TYPE_IMG,
+            resource_group: 0,
+            instance: 0x9999_AAAA_BBBB_CCCC,
+        };
+        let object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 1,
+            instance: 0xDDDD_EEEE_FFFF_0001,
+        };
+        let simo = simo_fixture(&[casp, face, ignored_texture]);
+        let mut object_reference = vec![0xAA, 0xBB, 0xCC];
+        object_reference.extend(object.resource_type.to_le_bytes());
+        object_reference.extend(object.resource_group.to_le_bytes());
+        object_reference.extend(object.instance.to_le_bytes());
+        write_test_package(
+            &household_path,
+            &[(TYPE_SIMO, 1, &simo), (0xB4DD716B, 2, &object_reference)],
+        );
+
+        let keys = input_match_keys(household_path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            keys,
+            HashSet::from([
+                key_string_from_parts(casp),
+                key_string_from_parts(face),
+                key_string_from_parts(object),
+            ])
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn household_package_uses_family_name_for_folder_and_zip() {
+        let temp = temporary_test_dir("household_output_name");
+        let household_path = temp.join("ebf_0x1234567890abcdef.package");
+        let destination = temp.join("Output");
+        let simo = simo_fixture(&[ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 1,
+        }]);
+        let famd = famd_fixture("Veiga");
+        write_test_package(
+            &household_path,
+            &[(TYPE_SIMO, 1, &simo), (TYPE_FAMD, 2, &famd)],
+        );
+
+        let input = household_path.to_str().unwrap();
+        let destination = destination.to_str().unwrap();
+        assert_eq!(output_base_name(input), "Veiga");
+        assert_eq!(
+            output_folder_path(destination, input),
+            Path::new(destination).join("Veiga")
+        );
+        assert_eq!(
+            output_zip_path(destination, input),
+            Path::new(destination).join("Veiga.zip")
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn household_output_name_is_safe_and_falls_back_for_non_households() {
+        let temp = temporary_test_dir("household_output_fallback");
+        let household_path = temp.join("household.package");
+        let settings_path = temp.join("settings.package");
+        let malformed_path = temp.join("malformed.package");
+        let simo = simo_fixture(&[ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 1,
+        }]);
+        let porter_famd = famd_fixture("NRaas.Porter:Veiga/Test");
+        write_test_package(
+            &household_path,
+            &[(TYPE_SIMO, 1, &simo), (TYPE_FAMD, 2, &porter_famd)],
+        );
+        write_test_package(&settings_path, &[(TYPE_FAMD, 1, &famd_fixture("Settings"))]);
+        write_test_package(
+            &malformed_path,
+            &[(TYPE_SIMO, 1, &simo), (TYPE_FAMD, 2, &[0; 20])],
+        );
+
+        assert_eq!(
+            output_base_name(household_path.to_str().unwrap()),
+            "Veiga_Test"
+        );
+        assert_eq!(
+            output_base_name(settings_path.to_str().unwrap()),
+            "settings"
+        );
+        assert_eq!(
+            output_base_name(malformed_path.to_str().unwrap()),
+            "malformed"
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn configured_library_household_uses_family_output_name() {
+        let Ok(household_path) = std::env::var("VEIGA_TEST_LIBRARY_PACKAGE") else {
+            return;
+        };
+        assert_eq!(output_base_name(&household_path), "Veiga");
+    }
+
+    #[test]
+    fn sims3pack_household_detection_excludes_sim_exports() {
+        let temp = temporary_test_dir("sims3pack_household_detection");
+        let household_path = temp.join("Household.package");
+        let sim_path = temp.join("ExportedSim.package");
+        let simo = simo_fixture(&[ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 1,
+        }]);
+        write_test_package(&household_path, &[(TYPE_SIMO, 1, &simo)]);
+        write_test_package(&sim_path, &[(TYPE_SIMO, 1, &simo), (TYPE_SIME, 2, b"sim")]);
+
+        let household_bytes = read_dbpf_bytes(household_path.to_str().unwrap()).unwrap();
+        let household = DBPF::new(&household_bytes).unwrap();
+        let sim_bytes = read_dbpf_bytes(sim_path.to_str().unwrap()).unwrap();
+        let sim = DBPF::new(&sim_bytes).unwrap();
+
+        assert!(HouseholdReader::supports_sims3pack(&household));
+        assert!(!HouseholdReader::supports_sims3pack(&sim));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn sims3_install_root_normalization_accepts_root_and_executable_path() {
+        let temp = temporary_test_dir("sims3_install_root_normalization");
+        let packages = temp.join("GameData/Shared/Packages");
+        let executable = temp.join("Game/Bin/TS3W.exe");
+        create_dir_all(&packages).unwrap();
+        create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::write(&executable, b"").unwrap();
+
+        assert_eq!(
+            normalize_sims3_install_root(temp.to_str().unwrap()),
+            Some(temp.clone())
+        );
+        assert_eq!(
+            normalize_sims3_install_root(executable.to_str().unwrap()),
+            Some(temp.clone())
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn official_game_index_removes_replacement_tgis_only() {
+        let temp = temporary_test_dir("official_game_index");
+        let packages = temp.join("GameData/Shared/Packages");
+        create_dir_all(&packages).unwrap();
+        let official_package = packages.join("FullBuild0.package");
+        let official = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x1111_2222_3333_4444,
+        };
+        let custom = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xAAAA_BBBB_CCCC_DDDD,
+        };
+        write_test_package(&official_package, &[(TYPE_CASP, official.instance, b"")]);
+
+        let official_keys = collect_official_game_resource_keys(&temp);
+        let mut household_keys = HashSet::from([
+            key_string_from_parts(official),
+            key_string_from_parts(custom),
+        ]);
+        assert_eq!(
+            remove_keys_present_in_official_set(&mut household_keys, &official_keys),
+            1
+        );
+        assert_eq!(
+            household_keys,
+            HashSet::from([key_string_from_parts(custom)])
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn configured_library_household_contains_export_principal_keys() {
+        let (Ok(household_path), Ok(sims3pack_path)) = (
+            std::env::var("VEIGA_TEST_LIBRARY_PACKAGE"),
+            std::env::var("VEIGA_TEST_HOUSEHOLD_SIMS3PACK"),
+        ) else {
+            return;
+        };
+
+        let household_keys =
+            input_match_keys(&household_path).expect("Library household should expose CC keys");
+        let export_keys =
+            input_match_keys(&sims3pack_path).expect("matching Sims3Pack should expose TGIs");
+        let export_principal = export_keys
+            .iter()
+            .filter(|key| {
+                parse_key(key)
+                    .map(|parts| {
+                        matches!(
+                            parts.resource_type,
+                            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
+                        )
+                    })
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect::<HashSet<_>>();
+        let missing = export_principal
+            .difference(&household_keys)
+            .cloned()
+            .collect::<Vec<_>>();
+
+        eprintln!(
+            "household fixture: household_keys={}, household_hash={}, export_principal={}, shared={}, missing={:?}",
+            household_keys.len(),
+            key_set_fingerprint(&household_keys),
+            export_principal.len(),
+            household_keys.intersection(&export_principal).count(),
+            missing
+        );
+        assert!(!household_keys.is_empty());
+        assert!(!export_principal.is_empty());
+        assert!(missing.is_empty(), "household missed export principal TGIs");
+    }
+
+    #[test]
+    fn configured_library_household_audits_mod_matches() {
+        let (Ok(household_path), Ok(mods_path)) = (
+            std::env::var("VEIGA_TEST_LIBRARY_PACKAGE"),
+            std::env::var("VEIGA_TEST_HOUSEHOLD_MODS"),
+        ) else {
+            return;
+        };
+
+        let find_keys = input_match_keys(&household_path).unwrap();
+        let mut candidates = Vec::new();
+        for entry in WalkDir::new(&mods_path)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry.path().is_file()
+                    && matches!(
+                        path_extension_lower(entry.path()).as_deref(),
+                        Some("package")
+                    )
+            })
+        {
+            let relative_dir = mods_output_relative_dir(Path::new(&mods_path), entry.path());
+            scan_package_container(
+                entry.path(),
+                "mods",
+                &relative_dir,
+                false,
+                false,
+                &find_keys,
+                &mut candidates,
+                None,
+            );
+        }
+
+        let items = deduplicate_detected_candidates(candidates);
+        let paths = items
+            .iter()
+            .map(|item| item.path.to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        for forbidden in [
+            "ultimatecascatalogoverhaul",
+            "ambodynude_default+penis",
+            "buhudain.package",
+            "unlocked stencils",
+            "lnmuscleslidernudefix",
+        ] {
+            assert!(
+                paths.iter().all(|path| !path.contains(forbidden)),
+                "replacement package remained in household results: {forbidden}"
+            );
+        }
+        eprintln!("HOUSEHOLD_MOD_MATCHES={}", items.len());
+        for item in items {
+            eprintln!(
+                "HOUSEHOLD_MOD_MATCH|{}|{}|{}",
+                item.path,
+                item.name,
+                item.selected_keys.join(",")
+            );
+        }
+    }
+
+    #[test]
+    fn configured_household_inputs_compare_mod_matches() {
+        let (Ok(household_path), Ok(sims3pack_path), Ok(mods_path)) = (
+            std::env::var("VEIGA_TEST_LIBRARY_PACKAGE"),
+            std::env::var("VEIGA_TEST_HOUSEHOLD_SIMS3PACK"),
+            std::env::var("VEIGA_TEST_HOUSEHOLD_MODS"),
+        ) else {
+            return;
+        };
+
+        let scan = |input_path: &str| {
+            let find_keys = input_match_keys(input_path).unwrap();
+            let mut candidates = Vec::new();
+            for entry in WalkDir::new(&mods_path)
+                .into_iter()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    entry.path().is_file()
+                        && matches!(
+                            path_extension_lower(entry.path()).as_deref(),
+                            Some("package")
+                        )
+                })
+            {
+                let relative_dir = mods_output_relative_dir(Path::new(&mods_path), entry.path());
+                scan_package_container(
+                    entry.path(),
+                    "mods",
+                    &relative_dir,
+                    false,
+                    false,
+                    &find_keys,
+                    &mut candidates,
+                    None,
+                );
+            }
+            deduplicate_detected_candidates(candidates)
+        };
+
+        let household_items = scan(&household_path);
+        let sims3pack_items = scan(&sims3pack_path);
+
+        let household_keys = input_match_keys(&household_path).unwrap();
+        let sims3pack_keys = input_match_keys(&sims3pack_path).unwrap();
+        assert_eq!(
+            household_keys, sims3pack_keys,
+            "matching Library and Sims3Pack household inputs exposed different keys"
+        );
+
+        let household_by_path = household_items
+            .iter()
+            .map(|item| (item.path.to_ascii_lowercase(), item))
+            .collect::<HashMap<_, _>>();
+        let sims3pack_by_path = sims3pack_items
+            .iter()
+            .map(|item| (item.path.to_ascii_lowercase(), item))
+            .collect::<HashMap<_, _>>();
+        assert_eq!(
+            household_by_path.keys().collect::<HashSet<_>>(),
+            sims3pack_by_path.keys().collect::<HashSet<_>>(),
+            "matching Library and Sims3Pack household inputs matched different Mods packages"
+        );
+
+        eprintln!(
+            "HOUSEHOLD_COMPARE|package={}|sims3pack={}",
+            household_items.len(),
+            sims3pack_items.len()
+        );
+        for (path, item) in &household_by_path {
+            if !sims3pack_by_path.contains_key(path) {
+                eprintln!(
+                    "HOUSEHOLD_ONLY|{}|{}",
+                    item.path,
+                    item.selected_keys.join(",")
+                );
+            }
+        }
+        for (path, item) in &sims3pack_by_path {
+            if !household_by_path.contains_key(path) {
+                eprintln!(
+                    "SIMS3PACK_ONLY|{}|{}",
+                    item.path,
+                    item.selected_keys.join(",")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn configured_real_sim_and_sims3pack_share_content_keys() {
+        let (Ok(sim_path), Ok(sims3pack_path)) = (
+            std::env::var("VEIGA_TEST_SIM"),
+            std::env::var("VEIGA_TEST_SIMS3PACK"),
+        ) else {
+            return;
+        };
+
+        let sim_keys = input_match_keys(&sim_path).expect("real .sim should expose ResourceKeys");
+        let sims3pack_keys =
+            input_match_keys(&sims3pack_path).expect("matching Sims3Pack should expose TGIs");
+        let shared = sim_keys.intersection(&sims3pack_keys).count();
+        let matchable_sim_keys = sim_keys
+            .iter()
+            .filter(|key| {
+                parse_key(key)
+                    .map(|parts| {
+                        matches!(
+                            parts.resource_type,
+                            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD | TYPE_XML
+                        )
+                    })
+                    .unwrap_or(false)
+            })
+            .count();
+
+        eprintln!(
+            "field fixture: sim_keys={}, matchable_sim_keys={}, sim_hash={}, sims3pack_keys={}, sims3pack_hash={}, shared={}",
+            sim_keys.len(),
+            matchable_sim_keys,
+            key_set_fingerprint(&sim_keys),
+            sims3pack_keys.len(),
+            key_set_fingerprint(&sims3pack_keys),
+            shared
+        );
+        assert!(!sim_keys.is_empty());
+        assert!(!sims3pack_keys.is_empty());
+        assert!(
+            shared > 0,
+            "the matching .sim and Sims3Pack share no content TGIs"
+        );
+
+        if let Ok(package_path) = std::env::var("VEIGA_TEST_PACKAGE") {
+            let package_keys =
+                input_match_keys(&package_path).expect("real .package should expose TGIs");
+            eprintln!(
+                "package fixture: keys={}, hash={}",
+                package_keys.len(),
+                key_set_fingerprint(&package_keys)
+            );
+            assert!(!package_keys.is_empty());
+        }
+    }
+
+    #[test]
+    fn configured_no_manifest_sim_matches_sims3pack_principal_keys() {
+        let (Ok(sim_path), Ok(sims3pack_path)) = (
+            std::env::var("VEIGA_TEST_SIM_NO_MANIFEST"),
+            std::env::var("VEIGA_TEST_SIM_NO_MANIFEST_SIMS3PACK"),
+        ) else {
+            return;
+        };
+
+        let sim_keys = input_match_keys(&sim_path)
+            .expect("the no-manifest .sim should expose keys through SIMO");
+        let sims3pack_keys =
+            input_match_keys(&sims3pack_path).expect("the matching Sims3Pack should expose TGIs");
+        let sims3pack_principal = sims3pack_keys
+            .iter()
+            .filter(|key| {
+                parse_key(key)
+                    .map(|parts| {
+                        matches!(parts.resource_type, TYPE_CASP | TYPE_FACE | TYPE_SKINTONE)
+                    })
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect::<HashSet<_>>();
+        let shared = sim_keys.intersection(&sims3pack_principal).count();
+
+        if let Ok(game_root) = std::env::var("VEIGA_TEST_GAME_ROOT") {
+            let official_keys = collect_official_game_resource_keys(Path::new(&game_root));
+            assert_eq!(
+                sim_keys.intersection(&official_keys).count(),
+                0,
+                "the SIMO fallback retained official replacement TGIs"
+            );
+        }
+
+        eprintln!(
+            "no-manifest fixture: sim_keys={}, sim_hash={}, sims3pack_principal={}, shared={}",
+            sim_keys.len(),
+            key_set_fingerprint(&sim_keys),
+            sims3pack_principal.len(),
+            shared
+        );
+        assert!(!sim_keys.is_empty());
+        assert!(!sims3pack_principal.is_empty());
+        assert_eq!(sim_keys.len(), 4);
+        assert_eq!(
+            key_set_fingerprint(&sim_keys),
+            "82210fca55f688a90f1d59c27d91fecc8ffb6aad86dc04a6332d5a3218c0864c"
+        );
+        assert_eq!(
+            sim_keys, sims3pack_principal,
+            "the .sim fallback and matching Sims3Pack principal TGIs differ"
+        );
+
+        if let Ok(mods_path) = std::env::var("VEIGA_TEST_SIM_NO_MANIFEST_MODS") {
+            let mut candidates = Vec::new();
+            for entry in WalkDir::new(&mods_path)
+                .into_iter()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    entry.path().is_file()
+                        && matches!(
+                            path_extension_lower(entry.path()).as_deref(),
+                            Some("package")
+                        )
+                })
+            {
+                let relative_dir = mods_output_relative_dir(Path::new(&mods_path), entry.path());
+                scan_package_container(
+                    entry.path(),
+                    "mods",
+                    &relative_dir,
+                    false,
+                    false,
+                    &sim_keys,
+                    &mut candidates,
+                    None,
+                );
+            }
+            let items = deduplicate_detected_candidates(candidates);
+            for item in &items {
+                let path = item.path.to_ascii_lowercase();
+                for forbidden in [
+                    "ultimatecascatalogoverhaul",
+                    "ambodynude_default+penis",
+                    "buhudain.package",
+                    "unlocked stencils",
+                    "lnmuscleslidernudefix",
+                ] {
+                    assert!(
+                        !path.contains(forbidden),
+                        "replacement package remained in .sim results: {forbidden}"
+                    );
+                }
+                eprintln!("NO_MANIFEST_MOD_MATCH|{}|{}", item.path, item.name);
+            }
+            eprintln!("NO_MANIFEST_MOD_MATCHES={}", items.len());
+        }
+    }
+
+    #[test]
+    fn sim_reader_reads_only_owned_matchable_keys_from_dbpf() {
+        let temp = temporary_test_dir("sim_reader");
+        let sim_path = temp.join("Fixture.sim");
+        let manifest = br#"
+            <manifest version="3" packagetype="sim">
+              <packageid>0xBBBB</packageid>
+              <dependencylist>
+                <packageid>0xAAAA</packageid>
+                <packageid>0xBBBB</packageid>
+              </dependencylist>
+              <keylist>
+                <reskey>0:034aeecb:00000000:1111111111111111</reskey>
+                <reskey>1:034aeecb:00000000:2222222222222222</reskey>
+                <reskey>1:00b2d882:00000000:3333333333333333</reskey>
+                <reskey>1:0333406c:00000000:4444444444444444</reskey>
+              </keylist>
+            </manifest>
+        "#;
+        write_test_package(
+            &sim_path,
+            &[(ResourceType::XMLManifest.to_u32().unwrap(), 1, manifest)],
+        );
+
+        let keys = SimReader::resource_keys(&sim_path).unwrap();
+        assert_eq!(
+            keys,
+            HashSet::from([
+                "0x034AEECB-0x00000000-0x2222222222222222".to_string(),
+                "0x0333406C-0x00000000-0x4444444444444444".to_string(),
+            ])
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn sim_reader_falls_back_to_simo_only_with_sime_marker() {
+        let temp = temporary_test_dir("sim_reader_simo_fallback");
+        let sim_path = temp.join("Legacy.sim");
+        let invalid_path = temp.join("NotASim.sim");
+        let casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x1111_2222_3333_4444,
+        };
+        let face = ResourceKeyParts {
+            resource_type: TYPE_FACE,
+            resource_group: 0,
+            instance: 0x5555_6666_7777_8888,
+        };
+        let ignored_texture = ResourceKeyParts {
+            resource_type: TYPE_IMG,
+            resource_group: 0,
+            instance: 0x9999_AAAA_BBBB_CCCC,
+        };
+        let simo = simo_fixture(&[casp, face, ignored_texture]);
+        write_test_package(&sim_path, &[(TYPE_SIMO, 1, &simo), (TYPE_SIME, 2, b"sim")]);
+        write_test_package(&invalid_path, &[(TYPE_SIMO, 1, &simo)]);
+
+        let keys = SimReader::resource_keys(&sim_path).unwrap();
+        assert_eq!(
+            keys,
+            HashSet::from([key_string_from_parts(casp), key_string_from_parts(face)])
+        );
+        assert!(SimReader::resource_keys(&invalid_path)
+            .unwrap_err()
+            .contains("SIME"));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn parses_saved_sim_manifest_reskeys_with_dependency_index() {
+        let manifest = r#"
+            <manifest version="3" packagetype="sim">
+              <keylist>
+                <reskey>1:034aeecb:00000000:6459a3ec40b2d756</reskey>
+                <reskey>2:0358b08a:00000000:f25d8f4b01753aaa</reskey>
+              </keylist>
+            </manifest>
+        "#;
+
+        let keys = collect_sim_manifest_keys(manifest);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0].dependency_index, 1);
+        assert_eq!(keys[0].key, "0x034AEECB-0x00000000-0x6459A3EC40B2D756");
+        assert_eq!(keys[1].dependency_index, 2);
+        assert_eq!(keys[1].key, "0x0358B08A-0x00000000-0xF25D8F4B01753AAA");
+    }
+
+    #[test]
+    fn rejects_malformed_saved_sim_reskey() {
+        assert!(parse_sim_reskey("not-a-resource-key").is_none());
+        assert!(parse_sim_reskey("0:034aeecb:00000000:6459a3ec40b2d756:extra").is_none());
+    }
+
+    #[test]
+    fn saved_sim_uses_only_the_dependency_group_matching_its_own_packageid() {
+        let manifest = r#"
+            <manifest version="3" packagetype="sim">
+              <packageid>0xBBBB</packageid>
+              <dependencylist>
+                <packageid>0xAAAA</packageid>
+                <packageid>0xBBBB</packageid>
+                <packageid>0xCCCC</packageid>
+              </dependencylist>
+              <keylist>
+                <reskey>0:034aeecb:00000000:1111111111111111</reskey>
+                <reskey>1:034aeecb:00000000:2222222222222222</reskey>
+                <reskey>1:00b2d882:00000000:3333333333333333</reskey>
+                <reskey>1:0333406c:00000000:5555555555555555</reskey>
+                <reskey>2:0358b08a:00000000:4444444444444444</reskey>
+              </keylist>
+            </manifest>
+        "#;
+
+        let keys = collect_sim_owned_dependency_keys(manifest).unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(keys.contains("0x034AEECB-0x00000000-0x2222222222222222"));
+        assert!(keys.contains("0x0333406C-0x00000000-0x5555555555555555"));
+        assert!(!keys.contains("0x00B2D882-0x00000000-0x3333333333333333"));
+        assert!(!keys.contains("0x034AEECB-0x00000000-0x1111111111111111"));
+        assert!(!keys.contains("0x0358B08A-0x00000000-0x4444444444444444"));
+    }
+
+    #[test]
+    fn saved_sim_ignores_null_resource_key() {
+        let manifest = r#"
+            <manifest version="3" packagetype="sim">
+              <packageid>0xBBBB</packageid>
+              <dependencylist><packageid>0xBBBB</packageid></dependencylist>
+              <keylist>
+                <reskey>0:00000000:00000000:0000000000000000</reskey>
+                <reskey>0:0358b08a:00000000:1111111111111111</reskey>
+              </keylist>
+            </manifest>
+        "#;
+
+        let keys = collect_sim_owned_dependency_keys(manifest).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(!keys.contains("0x00000000-0x00000000-0x0000000000000000"));
+        assert!(keys.contains("0x0358B08A-0x00000000-0x1111111111111111"));
+    }
+
+    #[test]
+    fn saved_sim_prefers_split_packages_over_redundant_merged_aggregate() {
+        let key_a = "0x0358B08A-0x00000000-0x0000000000000001";
+        let key_b = "0x0358B08A-0x00000000-0x0000000000000002";
+        let unrelated = "0x0358B08A-0x00000000-0x0000000000000999";
+
+        let filtered = suppress_saved_sim_merged_candidates(vec![
+            SavedSimCandidate {
+                found: test_found("CalfSize", "CalfSize.package", vec![key_a]),
+                all_keys: HashSet::from([key_a.to_string()]),
+                matched_keys: HashSet::from([key_a.to_string()]),
+            },
+            SavedSimCandidate {
+                found: test_found("HeadSize", "HeadSize.package", vec![key_b]),
+                all_keys: HashSet::from([key_b.to_string()]),
+                matched_keys: HashSet::from([key_b.to_string()]),
+            },
+            SavedSimCandidate {
+                found: test_found("Sliders_Body", "Sliders_Body.package", vec![key_a, key_b]),
+                all_keys: HashSet::from([
+                    key_a.to_string(),
+                    key_b.to_string(),
+                    unrelated.to_string(),
+                ]),
+                matched_keys: HashSet::from([key_a.to_string(), key_b.to_string()]),
+            },
+        ]);
+
+        let names = filtered
+            .into_iter()
+            .map(|candidate| candidate.found.name)
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            names,
+            HashSet::from(["CalfSize".to_string(), "HeadSize".to_string()])
+        );
+    }
+
+    #[test]
+    fn result_display_name_uses_physical_file_stem() {
+        assert_eq!(
+            result_display_name(Path::new("Downloads/Creator Item.sims3pack")),
+            "Creator Item"
+        );
+        assert_eq!(
+            result_display_name(Path::new("Packages/My Hair.package")),
+            "My Hair"
+        );
+    }
+
+    #[test]
+    fn installed_sources_use_splitter_logical_name_in_results() {
+        let temp = temporary_test_dir("installed_logical_name");
+        let source = temp.join("0x123456789.package");
+        write_test_package(&source, &[(TYPE_OBJD, 1, b"")]);
+        let bytes = read_dbpf_bytes(&source.to_string_lossy()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
+        let logical_name = selection_output_stem(&package, &key);
+
+        assert_eq!(
+            source_result_display_name("dcbackup", &source, &package, &key),
+            logical_name
+        );
+        assert_eq!(
+            source_result_display_name("dccache", &source, &package, &key),
+            logical_name
+        );
+        assert_eq!(
+            source_result_display_name("mods", &source, &package, &key),
+            "0x123456789"
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn dedupe_uses_required_source_priority() {
+        let identity = logical_identity("0x034AEECB-0x00000000-0x1111111111111111").unwrap();
+        let candidates = vec![
+            detected_for_source("dccache", "dccache", "Hair", vec![identity.clone()]),
+            detected_for_source("dcbackup", "dcbackup", "Hair", vec![identity.clone()]),
+            detected_for_source("downloads", "downloads", "Hair", vec![identity.clone()]),
+            detected_for_source("mods", "mods", "Hair", vec![identity]),
+        ];
+        assert_eq!(candidates.len(), 4);
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "mods");
+    }
+
+    #[test]
+    fn mods_wins_when_installed_compound_group_has_extra_identifiers() {
+        let shared = "0x034AEECB-0x00000000-0x1111111111111111";
+        let mods_only = "0x034AEECB-0x00000000-0x2222222222222222";
+        let installed_only = "0x034AEECB-0x00000000-0x3333333333333333";
+        let mods_identities = logical_identities_for_key(&format!("{shared}||{mods_only}"));
+        let installed_identities =
+            logical_identities_for_key(&format!("{shared}||{installed_only}"));
+        assert_eq!(mods_identities.len(), 2);
+        assert_eq!(installed_identities.len(), 2);
+
+        let candidates = vec![
+            detected_for_source(
+                "dcbackup",
+                "backup",
+                "Installed copy",
+                installed_identities.clone(),
+            ),
+            detected_for_source("dccache", "cache", "Cached copy", installed_identities),
+            detected_for_source("mods", "mods", "Mods copy", mods_identities),
+        ];
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "mods");
+        assert_eq!(items[0].id, "mods");
+    }
+
+    #[test]
+    fn same_identifying_tgi_dedupes_even_when_dependencies_differ() {
+        let main_tgi = "0x034AEECB-0x00000000-0x1111111111111111";
+        let identity = logical_identity(main_tgi).unwrap();
+        let candidates = vec![
+            detected_for_source(
+                "dccache",
+                "dccache-copy",
+                "Hair with dependency B",
+                vec![identity.clone()],
+            ),
+            detected_for_source(
+                "mods",
+                "mods-copy",
+                "Hair with dependency A",
+                vec![identity],
+            ),
+        ];
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "mods");
+    }
+
+    #[test]
+    fn shared_dependency_does_not_dedupe_distinct_identifying_tgis() {
+        let main_a = "0x034AEECB-0x00000000-0x1111111111111111";
+        let main_b = "0x034AEECB-0x00000000-0x2222222222222222";
+        let shared_dependency = "0x00B2D882-0x00000000-0xAAAAAAAAAAAAAAAA";
+        let identity_a = logical_identity(main_a).unwrap();
+        let identity_b = logical_identity(main_b).unwrap();
+        assert_ne!(identity_a, identity_b);
+        assert!(!identity_a.contains(shared_dependency));
+        assert!(!identity_b.contains(shared_dependency));
+
+        let candidates = vec![
+            detected_for_source("mods", "cc-a", "Hair A", vec![identity_a]),
+            detected_for_source("mods", "cc-b", "Hair B", vec![identity_b]),
+        ];
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<HashSet<_>>(),
+            HashSet::from(["cc-a".to_string(), "cc-b".to_string()])
+        );
+    }
+
+    #[test]
+    fn auxiliary_resource_matches_are_never_used_to_remove_candidates() {
+        for resource_type in [TYPE_XML, TYPE_VPXY, TYPE_GEOM, TYPE_IMG] {
+            let key = format!("0x{resource_type:08X}-0x00000000-0xAAAAAAAAAAAAAAAA");
+            assert_eq!(logical_identity(&key), None);
+        }
+
+        let candidates = vec![
+            detected_for_source("mods", "xml-mods", "XML Package A", Vec::new()),
+            detected_for_source("dcbackup", "xml-backup", "XML Package B", Vec::new()),
+        ];
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<HashSet<_>>(),
+            HashSet::from(["xml-mods".to_string(), "xml-backup".to_string()])
+        );
+    }
+
+    #[test]
+    fn identical_installed_package_content_is_hidden_when_mods_has_it() {
+        let temp = temporary_test_dir("mods_content_priority");
+        let mods = temp.join("Visible Name.package");
+        let backup = temp.join("0x123.package");
+        let cache = temp.join("dcdb0.dbc");
+        let resources = [(TYPE_XML, 1, b"<same-content />".as_slice())];
+        write_test_package(&mods, &resources);
+        write_test_package(&backup, &resources);
+        write_test_package(&cache, &resources);
+        let selected_key = format!("0x{TYPE_XML:08X}-0x00000000-0x0000000000000001");
+        let find_keys = HashSet::from([selected_key]);
+        let mut candidates = Vec::new();
+
+        scan_package_container(
+            &mods,
+            "mods",
+            "Packages",
+            false,
+            false,
+            &find_keys,
+            &mut candidates,
+            None,
+        );
+        scan_package_container(
+            &backup,
+            "dcbackup",
+            "Packages/Packages (DCBackup)",
+            false,
+            false,
+            &find_keys,
+            &mut candidates,
+            None,
+        );
+        scan_package_container(
+            &cache,
+            "dccache",
+            "Packages/Packages (DCCache)",
+            true,
+            false,
+            &find_keys,
+            &mut candidates,
+            None,
+        );
+        assert_eq!(candidates.len(), 3);
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "mods");
+        assert_eq!(items[0].name, "Visible Name");
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn same_auxiliary_tgi_with_different_content_remains_separate() {
+        let temp = temporary_test_dir("different_content");
+        let mods = temp.join("Mods XML.package");
+        let backup = temp.join("Backup XML.package");
+        write_test_package(&mods, &[(TYPE_XML, 1, b"<mods />")]);
+        write_test_package(&backup, &[(TYPE_XML, 1, b"<backup />")]);
+        let selected_key = format!("0x{TYPE_XML:08X}-0x00000000-0x0000000000000001");
+        let find_keys = HashSet::from([selected_key]);
+        let mut candidates = Vec::new();
+
+        for (path, source) in [(&mods, "mods"), (&backup, "dcbackup")] {
+            scan_package_container(
+                path,
+                source,
+                "Packages",
+                false,
+                false,
+                &find_keys,
+                &mut candidates,
+                None,
+            );
+        }
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items
+                .into_iter()
+                .map(|item| item.name)
+                .collect::<HashSet<_>>(),
+            HashSet::from(["Mods XML".to_string(), "XML 0000000000000001".to_string(),])
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn dcbackup_fingerprint_wins_identical_dccache_without_mods() {
+        let temp = temporary_test_dir("dcbackup_content_priority");
+        let backup = temp.join("0x123.package");
+        let cache = temp.join("dcdb0.dbc");
+        let resources = [(TYPE_XML, 1, b"<same-installed-content />".as_slice())];
+        write_test_package(&backup, &resources);
+        write_test_package(&cache, &resources);
+        let selected_key = format!("0x{TYPE_XML:08X}-0x00000000-0x0000000000000001");
+        let find_keys = HashSet::from([selected_key]);
+        let mut candidates = Vec::new();
+
+        scan_package_container(
+            &cache,
+            "dccache",
+            "Packages/Packages (DCCache)",
+            true,
+            false,
+            &find_keys,
+            &mut candidates,
+            None,
+        );
+        scan_package_container(
+            &backup,
+            "dcbackup",
+            "Packages/Packages (DCBackup)",
+            false,
+            false,
+            &find_keys,
+            &mut candidates,
+            None,
+        );
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "dcbackup");
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn downloads_wins_when_mods_is_absent() {
+        let identity = logical_identity("0x034AEECB-0x00000000-0x1111111111111111").unwrap();
+        let candidates = ["dccache", "dcbackup", "downloads"]
+            .into_iter()
+            .map(|source| detected_for_source(source, source, "Hair", vec![identity.clone()]))
+            .collect();
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "downloads");
+    }
+
+    #[test]
+    fn dcbackup_wins_dccache_when_downloads_is_not_present() {
+        let identity = logical_identity("0x034AEECB-0x00000000-0x1111111111111111").unwrap();
+        let candidates = vec![
+            detected_for_source("dccache", "dccache", "Hair", vec![identity.clone()]),
+            detected_for_source("dcbackup", "dcbackup", "Hair", vec![identity]),
+        ];
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source_type, "dcbackup");
+    }
+
+    #[test]
+    fn one_sims3pack_covering_multiple_matches_is_listed_once() {
+        let identity_a = logical_identity("0x034AEECB-0x00000000-0x1111111111111111").unwrap();
+        let identity_b = logical_identity("0x034AEECB-0x00000000-0x2222222222222222").unwrap();
+        let candidates = vec![
+            detected_for_source(
+                "downloads",
+                "same-download",
+                "Bundle",
+                vec![identity_a.clone(), identity_b.clone()],
+            ),
+            detected_for_source("dcbackup", "installed-a", "Hair A", vec![identity_a]),
+            detected_for_source("dccache", "installed-b", "Hair B", vec![identity_b]),
+        ];
+
+        let items = deduplicate_detected_candidates(candidates);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "same-download");
+    }
+
+    #[test]
+    fn disabled_source_is_not_enabled_for_scanning() {
+        let payload = VerifyPayload {
+            input_file: "Sim.package".to_string(),
+            mods_folder: None,
+            downloads_folder: Some("Downloads".to_string()),
+            dcbackup_folder: Some("DCBackup".to_string()),
+            dccache_folder: Some("DCCache".to_string()),
+            downloads_enabled: true,
+            dcbackup_enabled: false,
+            dccache_enabled: true,
+            organize_by_usage: false,
+        };
+
+        assert!(source_is_enabled(&payload, "downloads"));
+        assert!(!source_is_enabled(&payload, "dcbackup"));
+        assert!(source_is_enabled(&payload, "dccache"));
+    }
+
+    #[test]
+    fn mods_output_does_not_duplicate_packages_folder() {
+        let root = Path::new("C:/Game/Mods");
+        let source = Path::new("C:/Game/Mods/Packages/Hair/Hair.package");
+        assert_eq!(mods_output_relative_dir(root, source), "Packages/Hair");
+
+        let packages_root = Path::new("C:/Game/Mods/Packages");
+        assert_eq!(
+            mods_output_relative_dir(packages_root, source),
+            "Packages/Hair"
+        );
+    }
+
+    #[test]
+    fn copy_tree_preserves_mods_and_places_installed_sources_correctly() {
+        let temp = temporary_test_dir("copy_tree");
+        let hair = temp.join("Hair.package");
+        let backup = temp.join("Backup.package");
+        let download = temp.join("Creator.sims3pack");
+        std::fs::write(&hair, b"hair").unwrap();
+        std::fs::write(&backup, b"backup").unwrap();
+        std::fs::write(&download, b"download").unwrap();
+
+        let mut hair_item = found_for_source("mods", "hair", "Hair");
+        hair_item.path = hair.display().to_string();
+        hair_item.container_path = hair_item.path.clone();
+        hair_item.output_rel_dir = "Packages/Hair".to_string();
+        hair_item.output_file_name = "Hair.package".to_string();
+
+        let mut backup_item = found_for_source("dcbackup", "backup", "Backup");
+        backup_item.path = backup.display().to_string();
+        backup_item.container_path = backup_item.path.clone();
+        backup_item.output_rel_dir = "Packages/Packages (DCBackup)".to_string();
+        backup_item.output_file_name = "Backup.package".to_string();
+
+        let mut download_item = found_for_source("downloads", "download", "Creator");
+        download_item.path = download.display().to_string();
+        download_item.container_path = download_item.path.clone();
+        download_item.output_rel_dir = "Downloads".to_string();
+        download_item.output_file_name = "Creator.sims3pack".to_string();
+
+        let root = temp.join("Output");
+        prepare_output_tree(&root, &[hair_item, backup_item, download_item], None).unwrap();
+        assert_eq!(
+            std::fs::read(root.join("Packages/Hair/Hair.package")).unwrap(),
+            b"hair"
+        );
+        assert_eq!(
+            std::fs::read(root.join("Packages/Packages (DCBackup)/Backup.package")).unwrap(),
+            b"backup"
+        );
+        assert_eq!(
+            std::fs::read(root.join("Downloads/Creator.sims3pack")).unwrap(),
+            b"download"
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn merged_mods_container_becomes_one_selected_clone() {
+        let temp = temporary_test_dir("merged_mods");
+        let source = temp.join("merged.package");
+        write_test_package(&source, &[(TYPE_OBJD, 1, b""), (TYPE_OBJD, 2, b"")]);
+        let selected_key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
+        let mut results = Vec::new();
+        scan_package_container(
+            &source,
+            "mods",
+            "Packages/Hair",
+            false,
+            false,
+            &HashSet::from([selected_key]),
+            &mut results,
+            None,
+        );
+
+        let items = deduplicate_detected_candidates(results);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "merged");
+        assert_eq!(items[0].output_mode, "clone");
+        assert_eq!(items[0].output_rel_dir, "Packages/Hair");
+
+        let output = temp.join("Output");
+        prepare_output_tree(&output, &items, None).unwrap();
+        let created = WalkDir::new(output.join("Packages/Hair"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_file())
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+        assert_ne!(created[0].file_name().to_string_lossy(), "merged.package");
+
+        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone = DBPF::new(&clone_bytes).unwrap();
+        assert!(clone.files.iter().any(|entry| entry.instance == 1));
+        assert!(!clone.files.iter().any(|entry| entry.instance == 2));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn dccache_clone_and_zip_contain_only_selected_logical_resource() {
+        let temp = temporary_test_dir("dccache_clone");
+        let source = temp.join("dcdb0.dbc");
+        let selected_instance = 1u64;
+        let unrelated_instance = 2u64;
+        write_test_package(
+            &source,
+            &[
+                (TYPE_XML, selected_instance, b"<selected />"),
+                (TYPE_XML, unrelated_instance, b"<unrelated />"),
+            ],
+        );
+
+        let item = FoundPackage {
+            id: "dccache|selected".to_string(),
+            name: "Selected CC".to_string(),
+            path: source.display().to_string(),
+            container_path: source.display().to_string(),
+            source_type: "dccache".to_string(),
+            output_mode: "clone".to_string(),
+            output_rel_dir: "Packages/Packages (DCCache)".to_string(),
+            output_file_name: "Selected CC.package".to_string(),
+            selected_keys: vec![format!(
+                "0x{TYPE_XML:08X}-0x00000000-0x{selected_instance:016X}"
+            )],
+            preview_key: None,
+            details: String::new(),
+            usage_label: None,
+            content_categories: Vec::new(),
+            preserve_selected_keys: false,
+        };
+
+        let output_root = temp.join("Output").join("Test Sim");
+        prepare_output_tree(&output_root, &[item], None).unwrap();
+        let clone_path = output_root
+            .join("Packages")
+            .join("Packages (DCCache)")
+            .join("Selected CC.package");
+        let clone_bytes = read_dbpf_bytes(&clone_path.display().to_string()).unwrap();
+        let clone = DBPF::new(&clone_bytes).unwrap();
+        let clone_instances = clone
+            .files
+            .iter()
+            .map(|entry| entry.instance)
+            .collect::<HashSet<_>>();
+        assert!(clone_instances.contains(&selected_instance));
+        assert!(!clone_instances.contains(&unrelated_instance));
+
+        let zip_path = temp.join("Test Sim.zip");
+        zip_tree(&output_root, &zip_path).unwrap();
+        let zip_file = File::open(&zip_path).unwrap();
+        let mut archive = zip::ZipArchive::new(zip_file).unwrap();
+        let names = (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec!["Test Sim/Packages/Packages (DCCache)/Selected CC.package"]
+        );
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn verify_route_uses_specialized_saved_sim_verifier() {
+        let base = VerifyPayload {
+            input_file: "Example.sim".to_string(),
+            mods_folder: None,
+            downloads_folder: None,
+            dcbackup_folder: None,
+            dccache_folder: None,
+            downloads_enabled: false,
+            dcbackup_enabled: false,
+            dccache_enabled: false,
+            organize_by_usage: false,
+        };
+        assert_eq!(verify_route(&base), VerifyRoute::SavedSim);
+
+        let mut standard = base;
+        standard.input_file = "Example.package".to_string();
+        assert_eq!(verify_route(&standard), VerifyRoute::Standard);
+
+        standard.organize_by_usage = true;
+        assert_eq!(verify_route(&standard), VerifyRoute::Usage);
+    }
+
+    #[test]
+    fn usage_paths_hide_storage_bucket_names_but_keep_meaningful_subfolders() {
+        let context = UsageContext::Sim {
+            sim_id: 0xAAAA,
+            sim_name: "Sim [AAAA]".to_string(),
+            household_id: None,
+            household_name: None,
+            is_npc: false,
+        };
+
+        assert_eq!(
+            usage_relative_dir(&context, "Packages/Packages (DCBackup)"),
+            "Packages/Sim [AAAA]"
+        );
+        assert_eq!(
+            usage_relative_dir(&context, "Packages/Packages (DCCache)"),
+            "Packages/Sim [AAAA]"
+        );
+        assert_eq!(
+            usage_relative_dir(&context, "Downloads"),
+            "Packages/Sim [AAAA]"
+        );
+        assert_eq!(
+            usage_relative_dir(&context, "Packages/Hair"),
+            "Packages/Sim [AAAA]/Hair"
+        );
+    }
+
+    #[test]
+    fn verify_stats_reports_missing_references_without_counting_context_duplicates() {
+        let found_key = "0x034AEECB-0x00000000-0x0000000000000001".to_string();
+        let missing_key = "0x034AEECB-0x00000000-0x0000000000000002".to_string();
+        let find_keys = HashSet::from([found_key.clone(), missing_key.clone()]);
+        let item = test_found("Hair", "Hair.package", vec![&found_key]);
+
+        let context_a = UsageContext::Sim {
+            sim_id: 1,
+            sim_name: "Sim [0001]".to_string(),
+            household_id: None,
+            household_name: None,
+            is_npc: false,
+        };
+        let context_b = UsageContext::Sim {
+            sim_id: 2,
+            sim_name: "Sim [0002]".to_string(),
+            household_id: None,
+            household_name: None,
+            is_npc: false,
+        };
+        let usage = InputUsageData {
+            all_keys: find_keys.clone(),
+            usage: vec![
+                UsageReference {
+                    key: found_key.clone(),
+                    context: context_a,
+                },
+                UsageReference {
+                    key: found_key,
+                    context: context_b,
+                },
+            ],
+        };
+
+        let stats = verify_stats_for_items(&find_keys, &[item], 3, Some(&usage));
+        assert_eq!(stats.referenced_keys, 2);
+        assert_eq!(stats.matched_keys, 1);
+        assert_eq!(stats.missing_keys, vec![missing_key]);
+        assert_eq!(stats.found_items, 1);
+        assert_eq!(stats.suppressed_candidates, 3);
+        assert_eq!(stats.sim_contexts, 2);
+    }
+}
