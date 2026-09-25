@@ -5974,6 +5974,66 @@ fn logical_package_file_name(name: &str) -> String {
     format!("{stem}.package")
 }
 
+fn reliable_logical_package_file_name(logical_stem: &str, base_key: &str) -> Option<String> {
+    let trimmed = logical_stem.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("resource") {
+        return None;
+    }
+
+    if let Ok(parts) = parse_key(first_compound_key(base_key)) {
+        let technical_fallback = sanitize_file_name(&format!(
+            "{}-{:016X}",
+            kind_from_type(parts.resource_type),
+            parts.instance
+        ));
+        if trimmed.eq_ignore_ascii_case(&technical_fallback) {
+            return None;
+        }
+    }
+
+    Some(logical_package_file_name(trimmed))
+}
+
+fn physical_package_file_name(source_path: &Path) -> Option<String> {
+    matches!(
+        path_extension_lower(source_path).as_deref(),
+        Some("package")
+    )
+    .then(|| {
+        source_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+    })
+    .flatten()
+    .filter(|name| !name.trim().is_empty())
+}
+
+fn preferred_package_output_file_name(
+    source_path: &Path,
+    logical_stem: &str,
+    base_key: &str,
+    output_mode: &str,
+    prefer_logical: bool,
+) -> String {
+    let logical = reliable_logical_package_file_name(logical_stem, base_key);
+
+    if prefer_logical || output_mode == "clone" {
+        if let Some(name) = logical.as_ref() {
+            return name.clone();
+        }
+    }
+
+    if let Some(name) = physical_package_file_name(source_path) {
+        return name;
+    }
+
+    if let Some(name) = logical {
+        return name;
+    }
+
+    logical_package_file_name(logical_stem)
+}
+
 fn build_found_item(
     source_path: &Path,
     source_type: &str,
@@ -6002,15 +6062,17 @@ fn build_found_item(
             source_result_display_name(source_type, source_path, package, &item.key)
         });
 
+    let logical_stem = item_display_name(package, item);
     let output_file_name = if let Some(original) = manifest_package {
         safe_manifest_package_file_name(&original.name)
-    } else if effective_output_mode == "clone" {
-        logical_package_file_name(&item_display_name(package, item))
     } else {
-        source_path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| clone_package_file_name(package, &item.key))
+        preferred_package_output_file_name(
+            source_path,
+            &logical_stem,
+            &item.key,
+            effective_output_mode,
+            true,
+        )
     };
 
     let selected_keys = manifest_package
@@ -6070,14 +6132,14 @@ fn build_found_file_candidate(
 ) -> Option<FoundPackage> {
     let first = matches.first()?;
     let display_name = source_result_display_name(source_type, source_path, package, first);
-    let output_file_name = if output_mode == "clone" {
-        logical_package_file_name(&display_name)
-    } else {
-        source_path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| clone_package_file_name(package, first))
-    };
+    let logical_stem = selection_output_stem(package, first);
+    let output_file_name = preferred_package_output_file_name(
+        source_path,
+        &logical_stem,
+        first,
+        output_mode,
+        !source_type.eq_ignore_ascii_case("mods"),
+    );
 
     Some(FoundPackage {
         id: format!(
@@ -7392,6 +7454,68 @@ mod tests {
             "TShirtMickey.package"
         );
         assert_eq!(logical_package_file_name("Bad:Name"), "Bad_Name.package");
+    }
+
+    #[test]
+    fn dcbackup_copy_prefers_reliable_logical_name() {
+        let key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
+        assert_eq!(
+            preferred_package_output_file_name(
+                Path::new("C:/DCBackup/0x2084dd0cd3339c610332ab8c17d9da9a.package"),
+                "GalataCounter",
+                &key,
+                "copy",
+                true,
+            ),
+            "GalataCounter.package"
+        );
+    }
+
+    #[test]
+    fn copy_mode_uses_logical_name_for_a_logical_item() {
+        let key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
+        assert_eq!(
+            preferred_package_output_file_name(
+                Path::new("C:/Mods/PhysicalName.package"),
+                "LogicalName",
+                &key,
+                "copy",
+                true,
+            ),
+            "LogicalName.package"
+        );
+    }
+
+    #[test]
+    fn physical_package_precedes_technical_instance_fallback() {
+        let key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
+        let technical = format!("{}-{:016X}", kind_from_type(TYPE_OBJD), 1_u64);
+        assert_eq!(
+            preferred_package_output_file_name(
+                Path::new("C:/DCBackup/PhysicalFallback.package"),
+                &technical,
+                &key,
+                "copy",
+                true,
+            ),
+            "PhysicalFallback.package"
+        );
+    }
+
+    #[test]
+    fn technical_instance_is_last_fallback_for_non_package_container() {
+        let key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
+        let technical = format!("{}-{:016X}", kind_from_type(TYPE_OBJD), 1_u64);
+        assert_eq!(
+            preferred_package_output_file_name(
+                Path::new("C:/DCCache/dcdb0.dbc"),
+                &technical,
+                &key,
+                "clone",
+                true,
+            ),
+            format!("{technical}.package")
+        );
     }
 
     #[test]

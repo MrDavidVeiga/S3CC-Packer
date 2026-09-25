@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createModalManager } from "./modal.js";
+
+function harness(language = "en") {
+  const state = { config: null, handlers: null, closes: 0 };
+  const adapter = {
+    open(config, handlers) {
+      state.config = config;
+      state.handlers = handlers;
+    },
+    close() {
+      state.closes += 1;
+    },
+  };
+  return {
+    state,
+    manager: createModalManager({ adapter, getLanguage: () => language }),
+  };
+}
+
+test("modal info opens and closes", async () => {
+  const { manager, state } = harness("pt");
+  const result = manager.showInfo("Mensagem");
+  assert.equal(manager.isOpen(), true);
+  assert.equal(state.config.title, "Informação");
+  state.handlers.confirm();
+  assert.equal(await result, true);
+  assert.equal(manager.isOpen(), false);
+  assert.equal(state.closes, 1);
+});
+
+test("modal error opens and closes", async () => {
+  const { manager, state } = harness("es");
+  const result = manager.showError("Fallo");
+  assert.equal(state.config.title, "Error");
+  state.handlers.confirm();
+  assert.equal(await result, true);
+});
+
+test("modal warning opens and closes", async () => {
+  const { manager, state } = harness("en");
+  const result = manager.showWarning("Warning body");
+  assert.equal(state.config.title, "Warning");
+  state.handlers.confirm();
+  assert.equal(await result, true);
+});
+
+test("modal confirm resolves true from the confirm action", async () => {
+  const { manager, state } = harness();
+  const result = manager.showConfirm("Continue?");
+  assert.equal(state.config.initialFocus, "cancel");
+  state.handlers.confirm();
+  assert.equal(await result, true);
+});
+
+test("modal confirm resolves false from Cancel", async () => {
+  const { manager, state } = harness();
+  const result = manager.showConfirm("Continue?", { dangerous: true });
+  assert.equal(state.config.initialFocus, "cancel");
+  state.handlers.cancel();
+  assert.equal(await result, false);
+});
+
+test("Escape cancels confirmation", async () => {
+  const { manager, state } = harness();
+  const result = manager.showConfirm("Continue?");
+  state.handlers.escape();
+  assert.equal(await result, false);
+});

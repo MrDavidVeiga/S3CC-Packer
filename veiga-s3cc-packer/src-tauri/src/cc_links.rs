@@ -81,6 +81,9 @@ pub struct CatalogMatchResult {
     pub possible: usize,
     pub missing: usize,
 }
+fn default_export_language() -> String {
+    "en".to_string()
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +91,8 @@ pub struct CatalogExportPayload {
     pub destination_folder: String,
     pub input_file: String,
     pub format: String,
+    #[serde(default = "default_export_language")]
+    pub language: String,
     pub rows: Vec<CatalogMatchRow>,
 }
 
@@ -1426,11 +1431,50 @@ fn browser_url(value: &str) -> Option<String> {
     }
 }
 
-fn write_html(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+#[derive(Debug, Clone, Copy)]
+struct HtmlLabels {
+    lang: &'static str,
+    title: &'static str,
+    missing_links: &'static str,
+    unknown_creator: &'static str,
+    invalid_url: &'static str,
+}
+
+fn html_labels(language: &str) -> HtmlLabels {
+    match language.trim().to_ascii_lowercase().as_str() {
+        "pt" => HtmlLabels {
+            lang: "pt",
+            title: "Links de CC",
+            missing_links: "Links ausentes",
+            unknown_creator: "Criador desconhecido",
+            invalid_url: "URL inválida ou incompleta",
+        },
+        "es" => HtmlLabels {
+            lang: "es",
+            title: "Enlaces de CC",
+            missing_links: "Enlaces faltantes",
+            unknown_creator: "Creador desconocido",
+            invalid_url: "URL no válida o incompleta",
+        },
+        _ => HtmlLabels {
+            lang: "en",
+            title: "CC Links",
+            missing_links: "Missing links",
+            unknown_creator: "Unknown creator",
+            invalid_url: "invalid or incomplete URL",
+        },
+    }
+}
+
+fn write_html(path: &Path, rows: &[CatalogMatchRow], language: &str) -> Result<(), String> {
+    let labels = html_labels(language);
     let mut file = File::create(path).map_err(|e| e.to_string())?;
     writeln!(
         file,
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>CC Links</title><style>body{{font-family:Segoe UI,Arial,sans-serif;max-width:920px;margin:40px auto;padding:0 20px;line-height:1.5}}section{{margin:28px 0}}a{{word-break:break-all}}.missing{{border-left:4px solid #999;padding-left:16px}}</style></head><body><h1>CC Links</h1>"
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>body{{font-family:Segoe UI,Arial,sans-serif;max-width:920px;margin:40px auto;padding:0 20px;line-height:1.5}}section{{margin:28px 0}}a{{word-break:break-all}}.missing{{border-left:4px solid #999;padding-left:16px}}</style></head><body><h1>{}</h1>",
+        labels.lang,
+        labels.title,
+        labels.title
     )
     .map_err(|e| e.to_string())?;
 
@@ -1441,7 +1485,8 @@ fn write_html(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
     if !missing.is_empty() {
         writeln!(
             file,
-            "<section class=\"missing\"><h2>Missing links</h2><ul>"
+            "<section class=\"missing\"><h2>{}</h2><ul>",
+            labels.missing_links
         )
         .map_err(|e| e.to_string())?;
         for row in missing {
@@ -1453,7 +1498,7 @@ fn write_html(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
 
     for ((creator, url), items) in grouped_link_rows(rows) {
         let creator = if creator.trim().is_empty() {
-            "Unknown creator".to_string()
+            labels.unknown_creator.to_string()
         } else {
             creator
         };
@@ -1474,8 +1519,9 @@ fn write_html(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
         } else if !url.trim().is_empty() {
             writeln!(
                 file,
-                "<p>URL: {} <strong>(invalid or incomplete URL)</strong></p>",
-                html_escape(&url)
+                "<p>URL: {} <strong>({})</strong></p>",
+                html_escape(&url),
+                labels.invalid_url
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1520,7 +1566,7 @@ pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExp
             "mts" => write_mts_text(&path, &payload.rows)?,
             "simblr" => write_simblr_text(&path, &payload.rows)?,
             "blogspot" => write_blogspot_text(&path, &payload.rows)?,
-            "html" => write_html(&path, &payload.rows)?,
+            "html" => write_html(&path, &payload.rows, &payload.language)?,
             _ => unreachable!(),
         }
 
@@ -1821,6 +1867,64 @@ mod tests {
             Some("https://example.com/file".to_string())
         );
         assert_eq!(browser_url("example.com/file"), None);
+    }
+
+    #[test]
+    fn html_export_uses_selected_language() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_cc_links_html_lang_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let rows = vec![
+            CatalogMatchRow {
+                id: "missing".into(),
+                detected_name: "Missing Hair".into(),
+                output_file_name: "Missing Hair.package".into(),
+                creator: String::new(),
+                catalog_file_name: "Missing Hair".into(),
+                url: String::new(),
+                tumblr_handle: String::new(),
+                catalog_row: None,
+                status: "missing".into(),
+                score: 0.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+            CatalogMatchRow {
+                id: "invalid".into(),
+                detected_name: "Invalid URL Hair".into(),
+                output_file_name: "Invalid URL Hair.package".into(),
+                creator: "Creator".into(),
+                catalog_file_name: "Invalid URL Hair".into(),
+                url: "example.invalid/path".into(),
+                tumblr_handle: String::new(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+        ];
+
+        for (lang, title, missing, unknown, invalid) in [
+            ("en", "CC Links", "Missing links", "Unknown creator", "invalid or incomplete URL"),
+            ("pt", "Links de CC", "Links ausentes", "Criador desconhecido", "URL inválida ou incompleta"),
+            ("es", "Enlaces de CC", "Enlaces faltantes", "Creador desconocido", "URL no válida o incompleta"),
+        ] {
+            let path = root.join(format!("{lang}.html"));
+            write_html(&path, &rows, lang).unwrap();
+            let html = std::fs::read_to_string(&path).unwrap();
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")));
+            assert!(html.contains(&format!("<h1>{title}</h1>")));
+            assert!(html.contains(missing));
+            assert!(html.contains(unknown));
+            assert!(html.contains(invalid));
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

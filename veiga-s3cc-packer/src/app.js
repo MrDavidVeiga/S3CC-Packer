@@ -9,6 +9,7 @@ import exportIcon from "./assets/icons/export.png";
 import zipIcon from "./assets/icons/zip.png";
 import clearIcon from "./assets/icons/clear.png";
 import linkIcon from "./assets/icons/link.png";
+import { buildCcLinksExportPayload } from "./cc-links-export.js";
 import {
   CONTENT_FILTERS,
   availableContentFilters,
@@ -16,6 +17,13 @@ import {
   primaryContentCategory,
   visibleItemsForFilter,
 } from "./filter-logic.js";
+import { initModal, showError, showSuccess, showWarning } from "./modal.js";
+import {
+  applySelectionClick,
+  initialSelectedItems,
+  selectAllVisible,
+  selectNoneVisible,
+} from "./selection-logic.js";
 
 const I18N = {
   en: {
@@ -357,7 +365,7 @@ const state = {
   zipProgress: 0,
   zipMessage: "",
   foundItems: [],
-  selectedItems: [],
+  selectedItems: initialSelectedItems(),
   search: "",
   activeContentFilter: "all",
   selectionAnchorId: null,
@@ -582,27 +590,16 @@ function renderContentFilter() {
 }
 
 function handleSelectionClick(id, event) {
-  const visible = getVisibleFoundItems();
-  const checked = event.currentTarget.checked;
-  const currentIndex = visible.findIndex((item) => item.id === id);
-  const anchorIndex = state.selectionAnchorId
-    ? visible.findIndex((item) => item.id === state.selectionAnchorId)
-    : -1;
-  const selected = new Set(state.selectedItems);
-
-  if (event.shiftKey && currentIndex >= 0 && anchorIndex >= 0) {
-    const start = Math.min(currentIndex, anchorIndex);
-    const end = Math.max(currentIndex, anchorIndex);
-    for (const item of visible.slice(start, end + 1)) {
-      if (checked) selected.add(item.id);
-      else selected.delete(item.id);
-    }
-  } else {
-    if (checked) selected.add(id);
-    else selected.delete(id);
-    state.selectionAnchorId = id;
-  }
-  state.selectedItems = [...selected];
+  const result = applySelectionClick({
+    selectedItems: state.selectedItems,
+    visibleItems: getVisibleFoundItems(),
+    id,
+    checked: event.currentTarget.checked,
+    shiftKey: event.shiftKey,
+    selectionAnchorId: state.selectionAnchorId,
+  });
+  state.selectedItems = result.selectedItems;
+  state.selectionAnchorId = result.selectionAnchorId;
   render();
 }
 
@@ -1159,7 +1156,7 @@ async function loadCcCatalog() {
     state.ccLinks.filter = counts.matched ? "matched" : counts.possible ? "possible" : "missing";
   } catch (error) {
     console.error(error);
-    alert(`CC Links failed:\n${error}`);
+    await showError(`${t("ccLinksTitle")}\n${String(error)}`);
   } finally {
     state.ccLinks.isLoading = false;
     render();
@@ -1197,10 +1194,10 @@ async function saveCcCatalog() {
       `${t("ccLinksAdded")}: ${Number(result?.added || 0)}`,
       result?.backupPath ? `${t("ccLinksBackup")}: ${result.backupPath}` : "",
     ].filter(Boolean).join("\n");
-    alert(details);
+    await showSuccess(details);
   } catch (error) {
     console.error(error);
-    alert(`CC Links save failed:\n${error}`);
+    await showError(`${t("ccLinksSaveMaster")}\n${String(error)}`);
   } finally {
     state.ccLinks.isSaving = false;
     render();
@@ -1212,19 +1209,20 @@ async function exportCcLinks(format) {
 
   try {
     const result = await invoke("export_cc_links", {
-      payload: {
+      payload: buildCcLinksExportPayload({
         destinationFolder: state.destinationFolder,
         inputFile: state.selectedFile,
         format,
         rows: state.ccLinks.rows,
-      },
+        language: state.lang,
+      }),
     });
     if (result?.path) {
       await revealItemInDir(result.path);
     }
   } catch (error) {
     console.error(error);
-    alert(`CC Links export failed:\n${error}`);
+    await showError(`${t("ccLinksTitle")}\n${String(error)}`);
   }
 }
 
@@ -1313,7 +1311,7 @@ async function verify() {
   state.zipProgress = 0;
   state.zipMessage = "";
   state.foundItems = [];
-  state.selectedItems = [];
+  state.selectedItems = initialSelectedItems();
   state.search = "";
   state.activeContentFilter = "all";
   state.selectionAnchorId = null;
@@ -1345,14 +1343,14 @@ async function verify() {
 
     state.foundItems = result.items || [];
     state.verifyStats = result.stats || null;
-    state.selectedItems = [];
+    state.selectedItems = initialSelectedItems();
 
     if (state.foundItems[0]) {
       await loadPreview(state.foundItems[0]);
     }
   } catch (error) {
     console.error(error);
-    alert(`Verification failed:\n${error}`);
+    await showError(`${t("verify")}\n${String(error)}`);
   } finally {
     state.isVerifying = false;
     state.verifyProgress = 100;
@@ -1460,7 +1458,7 @@ async function exportSelected() {
     });
   } catch (error) {
     console.error(error);
-    alert(`Export failed:\n${error}`);
+    await showError(`${t("export")}\n${String(error)}`);
     return;
   }
 
@@ -1496,7 +1494,7 @@ async function zipSelected() {
     });
   } catch (error) {
     console.error(error);
-    alert(`Compression failed:\n${error}`);
+    await showError(`${t("zip")}\n${String(error)}`);
     return;
   } finally {
     state.isZipping = false;
@@ -1519,7 +1517,7 @@ function clearResults(resetPaths = true) {
   state.zipProgress = 0;
   state.zipMessage = "";
   state.foundItems = [];
-  state.selectedItems = [];
+  state.selectedItems = initialSelectedItems();
   state.search = "";
   state.activeContentFilter = "all";
   state.selectionAnchorId = null;
@@ -1586,9 +1584,9 @@ function bindDragAndDrop() {
         clearResults(false);
         render();
       } else {
-        alert(state.inputMode === "save"
-          ? "Drop a .sims3 or .sims3.backup save folder."
-          : "Drop a .sim, .package or .sims3pack file.");
+        void showWarning(state.inputMode === "save"
+          ? t("dropSaveHint")
+          : t("dropHint"));
       }
 
       return;
@@ -1732,9 +1730,7 @@ function setupEvents() {
   if (el.selectAllBtn) {
     el.selectAllBtn.addEventListener("click", () => {
       closeMenus();
-      const selected = new Set(state.selectedItems);
-      for (const item of getVisibleFoundItems()) selected.add(item.id);
-      state.selectedItems = [...selected];
+      state.selectedItems = selectAllVisible(state.selectedItems, getVisibleFoundItems());
       state.selectionAnchorId = null;
       render();
     });
@@ -1743,8 +1739,7 @@ function setupEvents() {
   if (el.selectNoneBtn) {
     el.selectNoneBtn.addEventListener("click", () => {
       closeMenus();
-      const visibleIds = new Set(getVisibleFoundItems().map((item) => item.id));
-      state.selectedItems = state.selectedItems.filter((id) => !visibleIds.has(id));
+      state.selectedItems = selectNoneVisible(state.selectedItems, getVisibleFoundItems());
       state.selectionAnchorId = null;
       render();
     });
@@ -1753,6 +1748,7 @@ function setupEvents() {
   bindDragAndDrop();
 }
 
+initModal({ getLanguage: () => state.lang });
 setupEvents();
 setupProgressListener();
 setupZipProgressListener();

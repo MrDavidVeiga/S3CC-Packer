@@ -1,7 +1,7 @@
 {
   "$schema": "../src-tauri/gen/schemas/desktop-schema.json",
   "productName": "Veiga´s S3CC Packer",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "identifier": "com.VeigaSims.s3ccpacker",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -15,13 +15,13 @@
         "title": "Veiga's S3CC Packer",
         "width": 1280,
         "height": 800,
-        "resizable": false,
+        "resizable": true,
         "minimizable": true,
-        "maximizable": false,
+        "maximizable": true,
         "closable": true,
         "center": true,
-        "minWidth": 900,
-        "minHeight": 650
+        "minWidth": 820,
+        "minHeight": 620
       }
     ],
     "security": {
