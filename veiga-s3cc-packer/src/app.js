@@ -17,7 +17,7 @@ import {
   primaryContentCategory,
   visibleItemsForFilter,
 } from "./filter-logic.js";
-import { initModal, showError, showSuccess, showWarning } from "./modal.js";
+import { initModal, showConfirm, showError, showSuccess, showWarning } from "./modal.js";
 import {
   applySelectionClick,
   initialSelectedItems,
@@ -28,10 +28,53 @@ import {
 const I18N = {
   en: {
     langLabel: "Language:",
-    chooseFile: "Choose Sim or Lot",
-    chooseFileTip: "Select .sim, .sims3pack or .package format",
-    modeStandard: "S3CC Packer",
+    chooseFile: "Choose file / folder",
+    chooseFileTip: "Select .sim, .sims3pack, .package or a valid .sims3/.sims3.backup save folder",
+    chooseInputPrompt: "What do you want to select?",
+    chooseInputFile: "File",
+    chooseInputFolder: "Folder",
+    modeStandard: "Standard",
+    modeLibrary: "Library",
     modeSave: "Save Game",
+    librarySim: "Sim",
+    libraryHousehold: "Household",
+    libraryHouseholdLot: "Household + Lot",
+    libraryLot: "Lot",
+    refresh: "Refresh",
+    analyzeCcs: "Analyze CCs",
+    librarySearch: "Search Library",
+    saveGames: "Save Games",
+    world: "World",
+    gender: "Gender",
+    age: "Age",
+    created: "Created",
+    modified: "Modified",
+    householdName: "Household",
+    simCount: "Sims",
+    lotSize: "Lot size",
+    lotType: "Lot type",
+    species: "Species",
+    male: "Male",
+    female: "Female",
+    baby: "Baby",
+    toddler: "Toddler",
+    child: "Child",
+    teen: "Teen",
+    youngAdult: "Young Adult",
+    adult: "Adult",
+    elder: "Elder",
+    human: "Human",
+    horse: "Horse",
+    cat: "Cat",
+    dog: "Dog",
+    littleDog: "Small Dog",
+    residential: "Residential",
+    community: "Community",
+    hangout: "Hangout",
+    noLibraryItems: "No items found.",
+    noSaves: "No save games found.",
+    oneFileOnly: "Only one file can be read at a time. Select one file, or a valid .sims3/.sims3.backup save folder.",
+    autoSourcesHint: "CC analysis uses Mods, Downloads, DCBackup and DCCache automatically.",
     chooseSave: "Choose Save Game",
     chooseSaveTip: "Select a The Sims 3 save folder (.sims3 or .sims3.backup)",
     organizeByUsage: "Organize by Usage",
@@ -55,7 +98,7 @@ const I18N = {
     verified: "Verified CCs ✔",
     none: "No CC verified yet.",
     rightHint: "The list appears here after verification.",
-    dropHint: "Select or drag here (.sim, .sims3pack or .package)",
+    dropHint: "Select or drag here (.sim, .sims3pack, .package, .sims3 or .sims3.backup)",
     scanning: "Scanning packages and matching compatible resources...",
     zipPreparing: "Preparing files...",
     selectAll: "Select all",
@@ -118,10 +161,53 @@ const I18N = {
   },
   es: {
     langLabel: "Idioma:",
-    chooseFile: "Elegir Sim o Solar",
-    chooseFileTip: "Seleccionar en formato .sim, .sims3pack o .package",
-    modeStandard: "S3CC Packer",
+    chooseFile: "Elegir archivo / carpeta",
+    chooseFileTip: "Selecciona .sim, .sims3pack, .package o una carpeta válida .sims3/.sims3.backup",
+    chooseInputPrompt: "¿Qué quieres seleccionar?",
+    chooseInputFile: "Archivo",
+    chooseInputFolder: "Carpeta",
+    modeStandard: "Estándar",
+    modeLibrary: "Biblioteca",
     modeSave: "Partida guardada",
+    librarySim: "Sim",
+    libraryHousehold: "Unidad doméstica",
+    libraryHouseholdLot: "Unidad doméstica + Solar",
+    libraryLot: "Solar",
+    refresh: "Actualizar",
+    analyzeCcs: "Analizar CCs",
+    librarySearch: "Buscar en la biblioteca",
+    saveGames: "Partidas guardadas",
+    world: "Mundo",
+    gender: "Género",
+    age: "Edad",
+    created: "Creado",
+    modified: "Modificado",
+    householdName: "Unidad doméstica",
+    simCount: "Sims",
+    lotSize: "Tamaño del solar",
+    lotType: "Tipo de solar",
+    species: "Especie",
+    male: "Masculino",
+    female: "Femenino",
+    baby: "Bebé",
+    toddler: "Infante",
+    child: "Niño",
+    teen: "Adolescente",
+    youngAdult: "Adulto joven",
+    adult: "Adulto",
+    elder: "Anciano",
+    human: "Humano",
+    horse: "Caballo",
+    cat: "Gato",
+    dog: "Perro",
+    littleDog: "Perro pequeño",
+    residential: "Residencial",
+    community: "Comunitario",
+    hangout: "Lugar de reunión",
+    noLibraryItems: "No se encontraron elementos.",
+    noSaves: "No se encontraron partidas guardadas.",
+    oneFileOnly: "Solo se puede leer un archivo a la vez. Selecciona un archivo o una carpeta de partida .sims3/.sims3.backup válida.",
+    autoSourcesHint: "El análisis de CC usa Mods, Downloads, DCBackup y DCCache automáticamente.",
     chooseSave: "Elegir partida guardada",
     chooseSaveTip: "Selecciona una carpeta de partida de Los Sims 3 (.sims3 o .sims3.backup)",
     organizeByUsage: "Organizar por uso",
@@ -145,7 +231,7 @@ const I18N = {
     verified: "CCs Verificados ✔",
     none: "Ningún CC verificado aún.",
     rightHint: "La lista aparece aquí después de la verificación.",
-    dropHint: "Selecciona o arrastra aquí (.sim, .sims3pack o .package)",
+    dropHint: "Selecciona o arrastra aquí (.sim, .sims3pack, .package, .sims3 o .sims3.backup)",
     scanning: "Analizando packages y cruzando recursos compatibles...",
     zipPreparing: "Preparando archivos...",
     selectAll: "Seleccionar todo",
@@ -208,10 +294,53 @@ const I18N = {
   },
   pt: {
     langLabel: "Idioma:",
-    chooseFile: "Escolher Sim ou Lote",
-    chooseFileTip: "Selecionar no formato .sim, .sims3pack ou .package",
-    modeStandard: "S3CC Packer",
+    chooseFile: "Selecionar arquivo / pasta",
+    chooseFileTip: "Selecione .sim, .sims3pack, .package ou uma pasta válida .sims3/.sims3.backup",
+    chooseInputPrompt: "O que você deseja selecionar?",
+    chooseInputFile: "Arquivo",
+    chooseInputFolder: "Pasta",
+    modeStandard: "Padrão",
+    modeLibrary: "Biblioteca",
     modeSave: "Save Game",
+    librarySim: "Sim",
+    libraryHousehold: "Família",
+    libraryHouseholdLot: "Família + Lote",
+    libraryLot: "Lote",
+    refresh: "Atualizar",
+    analyzeCcs: "Analisar CCs",
+    librarySearch: "Buscar na biblioteca",
+    saveGames: "Save Games",
+    world: "Mundo",
+    gender: "Gênero",
+    age: "Idade",
+    created: "Criado",
+    modified: "Modificado",
+    householdName: "Família",
+    simCount: "Sims",
+    lotSize: "Tamanho do lote",
+    lotType: "Tipo do lote",
+    species: "Espécie",
+    male: "Masculino",
+    female: "Feminino",
+    baby: "Bebê",
+    toddler: "Criança pequena",
+    child: "Criança",
+    teen: "Adolescente",
+    youngAdult: "Jovem Adulto",
+    adult: "Adulto",
+    elder: "Idoso",
+    human: "Humano",
+    horse: "Cavalo",
+    cat: "Gato",
+    dog: "Cachorro",
+    littleDog: "Cachorro pequeno",
+    residential: "Residencial",
+    community: "Comunitário",
+    hangout: "Ponto de encontro",
+    noLibraryItems: "Nenhum item encontrado.",
+    noSaves: "Nenhum Save Game encontrado.",
+    oneFileOnly: "Só é possível ler um arquivo por vez. Selecione um arquivo ou uma pasta de Save .sims3/.sims3.backup válida.",
+    autoSourcesHint: "A análise de CC usa Mods, Downloads, DCBackup e DCCache automaticamente.",
     chooseSave: "Escolher Save Game",
     chooseSaveTip: "Selecione uma pasta de save do The Sims 3 (.sims3 ou .sims3.backup)",
     organizeByUsage: "Organizar por Uso",
@@ -235,7 +364,7 @@ const I18N = {
     verified: "CCs Verificados ✔",
     none: "Nenhum CC verificado ainda.",
     rightHint: "A lista aparece aqui depois da verificação.",
-    dropHint: "Selecione ou arraste aqui (.sim, .sims3pack ou .package)",
+    dropHint: "Selecione ou arraste aqui (.sim, .sims3pack, .package, .sims3 ou .sims3.backup)",
     scanning: "Analisando packages e cruzando recursos compatíveis...",
     zipPreparing: "Preparando arquivos...",
     selectAll: "Selecionar todos",
@@ -340,7 +469,21 @@ const FILTER_LABELS = {
 const state = {
   lang: getSystemLanguage(),
   inputMode: "standard",
-  organizeByUsage: false,
+  mainTab: "standard",
+  organizeByUsage: true,
+  library: {
+    items: [],
+    kind: "sim",
+    selectedId: "",
+    search: "",
+    loading: false,
+  },
+  saves: {
+    items: [],
+    selectedId: "",
+    loading: false,
+  },
+  analysisOwner: "standard",
   selectedFile: "",
   modsFolder: "",
   destinationFolder: "",
@@ -396,6 +539,8 @@ function getSystemLanguage() {
 
 const el = {
   packerPage: document.querySelector("#packer-page"),
+  libraryPage: document.querySelector("#library-page"),
+  savePage: document.querySelector("#save-page"),
   ccLinksPage: document.querySelector("#cc-links-page"),
   langLabel: document.querySelector("#lang-label"),
   langDropdown: document.querySelector("#lang-dropdown"),
@@ -405,6 +550,7 @@ const el = {
   langMenu: document.querySelector("#lang-menu"),
   langMenuItems: document.querySelectorAll(".lang-menu-item"),
   modeStandardBtn: document.querySelector("#mode-standard-btn"),
+  modeLibraryBtn: document.querySelector("#mode-library-btn"),
   modeSaveBtn: document.querySelector("#mode-save-btn"),
   organizeUsageBlock: document.querySelector("#organize-usage-block"),
   organizeByUsage: document.querySelector("#organize-by-usage"),
@@ -463,6 +609,36 @@ const el = {
   previewMeta: document.querySelector("#preview-meta"),
   previewPath: document.querySelector("#preview-path"),
   previewCard: document.querySelector("#preview-card"),
+  libraryTabs: document.querySelectorAll("[data-library-kind]"),
+  librarySearch: document.querySelector("#library-search"),
+  libraryRefreshBtn: document.querySelector("#library-refresh-btn"),
+  libraryGrid: document.querySelector("#library-grid"),
+  libraryPreview: document.querySelector("#library-preview"),
+  libraryPreviewThumb: document.querySelector("#library-preview-thumb"),
+  libraryPreviewKind: document.querySelector("#library-preview-kind"),
+  libraryPreviewName: document.querySelector("#library-preview-name"),
+  libraryPreviewFile: document.querySelector("#library-preview-file"),
+  libraryPreviewMeta: document.querySelector("#library-preview-meta"),
+  libraryAnalyzeBtn: document.querySelector("#library-analyze-btn"),
+  saveListTitle: document.querySelector("#save-list-title"),
+  saveRefreshBtn: document.querySelector("#save-refresh-btn"),
+  saveList: document.querySelector("#save-list"),
+  saveDetail: document.querySelector("#save-detail"),
+  saveDetailName: document.querySelector("#save-detail-name"),
+  saveDetailFile: document.querySelector("#save-detail-file"),
+  saveDetailMeta: document.querySelector("#save-detail-meta"),
+  saveAnalyzeBtn: document.querySelector("#save-analyze-btn"),
+  auxResults: document.querySelector("#aux-results"),
+  auxResultsTitle: document.querySelector("#aux-results-title"),
+  auxSearch: document.querySelector("#aux-results-search"),
+  auxFilter: document.querySelector("#aux-results-filter"),
+  auxList: document.querySelector("#aux-package-list"),
+  auxPreviewThumb: document.querySelector("#aux-preview-thumb"),
+  auxPreviewName: document.querySelector("#aux-preview-name"),
+  auxPreviewMeta: document.querySelector("#aux-preview-meta"),
+  auxExportBtn: document.querySelector("#aux-export-btn"),
+  auxZipBtn: document.querySelector("#aux-zip-btn"),
+  auxCcLinksBtn: document.querySelector("#aux-cc-links-btn"),
   ccLinksBackBtn: document.querySelector("#cc-links-back-btn"),
   ccLinksBackLabel: document.querySelector("#cc-links-back-label"),
   ccLinksTitle: document.querySelector("#cc-links-title"),
@@ -626,18 +802,21 @@ function setLang(lang) {
 
 function render() {
   const onCcLinksPage = state.currentPage === "cc-links";
-  el.packerPage?.classList.toggle("hidden", onCcLinksPage);
+  el.packerPage?.classList.toggle("hidden", onCcLinksPage || state.mainTab !== "standard");
+  el.libraryPage?.classList.toggle("hidden", onCcLinksPage || state.mainTab !== "library");
+  el.savePage?.classList.toggle("hidden", onCcLinksPage || state.mainTab !== "save");
   el.ccLinksPage?.classList.toggle("hidden", !onCcLinksPage);
   el.langLabel.textContent = t("langLabel");
-  const saveMode = state.inputMode === "save";
   el.modeStandardBtn.textContent = t("modeStandard");
+  el.modeLibraryBtn.textContent = t("modeLibrary");
   el.modeSaveBtn.textContent = t("modeSave");
-  el.modeStandardBtn.classList.toggle("active", !saveMode);
-  el.modeSaveBtn.classList.toggle("active", saveMode);
-  el.pickFileBtn.textContent = saveMode ? t("chooseSave") : t("chooseFile");
-  el.pickFileBtn.title = saveMode ? t("chooseSaveTip") : t("chooseFileTip");
-  el.organizeUsageBlock.classList.toggle("hidden", !saveMode);
-  el.organizeByUsage.checked = saveMode && state.organizeByUsage;
+  el.modeStandardBtn.classList.toggle("active", state.mainTab === "standard");
+  el.modeLibraryBtn.classList.toggle("active", state.mainTab === "library");
+  el.modeSaveBtn.classList.toggle("active", state.mainTab === "save");
+  el.pickFileBtn.textContent = t("chooseFile");
+  el.pickFileBtn.title = t("chooseFileTip");
+  el.organizeUsageBlock.classList.add("hidden");
+  el.organizeByUsage.checked = true;
   el.organizeByUsageLabel.textContent = t("organizeByUsage");
   el.pickModsBtn.textContent = t("modsFolder");
   el.pickModsBtn.title = t("modsFolderTip");
@@ -659,7 +838,7 @@ function render() {
     el.searchInput.setAttribute("aria-label", t("searchPlaceholder"));
   }
 
-  el.dropHint.textContent = saveMode ? t("dropSaveHint") : t("dropHint");
+  el.dropHint.textContent = t("dropHint");
   el.emptyState.innerHTML = `<div><div>${t("none")}</div><div class="state-subtitle">${t("rightHint")}</div></div>`;
   el.progressTitle.textContent = state.isZipping ? t("zip") : t("verify");
   el.progressMessage.textContent = state.isZipping
@@ -760,6 +939,9 @@ function render() {
   renderContentFilter();
   renderList();
   renderPreview();
+  renderLibrary();
+  renderSaves();
+  renderAuxResults();
   renderCcLinks();
 }
 
@@ -1235,20 +1417,34 @@ function toggleItem(id) {
   render();
 }
 
+async function validateAndSetInput(path) {
+  if (typeof path !== "string" || !path) return false;
+  try {
+    const result = await invoke("validate_standard_input", { path });
+    state.selectedFile = result.path;
+    state.organizeByUsage = result.kind === "save";
+    clearResults(false);
+    render();
+    return true;
+  } catch (error) {
+    await showWarning(String(error));
+    return false;
+  }
+}
+
 async function pickInputFile() {
   closeMenus();
-  const result = state.inputMode === "save"
+  const chooseFolder = await showConfirm(t("chooseInputPrompt"), {
+    okText: t("chooseInputFolder"),
+    cancelText: t("chooseInputFile"),
+  });
+  const result = chooseFolder
     ? await open({ directory: true, multiple: false })
     : await open({
         multiple: false,
         filters: [{ name: "Sims 3", extensions: ["sim", "package", "sims3pack"] }],
       });
-
-  if (typeof result === "string") {
-    state.selectedFile = result;
-    clearResults(false);
-    render();
-  }
+  if (typeof result === "string") await validateAndSetInput(result);
 }
 
 async function pickModsFolder() {
@@ -1302,9 +1498,20 @@ function setSims3SourceEnabled(key, enabled) {
   render();
 }
 
-async function verify() {
-  if (!state.selectedFile || (!state.modsFolder && !hasUsableSims3Source())) return;
+async function verify(options = {}) {
+  const inputFile = options.inputFile || state.selectedFile;
+  const autoSources = !!options.autoSources;
+  const autoMods = state.sims3Sources.rootFolder
+    ? `${state.sims3Sources.rootFolder.replace(/[\\/]+$/, "")}/Mods`
+    : "";
+  const modsFolder = autoSources ? autoMods : state.modsFolder;
+  const downloadsEnabled = autoSources ? state.sims3Sources.downloadsAvailable : state.sims3Enabled.downloads;
+  const dcbackupEnabled = autoSources ? state.sims3Sources.dcbackupAvailable : state.sims3Enabled.dcbackup;
+  const dccacheEnabled = autoSources ? state.sims3Sources.dccacheAvailable : state.sims3Enabled.dccache;
+  if (!inputFile || (!modsFolder && !downloadsEnabled && !dcbackupEnabled && !dccacheEnabled)) return;
+  state.analysisOwner = options.owner || "standard";
 
+  state.selectedFile = inputFile;
   state.isVerifying = true;
   state.verifyProgress = 0;
   state.isZipping = false;
@@ -1329,15 +1536,15 @@ async function verify() {
   try {
     const result = await invoke("verify_ccs", {
       payload: {
-        inputFile: state.selectedFile,
-        modsFolder: state.modsFolder || null,
+        inputFile,
+        modsFolder: modsFolder || null,
         downloadsFolder: state.sims3Sources.downloadsFolder || null,
         dcbackupFolder: state.sims3Sources.dcbackupFolder || null,
         dccacheFolder: state.sims3Sources.dccacheFolder || null,
-        downloadsEnabled: state.sims3Enabled.downloads,
-        dcbackupEnabled: state.sims3Enabled.dcbackup,
-        dccacheEnabled: state.sims3Enabled.dccache,
-        organizeByUsage: state.inputMode === "save" && state.organizeByUsage,
+        downloadsEnabled,
+        dcbackupEnabled,
+        dccacheEnabled,
+        organizeByUsage: options.organizeByUsage ?? /\.sims3(?:\.backup)?$/i.test(inputFile),
       },
     });
 
@@ -1530,6 +1737,7 @@ function clearResults(resetPaths = true) {
   state.ccLinks.isDirty = false;
   state.ccLinks.sourceSignature = "";
   state.currentPage = "packer";
+  if (resetPaths) state.analysisOwner = "standard";
 
   if (resetPaths) {
     state.selectedFile = "";
@@ -1573,22 +1781,13 @@ function bindDragAndDrop() {
 
       const paths = event.payload.paths || [];
       if (!paths.length) return;
-
-      const filePath = paths[0];
-      const lower = filePath.toLowerCase();
-
-      const validStandard = lower.endsWith(".sim") || lower.endsWith(".package") || lower.endsWith(".sims3pack");
-      const validSave = lower.endsWith(".sims3") || lower.endsWith(".sims3.backup");
-      if ((state.inputMode === "save" && validSave) || (state.inputMode !== "save" && validStandard)) {
-        state.selectedFile = filePath;
-        clearResults(false);
-        render();
-      } else {
-        void showWarning(state.inputMode === "save"
-          ? t("dropSaveHint")
-          : t("dropHint"));
+      if (paths.length > 1) {
+        void showWarning(t("oneFileOnly"));
+        return;
       }
 
+      const filePath = paths[0];
+      void validateAndSetInput(filePath);
       return;
     }
 
@@ -1596,6 +1795,254 @@ function bindDragAndDrop() {
       zone.classList.remove("drag-over");
     }
   });
+}
+
+
+function setMainTab(tab) {
+  state.mainTab = tab;
+  state.currentPage = "packer";
+  closeMenus();
+  if (tab === "library" && !state.library.items.length && !state.library.loading) void scanLibrary();
+  if (tab === "save" && !state.saves.items.length && !state.saves.loading) void scanSaveGames();
+  render();
+}
+
+async function scanLibrary() {
+  state.library.loading = true;
+  render();
+  try {
+    const result = await invoke("scan_library");
+    state.library.items = result.items || [];
+    const visible = state.library.items.filter((item) => item.kind === state.library.kind);
+    if (!visible.some((item) => item.id === state.library.selectedId)) {
+      state.library.selectedId = visible[0]?.id || "";
+    }
+  } catch (error) {
+    console.error(error);
+    await showError(String(error));
+  } finally {
+    state.library.loading = false;
+    render();
+  }
+}
+
+async function scanSaveGames() {
+  state.saves.loading = true;
+  render();
+  try {
+    const result = await invoke("scan_save_games");
+    state.saves.items = result.items || [];
+    if (!state.saves.items.some((item) => item.id === state.saves.selectedId)) {
+      state.saves.selectedId = state.saves.items[0]?.id || "";
+    }
+  } catch (error) {
+    console.error(error);
+    await showError(String(error));
+  } finally {
+    state.saves.loading = false;
+    render();
+  }
+}
+
+function localizedValue(value) {
+  return value ? (I18N[state.lang]?.[value] || value) : "—";
+}
+
+function formatTimestamp(seconds) {
+  if (!seconds) return "—";
+  try { return new Date(Number(seconds) * 1000).toLocaleString(); }
+  catch { return "—"; }
+}
+
+function currentLibraryItems() {
+  const q = state.library.search.trim().toLowerCase();
+  return state.library.items
+    .filter((item) => item.kind === state.library.kind)
+    .filter((item) => !q || `${item.name} ${item.fileName}`.toLowerCase().includes(q));
+}
+
+function renderLibrary() {
+  if (!el.libraryGrid) return;
+  el.libraryTabs.forEach((button) => {
+    const kind = button.dataset.libraryKind;
+    const key = kind === "sim" ? "librarySim"
+      : kind === "household" ? "libraryHousehold"
+      : kind === "householdLot" ? "libraryHouseholdLot"
+      : "libraryLot";
+    button.textContent = t(key);
+    button.classList.toggle("active", kind === state.library.kind);
+  });
+  el.libraryRefreshBtn.textContent = t("refresh");
+  el.librarySearch.placeholder = t("librarySearch");
+  el.librarySearch.value = state.library.search;
+  el.libraryGrid.innerHTML = "";
+  const items = currentLibraryItems();
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "library-empty";
+    empty.textContent = state.library.loading ? t("scanning") : t("noLibraryItems");
+    el.libraryGrid.appendChild(empty);
+  }
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.className = "library-thumb-card" + (item.id === state.library.selectedId ? " active" : "");
+    button.type = "button";
+    button.title = item.path;
+    const image = item.thumbnailBase64
+      ? `<img src="data:image/png;base64,${item.thumbnailBase64}" alt="" />`
+      : `<img src="${noPreviewImage}" alt="" />`;
+    button.innerHTML = `${image}<b></b><small></small>`;
+    button.querySelector("b").textContent = item.name;
+    button.querySelector("small").textContent = item.fileName;
+    button.addEventListener("click", () => {
+      state.library.selectedId = item.id;
+      render();
+    });
+    el.libraryGrid.appendChild(button);
+  }
+
+  const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
+  el.libraryPreview.classList.toggle("hidden", !item);
+  if (!item) return;
+  el.libraryPreviewThumb.src = item.thumbnailBase64 ? `data:image/png;base64,${item.thumbnailBase64}` : noPreviewImage;
+  el.libraryPreviewKind.textContent = item.kind === "householdLot" ? t("libraryHouseholdLot")
+    : item.kind === "household" ? t("libraryHousehold")
+    : item.kind === "lot" ? t("libraryLot") : t("librarySim");
+  el.libraryPreviewName.textContent = item.name;
+  el.libraryPreviewFile.textContent = item.fileName;
+  const meta = [];
+  if (item.kind === "sim") {
+    if (item.gender) meta.push([t("gender"), localizedValue(item.gender)]);
+    if (item.age) meta.push([t("age"), localizedValue(item.age)]);
+    if (item.species) meta.push([t("species"), localizedValue(item.species)]);
+  }
+  if (item.householdName) meta.push([t("householdName"), item.householdName]);
+  if (item.simCount) meta.push([t("simCount"), String(item.simCount)]);
+  if (item.lotWidth && item.lotHeight) meta.push([t("lotSize"), `${item.lotWidth} × ${item.lotHeight}`]);
+  if (item.lotType) {
+    const type = [localizedValue(item.lotType), item.lotSubtype ? localizedValue(item.lotSubtype) : ""].filter(Boolean).join(" — ");
+    meta.push([t("lotType"), type]);
+  }
+  if (item.createdAt) meta.push([t("created"), formatTimestamp(item.createdAt)]);
+  el.libraryPreviewMeta.innerHTML = "";
+  for (const [label, value] of meta) {
+    const dt = document.createElement("dt"); dt.textContent = label;
+    const dd = document.createElement("dd"); dd.textContent = value;
+    el.libraryPreviewMeta.append(dt, dd);
+  }
+  el.libraryAnalyzeBtn.textContent = t("analyzeCcs");
+  el.libraryAnalyzeBtn.classList.remove("hidden");
+}
+
+function renderSaves() {
+  if (!el.saveList) return;
+  if (el.saveListTitle) el.saveListTitle.textContent = t("saveGames");
+  el.saveRefreshBtn.textContent = t("refresh");
+  el.saveList.innerHTML = "";
+  if (!state.saves.items.length) {
+    const empty = document.createElement("div");
+    empty.className = "library-empty";
+    empty.textContent = state.saves.loading ? t("scanning") : t("noSaves");
+    el.saveList.appendChild(empty);
+  }
+  for (const item of state.saves.items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "save-game-row" + (item.id === state.saves.selectedId ? " active" : "");
+    const image = item.thumbnailBase64
+      ? `<img src="data:image/png;base64,${item.thumbnailBase64}" alt="" />`
+      : `<img src="${noPreviewImage}" alt="" />`;
+    button.innerHTML = `${image}<span><b></b><small></small></span>`;
+    button.querySelector("b").textContent = item.name;
+    button.querySelector("small").textContent = item.path.split(/[\\/]/).pop() || item.path;
+    button.addEventListener("click", () => { state.saves.selectedId = item.id; render(); });
+    el.saveList.appendChild(button);
+  }
+  const item = state.saves.items.find((candidate) => candidate.id === state.saves.selectedId);
+  el.saveDetail.classList.toggle("hidden", !item);
+  if (!item) return;
+  el.saveDetailName.textContent = item.name;
+  el.saveDetailFile.textContent = item.path.split(/[\\/]/).pop() || item.path;
+  el.saveDetailMeta.innerHTML = "";
+  const meta = [];
+  if (item.worldName) meta.push([t("world"), item.worldName]);
+  if (item.householdName) meta.push([t("householdName"), item.householdName]);
+  if (item.modifiedAt) meta.push([t("modified"), formatTimestamp(item.modifiedAt)]);
+  for (const [label, value] of meta) {
+    const dt = document.createElement("dt"); dt.textContent = label;
+    const dd = document.createElement("dd"); dd.textContent = value;
+    el.saveDetailMeta.append(dt, dd);
+  }
+  el.saveAnalyzeBtn.textContent = t("analyzeCcs");
+}
+
+function renderAuxResults() {
+  if (!el.auxResults) return;
+  const host = state.analysisOwner === "library"
+    ? el.libraryPage?.querySelector(".library-card")
+    : state.analysisOwner === "save"
+      ? el.saveDetail
+      : null;
+  if (host && el.auxResults.parentElement !== host) {
+    host.appendChild(el.auxResults);
+  }
+  const show = state.analysisOwner !== "standard" && (state.isVerifying || state.foundItems.length || state.verifyStats);
+  el.auxResults.classList.toggle("hidden", !show);
+  if (!show) return;
+  el.auxResultsTitle.textContent = state.isVerifying ? t("scanning") : t("verified");
+  el.auxSearch.placeholder = t("searchPlaceholder");
+  if (document.activeElement !== el.auxSearch) el.auxSearch.value = state.search;
+  const filters = availableContentFilters(state.foundItems);
+  el.auxFilter.innerHTML = "";
+  for (const filter of filters) {
+    const option = document.createElement("option");
+    option.value = filter;
+    option.textContent = filterLabel(filter);
+    option.selected = state.activeContentFilter === filter;
+    el.auxFilter.appendChild(option);
+  }
+  el.auxList.innerHTML = "";
+  for (const item of getVisibleFoundItems()) {
+    const row = document.createElement("div");
+    row.className = "package-row" + (state.previewItem?.id === item.id ? " active" : "");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = state.selectedItems.includes(item.id);
+    checkbox.addEventListener("click", (event) => handleSelectionClick(item.id, event));
+    const button = document.createElement("button");
+    button.className = "package-main";
+    button.innerHTML = '<div class="package-name"></div><div class="package-meta"></div>';
+    button.querySelector(".package-name").textContent = item.name;
+    const category = primaryContentCategory(item);
+    button.querySelector(".package-meta").textContent = [category ? filterLabel(category) : "", item.sourceType || ""].filter(Boolean).join(" · ");
+    button.addEventListener("click", () => loadPreview(item));
+    row.append(checkbox, button);
+    el.auxList.appendChild(row);
+  }
+  if (state.previewItem?.thumbBase64) el.auxPreviewThumb.src = `data:image/png;base64,${state.previewItem.thumbBase64}`;
+  else el.auxPreviewThumb.src = noPreviewImage;
+  el.auxPreviewName.textContent = state.previewItem?.name || "";
+  const source = state.foundItems.find((item) => item.id === state.previewItem?.id);
+  el.auxPreviewMeta.textContent = source ? `${source.sourceType || ""}\n${source.containerPath || source.path || ""}` : "";
+  el.auxExportBtn.textContent = t("export");
+  el.auxZipBtn.textContent = t("zip");
+  el.auxCcLinksBtn.textContent = t("ccLinks");
+  const disabled = state.isVerifying || !state.selectedItems.length;
+  el.auxExportBtn.disabled = disabled;
+  el.auxZipBtn.disabled = disabled;
+  el.auxCcLinksBtn.disabled = disabled;
+}
+
+async function analyzeLibrarySelection() {
+  const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
+  if (!item) return;
+  await verify({ inputFile: item.path, autoSources: true, organizeByUsage: false, owner: "library" });
+}
+
+async function analyzeSaveSelection() {
+  const item = state.saves.items.find((candidate) => candidate.id === state.saves.selectedId);
+  if (!item) return;
+  await verify({ inputFile: item.path, autoSources: true, organizeByUsage: true, owner: "save" });
 }
 
 async function setupProgressListener() {
@@ -1691,12 +2138,9 @@ function setupEvents() {
     });
   }
 
-  el.modeStandardBtn.addEventListener("click", () => setInputMode("standard"));
-  el.modeSaveBtn.addEventListener("click", () => setInputMode("save"));
-  el.organizeByUsage.addEventListener("change", (event) => {
-    state.organizeByUsage = state.inputMode === "save" && event.currentTarget.checked;
-    render();
-  });
+  el.modeStandardBtn.addEventListener("click", () => setMainTab("standard"));
+  el.modeLibraryBtn.addEventListener("click", () => setMainTab("library"));
+  el.modeSaveBtn.addEventListener("click", () => setMainTab("save"));
   el.pickFileBtn.addEventListener("click", pickInputFile);
   el.pickModsBtn.addEventListener("click", pickModsFolder);
   el.verifyBtn.addEventListener("click", verify);
@@ -1744,6 +2188,28 @@ function setupEvents() {
       render();
     });
   }
+
+
+  el.libraryTabs.forEach((button) => button.addEventListener("click", () => {
+    state.library.kind = button.dataset.libraryKind || "sim";
+    state.library.selectedId = currentLibraryItems()[0]?.id || "";
+    render();
+  }));
+  el.librarySearch?.addEventListener("input", (event) => {
+    state.library.search = event.currentTarget.value;
+    const visible = currentLibraryItems();
+    if (!visible.some((item) => item.id === state.library.selectedId)) state.library.selectedId = visible[0]?.id || "";
+    renderLibrary();
+  });
+  el.libraryRefreshBtn?.addEventListener("click", scanLibrary);
+  el.libraryAnalyzeBtn?.addEventListener("click", analyzeLibrarySelection);
+  el.saveRefreshBtn?.addEventListener("click", scanSaveGames);
+  el.saveAnalyzeBtn?.addEventListener("click", analyzeSaveSelection);
+  el.auxSearch?.addEventListener("input", (event) => { state.search = event.currentTarget.value; render(); });
+  el.auxFilter?.addEventListener("change", (event) => { state.activeContentFilter = event.currentTarget.value; render(); });
+  el.auxExportBtn?.addEventListener("click", exportSelected);
+  el.auxZipBtn?.addEventListener("click", zipSelected);
+  el.auxCcLinksBtn?.addEventListener("click", openCcLinksPage);
 
   bindDragAndDrop();
 }

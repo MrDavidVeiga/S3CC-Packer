@@ -11,6 +11,7 @@
       <header class="topbar">
         <div class="input-mode-switch topbar-mode-switcher" role="group" aria-label="Input mode">
           <button id="mode-standard-btn" class="mode-btn active" type="button"></button>
+          <button id="mode-library-btn" class="mode-btn" type="button"></button>
           <button id="mode-save-btn" class="mode-btn" type="button"></button>
         </div>
         <div class="language-switcher">
@@ -149,6 +150,91 @@
           </div>
         </section>
       </main>
+
+      <main id="library-page" class="library-page hidden">
+        <section class="library-card card">
+          <div class="library-toolbar">
+            <div class="library-subtabs" role="tablist" aria-label="Library type">
+              <button class="secondary-btn library-tab active" data-library-kind="sim" type="button"></button>
+              <button class="secondary-btn library-tab" data-library-kind="household" type="button"></button>
+              <button class="secondary-btn library-tab" data-library-kind="householdLot" type="button"></button>
+              <button class="secondary-btn library-tab" data-library-kind="lot" type="button"></button>
+            </div>
+            <div class="library-tools">
+              <input id="library-search" class="text-input library-search" type="text" autocomplete="off" spellcheck="false" />
+              <button id="library-refresh-btn" class="secondary-btn" type="button"></button>
+            </div>
+          </div>
+
+          <div class="library-content">
+            <div id="library-grid" class="library-grid" aria-live="polite"></div>
+            <aside id="library-preview" class="library-preview hidden">
+              <div class="library-preview-thumb-wrap">
+                <img id="library-preview-thumb" class="library-preview-thumb" alt="" />
+              </div>
+              <span id="library-preview-kind" class="library-kind-pill"></span>
+              <div id="library-preview-name" class="library-preview-name"></div>
+              <div id="library-preview-file" class="library-preview-file"></div>
+              <dl id="library-preview-meta" class="library-meta"></dl>
+              <div class="library-analyze-wrap">
+                <button id="library-analyze-btn" class="primary-btn library-analyze-btn" type="button"></button>
+              </div>
+            </aside>
+          </div>
+        </section>
+      </main>
+
+      <main id="save-page" class="save-page hidden">
+        <section class="save-card card">
+          <div class="save-layout">
+            <aside class="save-list-panel">
+              <div class="save-list-header">
+                <strong id="save-list-title">Save Games</strong>
+                <button id="save-refresh-btn" class="secondary-btn" type="button"></button>
+              </div>
+              <div id="save-list" class="save-list" aria-live="polite"></div>
+            </aside>
+
+            <section id="save-detail" class="save-detail hidden">
+              <div class="save-detail-heading">
+                <h2 id="save-detail-name" class="save-detail-name"></h2>
+                <div id="save-detail-file" class="save-detail-file"></div>
+              </div>
+              <dl id="save-detail-meta" class="save-detail-meta"></dl>
+              <div class="save-analyze-wrap">
+                <button id="save-analyze-btn" class="primary-btn save-analyze-btn" type="button"></button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </main>
+
+      <section id="aux-results" class="aux-results card hidden">
+        <div class="aux-results-header">
+          <div id="aux-results-title" class="state-title"></div>
+          <div class="aux-results-controls">
+            <select id="aux-results-filter" class="text-input aux-filter"></select>
+            <input id="aux-results-search" class="text-input aux-search" type="text" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+        <div class="aux-results-grid">
+          <div class="list-card">
+            <div id="aux-package-list" class="package-list"></div>
+          </div>
+          <aside class="aux-preview-card">
+            <div class="preview-thumb-wrap aux-preview-thumb-wrap">
+              <img id="aux-preview-thumb" class="preview-thumb hidden" alt="thumbnail preview" />
+            </div>
+            <div id="aux-preview-name" class="preview-name"></div>
+            <div id="aux-preview-meta" class="preview-path preview-meta"></div>
+          </aside>
+        </div>
+        <div class="aux-footer-actions">
+          <button id="aux-export-btn" class="primary-btn" type="button"></button>
+          <button id="aux-zip-btn" class="primary-btn" type="button"></button>
+          <button id="aux-cc-links-btn" class="primary-btn" type="button"></button>
+        </div>
+      </section>
 
       <main id="cc-links-page" class="cc-links-page hidden">
         <section class="cc-links-card card">

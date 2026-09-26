@@ -1,5 +1,6 @@
 mod cc_links;
 mod commands;
+mod library;
 mod merge_manifest;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -13,6 +14,9 @@ pub fn run() {
             commands::export_ccs,
             commands::zip_ccs,
             commands::get_package_preview,
+            library::scan_library,
+            library::scan_save_games,
+            library::validate_standard_input,
             cc_links::match_cc_catalog,
             cc_links::save_cc_catalog,
             cc_links::export_cc_links
