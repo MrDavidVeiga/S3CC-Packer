@@ -9,6 +9,10 @@
   <body>
     <div class="app-shell">
       <header class="topbar">
+        <div class="input-mode-switch topbar-mode-switcher" role="group" aria-label="Input mode">
+          <button id="mode-standard-btn" class="mode-btn active" type="button"></button>
+          <button id="mode-save-btn" class="mode-btn" type="button"></button>
+        </div>
         <div class="language-switcher">
           <span id="lang-label"></span>
           <div class="lang-dropdown" id="lang-dropdown">
@@ -28,11 +32,6 @@
       <main id="packer-page" class="layout">
         <section class="left-panel card">
           <h1 class="app-title">Veiga's S3CC Packer</h1>
-
-          <div class="input-mode-switch" role="group" aria-label="Input mode">
-            <button id="mode-standard-btn" class="mode-btn active" type="button"></button>
-            <button id="mode-save-btn" class="mode-btn" type="button"></button>
-          </div>
 
           <div class="control-block drag-zone" id="file-drop-zone">
             <button id="pick-file-btn" class="primary-btn"></button>
