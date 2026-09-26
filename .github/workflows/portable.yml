@@ -95,7 +95,6 @@ jobs:
             g++-i686-linux-gnu \
             pkg-config \
             libwebkit2gtk-4.1-dev:i386 \
-            libxdo-dev:i386 \
             libssl-dev:i386 \
             librsvg2-dev:i386
 
@@ -131,13 +130,19 @@ jobs:
         run: cargo test --workspace
 
       - name: Build portable binary
+        if: matrix.target != 'i686-unknown-linux-gnu'
+        working-directory: veiga-s3cc-packer
+        run: npm run tauri build -- ${{ matrix.build_args }}
+
+      - name: Build Linux x86 portable binary
+        if: matrix.target == 'i686-unknown-linux-gnu'
         working-directory: veiga-s3cc-packer
         env:
-          PKG_CONFIG_ALLOW_CROSS: ${{ matrix.target == 'i686-unknown-linux-gnu' && '1' || '' }}
-          PKG_CONFIG_LIBDIR: ${{ matrix.target == 'i686-unknown-linux-gnu' && '/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig' || '' }}
-          CC_i686_unknown_linux_gnu: ${{ matrix.target == 'i686-unknown-linux-gnu' && 'i686-linux-gnu-gcc' || '' }}
-          CXX_i686_unknown_linux_gnu: ${{ matrix.target == 'i686-unknown-linux-gnu' && 'i686-linux-gnu-g++' || '' }}
-          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: ${{ matrix.target == 'i686-unknown-linux-gnu' && 'i686-linux-gnu-gcc' || '' }}
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          CC_i686_unknown_linux_gnu: i686-linux-gnu-gcc
+          CXX_i686_unknown_linux_gnu: i686-linux-gnu-g++
+          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc
         run: npm run tauri build -- ${{ matrix.build_args }}
 
       - name: Locate Windows binary
