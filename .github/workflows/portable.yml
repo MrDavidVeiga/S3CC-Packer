@@ -4,6 +4,9 @@ run-name: Portable builds by @${{ github.actor }}
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - build-portables-temp
 
 jobs:
   build-portable:
