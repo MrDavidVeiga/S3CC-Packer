@@ -30,6 +30,7 @@ body {
 }
 
 .app-shell {
+  --sidebar-width: clamp(205px, 20vw, 320px);
   width: 100%;
   max-width: 1720px;
   height: 100vh;
@@ -73,7 +74,7 @@ body {
 
 .layout {
   display: grid;
-  grid-template-columns: clamp(205px, 20vw, 320px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   gap: clamp(10px, 1.4vw, 22px);
   align-items: stretch;
   width: 100%;
@@ -705,6 +706,7 @@ body {
 
 @media (max-width: 700px) {
   .app-shell {
+    --sidebar-width: max(180px, 30vw);
     padding: 8px;
   }
 
@@ -713,7 +715,7 @@ body {
   }
 
   .layout {
-    grid-template-columns: minmax(180px, 30vw) minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     gap: 8px;
   }
 
@@ -770,8 +772,12 @@ body {
 }
 
 @media (max-width: 560px) {
+  .app-shell {
+    --sidebar-width: max(160px, 34vw);
+  }
+
   .layout {
-    grid-template-columns: minmax(160px, 34vw) minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     gap: 6px;
   }
 
@@ -1334,8 +1340,9 @@ body {
   display: flex;
   justify-content: flex-start;
   align-items: center;
-  width: 100%;
+  width: var(--sidebar-width);
   box-sizing: border-box;
+  justify-self: start;
   gap: clamp(8px, 1.2vw, 18px);
   padding: 14px 0 clamp(10px, 1vw, 16px);
   margin-top: 14px;
