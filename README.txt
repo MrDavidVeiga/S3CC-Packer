@@ -1,0 +1,112 @@
+What's new in v3.0.1
+
+- S3CC Packer and Save Game modes are available in the current application.
+- The verifier can work with .sim, .package, .sims3pack, and recognized The Sims 3 save-game inputs.
+- Save Game mode records usage context for Sims, household objects, residential/community lots, worlds, and unresolved references when a more specific context is unavailable.
+- Results support content filters, search by file name / Instance ID / TGI, zero preselection, multiple selection, Shift + click, and Select All / Select None over the visible result set.
+- The source scanner supports Mods/Packages together with configured Downloads, DCBackup, and DCCache sources, with duplicate handling across discovered content.
+- Export logic can preserve or rebuild selected content from package containers, use logical package names when available, and recognize Veiga Merge Manifest information in supported merged packages.
+- CC Links supports editable master catalogs and multiple export formats, including localized HTML.
+- The interface is available in English, Portuguese, and Spanish with themed dialogs and responsive layouts.
+
+What this tool does
+
+S3CC Packer mode
+
+Choose a supported Sim, Household/Lot package, Sims3Pack, or other supported input, choose the CC source locations, verify the referenced custom content, select the results you want, and export or pack those files into an output location.
+
+The result list exposes Source information and supports filtering, search, multiple selection, Shift + click, and Select All / Select None over the currently visible filtered/search result set.
+
+When custom content is stored inside a supported merged package, the Packer can rebuild the selected logical content instead of requiring the whole merged container. Logical names can be recovered from package resource-name metadata when available, and Veiga Merge Manifest data is used when present.
+
+Save Game mode
+
+Save Game mode reads a recognized save-game folder and associates discovered CC with usage contexts such as:
+
+- Sim
+- Household Objects
+- Residential Lot
+- Community Lot
+- World
+- Unresolved
+
+The optional Organize by Usage setting is available only in Save Game mode and places exported results into usage-based output folders.
+
+CC Links
+
+CC Links matches selected results against a catalog and can work with master catalogs in:
+
+- CSV
+- XLSX
+- XLS
+- XLSB
+- ODS
+
+CSV and XLSX master catalogs can be edited and saved by the application. A backup is created before saving. XLS, XLSB, and ODS catalogs are read-only.
+
+CC Links export formats currently supported:
+
+- XLSX
+- CSV
+- Markdown
+- TXT
+- Tumblr text
+- Mod The Sims text
+- Simblr text
+- Blogspot text
+- HTML
+
+HTML export uses localized labels for English, Portuguese, and Spanish.
+
+Supported content
+
+Current input and source handling includes:
+
+- .sim
+- .package
+- .sims3pack
+- recognized The Sims 3 save-game folders
+- Mods/Packages sources
+- Downloads Sims3Pack sources
+- DCBackup
+- DCCache, including supported .dbc/.ebc package containers
+
+The exact result depends on the references present in the selected input and on the source files available for matching.
+
+Important notes
+
+- Keep the source files and folders used during verification available until export or ZIP creation is complete.
+- Organize by Usage is a Save Game mode option.
+- CSV and XLSX CC Links catalogs are writable; XLS, XLSB, and ODS remain read-only.
+- A result found inside a supported merged package may be rebuilt from the resources associated with that logical item rather than copied as the entire container.
+- The interface is available in English, Portuguese, and Spanish.
+
+Cross-platform support
+
+Validated application targets:
+
+- Windows
+- Linux
+- macOS Intel
+- macOS Apple Silicon
+
+Credits and thanks
+
+Peter Jones / S3PI
+https://sourceforge.net/projects/s3pi/
+
+Kitilith / sims3-rs
+https://github.com/kitlith/sims3-rs
+
+Find Merged CC
+https://github.com/kitlith/sims3-rs/releases/tag/v0.1.1
+
+Tashiketh / CUSTARD Sims3Pack Cleaner
+https://modthesims.info/d/390235/custard-sims3pack-cleaner.html
+
+Thanks also to Ash (cowplantcartel) for testing the tool through its development:
+https://cowplantcartel.tumblr.com/
+
+Thank you
+
+Thank you to everyone who tests the Packer, reports problems, and helps improve support for real The Sims 3 custom-content libraries.
