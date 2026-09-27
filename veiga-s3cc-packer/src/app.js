@@ -481,6 +481,11 @@ const state = {
     loading: false,
   },
   analysisOwner: "standard",
+  analysisSessions: {
+    standard: null,
+    library: null,
+    save: null,
+  },
   selectedFile: "",
   modsFolder: "",
   destinationFolder: "",
@@ -1496,6 +1501,7 @@ function setSims3SourceEnabled(key, enabled) {
 }
 
 async function verify(options = {}) {
+  const owner = options.owner || "standard";
   const inputFile = options.inputFile || state.selectedFile;
   const autoSources = !!options.autoSources;
   const autoMods = state.sims3Sources.rootFolder
@@ -1506,7 +1512,11 @@ async function verify(options = {}) {
   const dcbackupEnabled = autoSources ? state.sims3Sources.dcbackupAvailable : state.sims3Enabled.dcbackup;
   const dccacheEnabled = autoSources ? state.sims3Sources.dccacheAvailable : state.sims3Enabled.dccache;
   if (!inputFile || (!modsFolder && !downloadsEnabled && !dcbackupEnabled && !dccacheEnabled)) return;
-  state.analysisOwner = options.owner || "standard";
+  if (owner !== state.analysisOwner) {
+    storeAnalysisSession(state.analysisOwner);
+    restoreAnalysisSession(owner);
+  }
+  state.analysisOwner = owner;
 
   state.selectedFile = inputFile;
   state.isVerifying = true;
@@ -1558,6 +1568,7 @@ async function verify(options = {}) {
   } finally {
     state.isVerifying = false;
     state.verifyProgress = 100;
+    storeAnalysisSession(state.analysisOwner);
     render();
   }
 }
@@ -1743,6 +1754,7 @@ function clearResults(resetPaths = true) {
   }
 
   closeMenus();
+  storeAnalysisSession(state.analysisOwner);
   render();
 }
 
@@ -1795,8 +1807,50 @@ function bindDragAndDrop() {
 }
 
 
+function storeAnalysisSession(owner = state.analysisOwner) {
+  if (!owner || !state.analysisSessions) return;
+  state.analysisSessions[owner] = {
+    selectedFile: state.selectedFile,
+    foundItems: [...state.foundItems],
+    selectedItems: [...state.selectedItems],
+    search: state.search,
+    activeContentFilter: state.activeContentFilter,
+    selectionAnchorId: state.selectionAnchorId,
+    verifyStats: state.verifyStats,
+    previewItem: state.previewItem,
+    ccLinksRows: [...state.ccLinks.rows],
+    ccLinksMasterEntries: state.ccLinks.masterEntries,
+    ccLinksIsDirty: state.ccLinks.isDirty,
+    ccLinksSourceSignature: state.ccLinks.sourceSignature,
+  };
+}
+
+function restoreAnalysisSession(owner) {
+  const session = state.analysisSessions?.[owner] || null;
+  state.analysisOwner = owner;
+  state.selectedFile = session?.selectedFile || "";
+  state.foundItems = session?.foundItems ? [...session.foundItems] : [];
+  state.selectedItems = session?.selectedItems ? [...session.selectedItems] : initialSelectedItems();
+  state.search = session?.search || "";
+  state.activeContentFilter = session?.activeContentFilter || "all";
+  state.selectionAnchorId = session?.selectionAnchorId ?? null;
+  state.verifyStats = session?.verifyStats || null;
+  state.previewItem = session?.previewItem || null;
+  state.ccLinks.rows = session?.ccLinksRows ? [...session.ccLinksRows] : [];
+  state.ccLinks.masterEntries = session?.ccLinksMasterEntries || 0;
+  state.ccLinks.isDirty = !!session?.ccLinksIsDirty;
+  state.ccLinks.sourceSignature = session?.ccLinksSourceSignature || "";
+  state.isContentFilterOpen = false;
+  if (el.searchInput) el.searchInput.value = state.search;
+}
+
 function setMainTab(tab) {
-  state.mainTab = tab;
+  if (state.isVerifying || state.isZipping) return;
+  if (tab !== state.mainTab) {
+    storeAnalysisSession(state.analysisOwner);
+    state.mainTab = tab;
+    restoreAnalysisSession(tab);
+  }
   state.currentPage = "packer";
   closeMenus();
   if (tab === "library" && !state.library.items.length && !state.library.loading) void scanLibrary();
@@ -2018,6 +2072,7 @@ function renderAuxResults() {
   }
   if (state.previewItem?.thumbBase64) el.auxPreviewThumb.src = `data:image/png;base64,${state.previewItem.thumbBase64}`;
   else el.auxPreviewThumb.src = noPreviewImage;
+  el.auxPreviewThumb.classList.remove("hidden");
   el.auxPreviewName.textContent = state.previewItem?.name || "";
   const source = state.foundItems.find((item) => item.id === state.previewItem?.id);
   el.auxPreviewMeta.textContent = source ? `${source.sourceType || ""}\n${source.containerPath || source.path || ""}` : "";
