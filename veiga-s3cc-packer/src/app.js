@@ -74,7 +74,6 @@ const I18N = {
     noLibraryItems: "No items found.",
     noSaves: "No save games found.",
     oneFileOnly: "Only one file can be read at a time. Select one file, or a valid .sims3/.sims3.backup save folder.",
-    autoSourcesHint: "CC analysis uses Mods, Downloads, DCBackup and DCCache automatically.",
     chooseSave: "Choose Save Game",
     chooseSaveTip: "Select a The Sims 3 save folder (.sims3 or .sims3.backup)",
     organizeByUsage: "Organize by Usage",
@@ -207,7 +206,6 @@ const I18N = {
     noLibraryItems: "No se encontraron elementos.",
     noSaves: "No se encontraron partidas guardadas.",
     oneFileOnly: "Solo se puede leer un archivo a la vez. Selecciona un archivo o una carpeta de partida .sims3/.sims3.backup válida.",
-    autoSourcesHint: "El análisis de CC usa Mods, Downloads, DCBackup y DCCache automáticamente.",
     chooseSave: "Elegir partida guardada",
     chooseSaveTip: "Selecciona una carpeta de partida de Los Sims 3 (.sims3 o .sims3.backup)",
     organizeByUsage: "Organizar por uso",
@@ -340,7 +338,6 @@ const I18N = {
     noLibraryItems: "Nenhum item encontrado.",
     noSaves: "Nenhum Save Game encontrado.",
     oneFileOnly: "Só é possível ler um arquivo por vez. Selecione um arquivo ou uma pasta de Save .sims3/.sims3.backup válida.",
-    autoSourcesHint: "A análise de CC usa Mods, Downloads, DCBackup e DCCache automaticamente.",
     chooseSave: "Escolher Save Game",
     chooseSaveTip: "Selecione uma pasta de save do The Sims 3 (.sims3 ou .sims3.backup)",
     organizeByUsage: "Organizar por Uso",
@@ -2024,9 +2021,9 @@ function renderAuxResults() {
   el.auxPreviewName.textContent = state.previewItem?.name || "";
   const source = state.foundItems.find((item) => item.id === state.previewItem?.id);
   el.auxPreviewMeta.textContent = source ? `${source.sourceType || ""}\n${source.containerPath || source.path || ""}` : "";
-  el.auxExportBtn.textContent = t("export");
-  el.auxZipBtn.textContent = t("zip");
-  el.auxCcLinksBtn.textContent = t("ccLinks");
+  el.auxExportBtn.innerHTML = `<img src="${exportIcon}" alt="" class="btn-icon" /><span>${t("export")}</span>`;
+  el.auxZipBtn.innerHTML = `<img src="${zipIcon}" alt="" class="btn-icon" /><span>${t("zip")}</span>`;
+  el.auxCcLinksBtn.innerHTML = `<img src="${linkIcon}" alt="" class="btn-icon" /><span>${t("ccLinks")}</span>`;
   const disabled = state.isVerifying || !state.selectedItems.length;
   el.auxExportBtn.disabled = disabled;
   el.auxZipBtn.disabled = disabled;

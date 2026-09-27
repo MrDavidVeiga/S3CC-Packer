@@ -533,6 +533,8 @@ body {
   white-space: pre-line;
 }
 #preview-path {
+  margin-top: 6px;
+  margin-bottom: 0;
   -webkit-line-clamp: 2;
 }
 
@@ -547,7 +549,10 @@ body {
 #export-btn,
 #zip-btn,
 #cc-links-btn,
-#clear-btn {
+#clear-btn,
+#aux-export-btn,
+#aux-zip-btn,
+#aux-cc-links-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1479,3 +1484,32 @@ body {
 .aux-preview-card{min-width:0;padding:10px;border:1px solid var(--border);border-radius:14px;background:rgba(0,0,0,.12)}.aux-preview-thumb-wrap{margin-bottom:10px}.aux-footer-actions{display:flex;justify-content:center;gap:8px;margin-top:10px}.library-empty{grid-column:1/-1;padding:28px 12px;color:var(--muted);text-align:center}
 @media(max-width:920px){.library-content{grid-template-columns:minmax(0,1fr) 270px}.library-subtabs{grid-template-columns:repeat(2,minmax(120px,1fr))}.save-layout{grid-template-columns:285px minmax(0,1fr)}.aux-results-grid{grid-template-columns:minmax(0,1fr) 230px}}
 @media(max-width:720px){.library-toolbar,.library-tools,.aux-results-header{align-items:stretch;flex-direction:column}.library-search,.aux-search,.aux-filter{width:100%}.library-content,.save-layout,.aux-results-grid{grid-template-columns:1fr}.library-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.save-list-panel{max-height:360px}}
+
+/* Match every scrollable area to the Splitter list scrollbar. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.45);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
