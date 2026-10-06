@@ -1,13 +1,14 @@
-What's new in v3.0.1
+What's new in v3.2.0
 
-- S3CC Packer and Save Game modes are available in the current application.
-- The verifier can work with .sim, .package, .sims3pack, and recognized The Sims 3 save-game inputs.
-- Save Game mode records usage context for Sims, household objects, residential/community lots, worlds, and unresolved references when a more specific context is unavailable.
-- Results support content filters, search by file name / Instance ID / TGI, zero preselection, multiple selection, Shift + click, and Select All / Select None over the visible result set.
-- The source scanner supports Mods/Packages together with configured Downloads, DCBackup, and DCCache sources, with duplicate handling across discovered content.
-- Export logic can preserve or rebuild selected content from package containers, use logical package names when available, and recognize Veiga Merge Manifest information in supported merged packages.
-- CC Links supports editable master catalogs and multiple export formats, including localized HTML.
-- The interface is available in English, Portuguese, and Spanish with themed dialogs and responsive layouts.
+- Standard, Library and Save Game modes are available in the current application.
+- The verifier works with supported .sim, .package, .sims3pack and The Sims 3 save-game inputs.
+- Save Game mode records usage context for Sims, household objects, residential/community lots, worlds and unresolved references.
+- Results support content filters, file name / Instance ID / TGI search, multiple selection, Shift + click and Select All / Select None over the visible result set.
+- Source scanning supports Mods/Packages together with configured Downloads, DCBackup and DCCache sources, including duplicate suppression across discovered content.
+- Export logic can preserve or rebuild selected logical content from merged/package containers and recognizes Veiga Merge Manifest data when available.
+- CC Links supports writable CSV/XLSX master catalogs, read-only XLS/XLSB/ODS catalogs, localized Creator / Converter aliases, editable Type metadata and multiple export formats.
+- CC Links includes Compact export, localized HTML, Tumblr Handle support and versioned Missing CC Links output.
+- The interface is available in English, Portuguese and Spanish with themed dialogs and responsive layouts.
 
 What this tool does
 
