@@ -68,3 +68,29 @@ test("Escape cancels confirmation", async () => {
   state.handlers.escape();
   assert.equal(await result, false);
 });
+
+
+test("modal confirmation can distinguish dismiss from the Cancel action", async () => {
+  const { manager, state } = harness();
+  const dismissed = manager.showConfirm("Choose input", {
+    cancelText: "File",
+    dismissValue: null,
+    escapeValue: null,
+  });
+  state.handlers.dismiss();
+  assert.equal(await dismissed, null);
+
+  const cancelled = manager.showConfirm("Choose input", {
+    cancelText: "File",
+    dismissValue: null,
+  });
+  state.handlers.cancel();
+  assert.equal(await cancelled, false);
+});
+
+test("modal confirmation can return a dedicated Escape value", async () => {
+  const { manager, state } = harness();
+  const result = manager.showConfirm("Choose input", { escapeValue: null });
+  state.handlers.escape();
+  assert.equal(await result, null);
+});
