@@ -2057,6 +2057,53 @@ mod tests {
     }
 
     #[test]
+    fn shared_url_with_different_creators_stays_in_separate_groups() {
+        let rows = vec![
+            CatalogMatchRow {
+                id: "1".into(),
+                detected_name: "Item A".into(),
+                output_file_name: "ItemA.package".into(),
+                creator: "Creator A".into(),
+                catalog_file_name: "Item A".into(),
+                url: "https://example.com/shared".into(),
+                tumblr_handle: String::new(),
+                metadata: CatalogMetadata::default(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+            CatalogMatchRow {
+                id: "2".into(),
+                detected_name: "Item B".into(),
+                output_file_name: "ItemB.package".into(),
+                creator: "Creator B".into(),
+                catalog_file_name: "Item B".into(),
+                url: "https://example.com/shared".into(),
+                tumblr_handle: String::new(),
+                metadata: CatalogMetadata::default(),
+                catalog_row: None,
+                status: "matched".into(),
+                score: 1.0,
+                used_by: Vec::new(),
+                alternatives: Vec::new(),
+            },
+        ];
+
+        let grouped = grouped_link_rows(&rows);
+        assert_eq!(grouped.len(), 2);
+        assert!(grouped.contains_key(&(
+            "Creator A".to_string(),
+            "https://example.com/shared".to_string()
+        )));
+        assert!(grouped.contains_key(&(
+            "Creator B".to_string(),
+            "https://example.com/shared".to_string()
+        )));
+    }
+
+    #[test]
     fn platform_text_exports_use_expected_markup_and_group_shared_urls() {
         let rows = vec![
             CatalogMatchRow {
