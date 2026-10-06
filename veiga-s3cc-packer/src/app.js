@@ -10,6 +10,7 @@ import zipIcon from "./assets/icons/zip.png";
 import clearIcon from "./assets/icons/clear.png";
 import linkIcon from "./assets/icons/link.png";
 import { buildCcLinksExportPayload, summarizeCcLinksRows } from "./cc-links-export.js";
+import { RELEASE_FEATURES } from "./release-config.js";
 import {
   CONTENT_FILTERS,
   availableContentFilters,
@@ -744,6 +745,7 @@ const el = {
   ccLinksLoading: document.querySelector("#cc-links-loading"),
   ccLinksResults: document.querySelector("#cc-links-results"),
   ccLinksList: document.querySelector("#cc-links-list"),  ccLinksExportButtons: document.querySelectorAll(".cc-export-btn"),
+  ccLinksExportBar: document.querySelector(".cc-links-export-bar"),
   ccLinksStandardMode: document.querySelector("#cc-links-export-standard"),
   ccLinksCompactMode: document.querySelector("#cc-links-export-compact"),
   ccLinksStandardLabel: document.querySelector("#cc-links-export-standard-label"),
@@ -1272,9 +1274,15 @@ function renderCcLinks() {
   el.ccLinksMasterPath.textContent = state.ccLinks.masterFile || "";
   el.ccLinksMasterPath.classList.toggle("hidden", !state.ccLinks.masterFile);
   el.ccLinksMasterHint.textContent = t("ccLinksMasterHint");
+  el.ccLinksAutosave?.closest(".cc-links-autosave-control")?.classList.toggle("hidden", !RELEASE_FEATURES.ccLinksAdvanced);
+  el.ccLinksExportBar?.classList.toggle("hidden", !RELEASE_FEATURES.ccLinksExport);
   if (el.ccLinksAutosave) {
     el.ccLinksAutosave.checked = !!state.ccLinks.autoSave;
-    el.ccLinksAutosave.disabled = !masterWritable || state.ccLinks.isSaving || state.ccLinks.isLoading;
+    el.ccLinksAutosave.disabled =
+      !RELEASE_FEATURES.ccLinksAdvanced ||
+      !masterWritable ||
+      state.ccLinks.isSaving ||
+      state.ccLinks.isLoading;
   }
   if (el.ccLinksAutosaveLabel) el.ccLinksAutosaveLabel.textContent = t("ccLinksAutosave");
   el.ccLinksMatchedLabel.textContent = t("ccLinksMatched");
@@ -1498,7 +1506,7 @@ function renderCcLinksRows() {
       markCcLinksDirty(row);
     });
     urlCell.appendChild(urlInput);
-    if (ccLinksUrlConflict(row)) {
+    if (RELEASE_FEATURES.ccLinksAdvanced && ccLinksUrlConflict(row)) {
       const warning = document.createElement("div");
       warning.className = "cc-link-url-warning";
       const warningText = document.createElement("span");
@@ -1522,30 +1530,32 @@ function renderCcLinksRows() {
 
     const actionCell = document.createElement("div");
 
-    const preview = document.createElement("button");
-    preview.className = "mini-btn";
-    preview.type = "button";
-    preview.innerHTML = '<i class="fa-regular fa-image" aria-hidden="true"></i>';
-    preview.title = t("ccLinksPreview");
-    preview.addEventListener("click", async () => {
-      if (row._previewOpen) {
-        row._previewOpen = false;
-        render();
-        return;
-      }
+    if (RELEASE_FEATURES.ccLinksAdvanced) {
+      const preview = document.createElement("button");
+      preview.className = "mini-btn";
+      preview.type = "button";
+      preview.innerHTML = '<i class="fa-regular fa-image" aria-hidden="true"></i>';
+      preview.title = t("ccLinksPreview");
+      preview.addEventListener("click", async () => {
+        if (row._previewOpen) {
+          row._previewOpen = false;
+          render();
+          return;
+        }
 
-      const sourceItem = state.foundItems.find((candidate) => candidate.id === row.id);
-      if (!sourceItem) return;
-      try {
-        const result = await invoke("get_package_preview", { payload: { item: sourceItem } });
-        row._previewBase64 = result?.thumbBase64 || "";
-        row._previewOpen = true;
-        render();
-      } catch (error) {
-        console.error(error);
-      }
-    });
-    actionCell.appendChild(preview);
+        const sourceItem = state.foundItems.find((candidate) => candidate.id === row.id);
+        if (!sourceItem) return;
+        try {
+          const result = await invoke("get_package_preview", { payload: { item: sourceItem } });
+          row._previewBase64 = result?.thumbBase64 || "";
+          row._previewOpen = true;
+          render();
+        } catch (error) {
+          console.error(error);
+        }
+      });
+      actionCell.appendChild(preview);
+    }
 
     if (!state.ccLinks.autoSave && row._dirty && row.status === "matched" && ccLinksMasterWritable()) {
       const saveRow = document.createElement("button");
@@ -1754,7 +1764,7 @@ function parentFolder(path) {
 }
 
 async function exportCcLinks(format) {
-  if (!state.ccLinks.rows.length) return;
+  if (!RELEASE_FEATURES.ccLinksExport || !state.ccLinks.rows.length) return;
   const info = ccLinksFormatInfo(format);
   if (!info) return;
 
@@ -2307,6 +2317,8 @@ function restoreAnalysisSession(owner) {
 
 function setMainTab(tab) {
   if (state.isVerifying || state.isZipping) return;
+  if (tab === "library" && !RELEASE_FEATURES.library) return;
+  if (tab === "save" && !RELEASE_FEATURES.saveGame) return;
   if (tab !== state.mainTab) {
     storeAnalysisSession(state.analysisOwner);
     state.mainTab = tab;
