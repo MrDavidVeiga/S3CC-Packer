@@ -43,6 +43,7 @@ const I18N = {
     refresh: "Refresh",
     analyzeCcs: "Analyze CCs",
     librarySearch: "Search Library",
+    saveSearch: "Search Save Games",
     saveGames: "Save Games",
     world: "World",
     gender: "Gender",
@@ -192,6 +193,7 @@ const I18N = {
     refresh: "Actualizar",
     analyzeCcs: "Analizar CCs",
     librarySearch: "Buscar en la biblioteca",
+    saveSearch: "Buscar partidas guardadas",
     saveGames: "Partidas guardadas",
     world: "Mundo",
     gender: "Género",
@@ -341,6 +343,7 @@ const I18N = {
     refresh: "Atualizar",
     analyzeCcs: "Analisar CCs",
     librarySearch: "Buscar na biblioteca",
+    saveSearch: "Pesquisar Save Games",
     saveGames: "Save Games",
     world: "Mundo",
     gender: "Gênero",
@@ -538,6 +541,8 @@ const state = {
     loading: false,
   },
   analysisOwner: "standard",
+  libraryResultsModalOpen: false,
+  saveResultsModalOpen: false,
   analysisSessions: {
     standard: null,
     library: null,
@@ -658,6 +663,11 @@ const el = {
   emptyState: document.querySelector("#empty-state"),
   progressState: document.querySelector("#progress-state"),
   resultsState: document.querySelector("#results-state"),
+  standardResultsHost: document.querySelector(".right-panel"),
+  analysisResultsOverlay: document.querySelector("#analysis-results-overlay"),
+  analysisResultsModal: document.querySelector("#analysis-results-modal"),
+  analysisResultsBody: document.querySelector("#analysis-results-body"),
+  analysisResultsClose: document.querySelector("#analysis-results-close"),
   progressTitle: document.querySelector("#progress-title"),
   progressMessage: document.querySelector("#progress-message"),
   progressBar: document.querySelector("#progress-bar"),
@@ -688,8 +698,11 @@ const el = {
   libraryAnalyzeBtn: document.querySelector("#library-analyze-btn"),
   saveListTitle: document.querySelector("#save-list-title"),
   saveRefreshBtn: document.querySelector("#save-refresh-btn"),
+  saveSearch: document.querySelector("#save-search"),
   saveList: document.querySelector("#save-list"),
   saveDetail: document.querySelector("#save-detail"),
+  savePreviewThumb: document.querySelector("#save-preview-thumb"),
+  savePreviewKind: document.querySelector("#save-preview-kind"),
   saveDetailName: document.querySelector("#save-detail-name"),
   saveDetailFile: document.querySelector("#save-detail-file"),
   saveDetailMeta: document.querySelector("#save-detail-meta"),
@@ -871,6 +884,42 @@ function setLang(lang) {
   state.isLangMenuOpen = false;
   render();
   if (refreshLibrary) void scanLibrary();
+}
+
+function syncAnalysisResultsModal() {
+  const ownerIsOpen =
+    (state.analysisOwner === "library" && state.libraryResultsModalOpen) ||
+    (state.analysisOwner === "save" && state.saveResultsModalOpen);
+  const shouldOpen =
+    ownerIsOpen &&
+    state.currentPage === "packer" &&
+    state.mainTab === state.analysisOwner;
+
+  if (shouldOpen) {
+    if (el.progressState?.parentElement !== el.analysisResultsBody) {
+      el.analysisResultsBody?.appendChild(el.progressState);
+    }
+    if (el.resultsState?.parentElement !== el.analysisResultsBody) {
+      el.analysisResultsBody?.appendChild(el.resultsState);
+    }
+  } else if (el.standardResultsHost) {
+    if (el.progressState?.parentElement !== el.standardResultsHost) {
+      el.standardResultsHost.appendChild(el.progressState);
+    }
+    if (el.resultsState?.parentElement !== el.standardResultsHost) {
+      el.standardResultsHost.appendChild(el.resultsState);
+    }
+  }
+
+  el.analysisResultsOverlay?.classList.toggle("hidden", !shouldOpen);
+  el.analysisResultsOverlay?.setAttribute("aria-hidden", String(!shouldOpen));
+}
+
+function closeAnalysisResultsModal() {
+  if (state.analysisOwner === "library") state.libraryResultsModalOpen = false;
+  if (state.analysisOwner === "save") state.saveResultsModalOpen = false;
+  closeMenus();
+  render();
 }
 
 function render() {
@@ -2405,115 +2454,95 @@ function renderLibrary() {
   el.libraryAnalyzeBtn.classList.remove("hidden");
 }
 
+function currentSaveItems() {
+  const q = state.saves.search.trim().toLowerCase();
+  return state.saves.items.filter((item) => {
+    if (!q) return true;
+    const fileName = item.path.split(/[\\/]/).pop() || item.path;
+    return `${item.name} ${fileName} ${item.worldName || ""} ${item.householdName || ""}`
+      .toLowerCase()
+      .includes(q);
+  });
+}
+
 function renderSaves() {
   if (!el.saveList) return;
   if (el.saveListTitle) el.saveListTitle.textContent = t("saveGames");
   el.saveRefreshBtn.textContent = t("refresh");
+  if (el.saveSearch) {
+    el.saveSearch.placeholder = t("saveSearch");
+    if (document.activeElement !== el.saveSearch) el.saveSearch.value = state.saves.search;
+  }
+
   el.saveList.innerHTML = "";
-  if (!state.saves.items.length) {
+  const items = currentSaveItems();
+  if (!items.length) {
     const empty = document.createElement("div");
     empty.className = "library-empty";
     empty.textContent = state.saves.loading ? t("scanning") : t("noSaves");
     el.saveList.appendChild(empty);
   }
-  for (const item of state.saves.items) {
+
+  for (const item of items) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "save-game-row" + (item.id === state.saves.selectedId ? " active" : "");
+    button.className = "library-thumb-card" + (item.id === state.saves.selectedId ? " active" : "");
+    button.title = item.path;
     const image = item.thumbnailBase64
       ? `<img src="data:image/png;base64,${item.thumbnailBase64}" alt="" />`
       : `<img src="${noPreviewImage}" alt="" />`;
-    button.innerHTML = `${image}<span><b></b><small></small></span>`;
+    button.innerHTML = `${image}<b></b><small></small>`;
     button.querySelector("b").textContent = item.name;
     button.querySelector("small").textContent = item.path.split(/[\\/]/).pop() || item.path;
-    button.addEventListener("click", () => { state.saves.selectedId = item.id; render(); });
+    button.addEventListener("click", () => {
+      state.saves.selectedId = item.id;
+      render();
+    });
     el.saveList.appendChild(button);
   }
+
   const item = state.saves.items.find((candidate) => candidate.id === state.saves.selectedId);
   el.saveDetail.classList.toggle("hidden", !item);
   if (!item) return;
+
+  if (el.savePreviewThumb) {
+    el.savePreviewThumb.src = item.thumbnailBase64
+      ? `data:image/png;base64,${item.thumbnailBase64}`
+      : noPreviewImage;
+  }
+  if (el.savePreviewKind) el.savePreviewKind.textContent = t("modeSave");
   el.saveDetailName.textContent = item.name;
   el.saveDetailFile.textContent = item.path.split(/[\\/]/).pop() || item.path;
   el.saveDetailMeta.innerHTML = "";
+
   const meta = [];
   if (item.worldName) meta.push([t("world"), item.worldName]);
   if (item.householdName) meta.push([t("householdName"), item.householdName]);
-  if (item.modifiedAt) meta.push([t("modified"), formatTimestamp(item.modifiedAt)]);
+  if (item.modifiedAt) meta.push([t("date"), formatTimestamp(item.modifiedAt)]);
   for (const [label, value] of meta) {
     const dt = document.createElement("dt"); dt.textContent = label;
     const dd = document.createElement("dd"); dd.textContent = value;
     el.saveDetailMeta.append(dt, dd);
   }
+
   el.saveAnalyzeBtn.textContent = t("analyzeCcs");
 }
 
 function renderAuxResults() {
-  if (!el.auxResults) return;
-  const host = state.analysisOwner === "library"
-    ? el.libraryPage?.querySelector(".library-card")
-    : state.analysisOwner === "save"
-      ? el.saveDetail
-      : null;
-  if (host && el.auxResults.parentElement !== host) {
-    host.appendChild(el.auxResults);
-  }
-  const show = state.analysisOwner !== "standard" && (state.isVerifying || state.foundItems.length || state.verifyStats);
-  el.auxResults.classList.toggle("hidden", !show);
-  if (!show) return;
-  el.auxResultsTitle.textContent = state.isVerifying ? t("scanning") : t("verified");
-  el.auxSearch.placeholder = t("searchPlaceholder");
-  if (document.activeElement !== el.auxSearch) el.auxSearch.value = state.search;
-  const filters = availableContentFilters(state.foundItems);
-  el.auxFilter.innerHTML = "";
-  for (const filter of filters) {
-    const option = document.createElement("option");
-    option.value = filter;
-    option.textContent = filterLabel(filter);
-    option.selected = state.activeContentFilter === filter;
-    el.auxFilter.appendChild(option);
-  }
-  el.auxList.innerHTML = "";
-  for (const item of getVisibleFoundItems()) {
-    const row = document.createElement("div");
-    row.className = "package-row" + (state.previewItem?.id === item.id ? " active" : "");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = state.selectedItems.includes(item.id);
-    checkbox.addEventListener("click", (event) => handleSelectionClick(item.id, event));
-    const button = document.createElement("button");
-    button.className = "package-main";
-    button.innerHTML = '<div class="package-name"></div><div class="package-meta"></div>';
-    button.querySelector(".package-name").textContent = item.name;
-    const category = primaryContentCategory(item);
-    button.querySelector(".package-meta").textContent = [category ? filterLabel(category) : "", item.sourceType || ""].filter(Boolean).join(" · ");
-    button.addEventListener("click", () => loadPreview(item));
-    row.append(checkbox, button);
-    el.auxList.appendChild(row);
-  }
-  if (state.previewItem?.thumbBase64) el.auxPreviewThumb.src = `data:image/png;base64,${state.previewItem.thumbBase64}`;
-  else el.auxPreviewThumb.src = noPreviewImage;
-  el.auxPreviewThumb.classList.remove("hidden");
-  el.auxPreviewName.textContent = state.previewItem?.name || "";
-  const source = state.foundItems.find((item) => item.id === state.previewItem?.id);
-  el.auxPreviewMeta.textContent = source ? `${source.sourceType || ""}\n${source.containerPath || source.path || ""}` : "";
-  el.auxExportBtn.innerHTML = `<img src="${exportIcon}" alt="" class="btn-icon" /><span>${t("export")}</span>`;
-  el.auxZipBtn.innerHTML = `<img src="${zipIcon}" alt="" class="btn-icon" /><span>${t("zip")}</span>`;
-  el.auxCcLinksBtn.innerHTML = `<img src="${linkIcon}" alt="" class="btn-icon" /><span>${t("ccLinks")}</span>`;
-  const disabled = state.isVerifying || !state.selectedItems.length;
-  el.auxExportBtn.disabled = disabled;
-  el.auxZipBtn.disabled = disabled;
-  el.auxCcLinksBtn.disabled = disabled;
+  el.auxResults?.classList.add("hidden");
 }
 
 async function analyzeLibrarySelection() {
   const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
   if (!item) return;
+  state.libraryResultsModalOpen = true;
   await verify({ inputFile: item.path, autoSources: true, organizeByUsage: false, owner: "library" });
 }
 
 async function analyzeSaveSelection() {
   const item = state.saves.items.find((candidate) => candidate.id === state.saves.selectedId);
   if (!item) return;
+  state.saveResultsModalOpen = true;
   await verify({ inputFile: item.path, autoSources: true, organizeByUsage: true, owner: "save" });
 }
 
@@ -2681,13 +2710,32 @@ function setupEvents() {
   });
   el.libraryRefreshBtn?.addEventListener("click", scanLibrary);
   el.libraryAnalyzeBtn?.addEventListener("click", analyzeLibrarySelection);
+  el.analysisResultsClose?.addEventListener("click", closeAnalysisResultsModal);
+  el.analysisResultsOverlay?.addEventListener("click", (event) => {
+    if (event.target === el.analysisResultsOverlay) closeAnalysisResultsModal();
+  });
   el.saveRefreshBtn?.addEventListener("click", scanSaveGames);
+  el.saveSearch?.addEventListener("input", (event) => {
+    state.saves.search = event.currentTarget.value;
+    const visible = currentSaveItems();
+    if (!visible.some((item) => item.id === state.saves.selectedId)) {
+      state.saves.selectedId = visible[0]?.id || "";
+    }
+    renderSaves();
+  });
   el.saveAnalyzeBtn?.addEventListener("click", analyzeSaveSelection);
   el.auxSearch?.addEventListener("input", (event) => { state.search = event.currentTarget.value; render(); });
   el.auxFilter?.addEventListener("change", (event) => { state.activeContentFilter = event.currentTarget.value; render(); });
   el.auxExportBtn?.addEventListener("click", exportSelected);
   el.auxZipBtn?.addEventListener("click", zipSelected);
   el.auxCcLinksBtn?.addEventListener("click", openCcLinksPage);
+
+  document.addEventListener("keydown", (event) => {
+    const analysisModalOpen =
+      (state.analysisOwner === "library" && state.libraryResultsModalOpen) ||
+      (state.analysisOwner === "save" && state.saveResultsModalOpen);
+    if (event.key === "Escape" && analysisModalOpen) closeAnalysisResultsModal();
+  });
 
   bindDragAndDrop();
 }
