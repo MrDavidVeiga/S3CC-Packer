@@ -730,10 +730,13 @@ const el = {
   ccLinksEmpty: document.querySelector("#cc-links-empty"),
   ccLinksLoading: document.querySelector("#cc-links-loading"),
   ccLinksResults: document.querySelector("#cc-links-results"),
-  ccLinksList: document.querySelector("#cc-links-list"),
-  ccLinksDestinationBtn: document.querySelector("#cc-links-destination-btn"),
-  ccLinksDestinationPath: document.querySelector("#cc-links-destination-path"),
-  ccLinksExportButtons: document.querySelectorAll(".cc-export-btn"),
+  ccLinksList: document.querySelector("#cc-links-list"),  ccLinksExportButtons: document.querySelectorAll(".cc-export-btn"),
+  ccLinksStandardMode: document.querySelector("#cc-links-export-standard"),
+  ccLinksCompactMode: document.querySelector("#cc-links-export-compact"),
+  ccLinksStandardLabel: document.querySelector("#cc-links-export-standard-label"),
+  ccLinksCompactLabel: document.querySelector("#cc-links-export-compact-label"),
+  ccLinksExportHelp: document.querySelector("#cc-links-export-help"),
+  ccLinksExportSummary: document.querySelector("#cc-links-export-summary"),
 };
 
 function t(key) {
@@ -1231,13 +1234,13 @@ function renderCcLinks() {
   el.ccLinksItemHeader.textContent = t("ccLinksItem");
   el.ccLinksUrlHeader.textContent = t("ccLinksUrl");
   el.ccLinksUsedHeader.textContent = t("ccLinksUsedBy");
-  el.ccLinksDestinationBtn.textContent = t("ccLinksDestination");
-  el.ccLinksDestinationPath.textContent = state.destinationFolder || "";
-  el.ccLinksDestinationPath.classList.toggle("hidden", !state.destinationFolder);
 
   if (el.ccLinksStandardLabel) el.ccLinksStandardLabel.textContent = t("ccLinksExportStandard");
   if (el.ccLinksCompactLabel) el.ccLinksCompactLabel.textContent = t("ccLinksExportCompact");
-  if (el.ccLinksExportHelp) el.ccLinksExportHelp.title = t("ccLinksExportHelp");
+  if (el.ccLinksExportHelp) {
+    el.ccLinksExportHelp.title = t("ccLinksExportHelp");
+    el.ccLinksExportHelp.dataset.tooltip = t("ccLinksExportHelp");
+  }
   if (el.ccLinksStandardMode) el.ccLinksStandardMode.checked = state.ccLinks.exportMode !== "compact";
   if (el.ccLinksCompactMode) el.ccLinksCompactMode.checked = state.ccLinks.exportMode === "compact";
   const exportHealth = summarizeCcLinksRows(state.ccLinks.rows, state.ccLinks.exportMode);
