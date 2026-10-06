@@ -1531,3 +1531,36 @@ body {
   min-height: 0;
   font-size: 0.68rem;
 }
+
+
+.cc-links-autosave-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: .75rem;
+  white-space: nowrap;
+}
+
+.cc-links-autosave-control input {
+  margin: 0;
+}
+
+.cc-link-inline-preview {
+  width: 100%;
+  margin: 7px 0 2px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.cc-link-inline-preview img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.11);
+  background: rgba(0,0,0,.18);
+}
