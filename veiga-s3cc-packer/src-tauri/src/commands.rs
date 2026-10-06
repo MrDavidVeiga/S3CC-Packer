@@ -9510,6 +9510,160 @@ mod tests {
     }
 
     #[test]
+    fn merged_casp_clone_keeps_direct_dependencies_only() {
+        let temp = temporary_test_dir("merged_casp_dependencies");
+        let source = temp.join("merged.package");
+
+        let casp_instance = 0x100u64;
+        let dependency_instance = 0x200u64;
+        let unrelated_instance = 0x300u64;
+        let mut casp_data = vec![0u8; 9];
+        casp_data[4..8].copy_from_slice(&0i32.to_le_bytes());
+        casp_data[8] = 1;
+        casp_data.extend_from_slice(&dependency_instance.to_le_bytes());
+        casp_data.extend_from_slice(&0u32.to_le_bytes());
+        casp_data.extend_from_slice(&TYPE_BBLN.to_le_bytes());
+
+        write_test_package(
+            &source,
+            &[
+                (TYPE_CASP, casp_instance, casp_data.as_slice()),
+                (TYPE_BBLN, dependency_instance, b""),
+                (TYPE_BBLN, unrelated_instance, b""),
+            ],
+        );
+
+        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let selected = HashSet::from([format!(
+            "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
+        )]);
+        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+
+        assert!(closure.contains(&format!(
+            "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
+        )));
+        assert!(closure.contains(&format!(
+            "0x{TYPE_BBLN:08X}-0x00000000-0x{dependency_instance:016X}"
+        )));
+        assert!(!closure.contains(&format!(
+            "0x{TYPE_BBLN:08X}-0x00000000-0x{unrelated_instance:016X}"
+        )));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn merged_face_clone_keeps_bgeo_and_fbln_dependencies() {
+        let temp = temporary_test_dir("merged_face_dependencies");
+        let source = temp.join("merged.package");
+
+        let face_instance = 0x110u64;
+        let bgeo_instance = 0x220u64;
+        let fbln_instance = 0x330u64;
+        let unrelated_instance = 0x440u64;
+        let face_data = format!(
+            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X} \
+             0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
+        );
+
+        write_test_package(
+            &source,
+            &[
+                (TYPE_FACE, face_instance, face_data.as_bytes()),
+                (TYPE_BGEO, bgeo_instance, b""),
+                (TYPE_FBLN, fbln_instance, b""),
+                (TYPE_BGEO, unrelated_instance, b""),
+            ],
+        );
+
+        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let selected = HashSet::from([format!(
+            "0x{TYPE_FACE:08X}-0x00000000-0x{face_instance:016X}"
+        )]);
+        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+
+        assert!(closure.contains(&format!(
+            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X}"
+        )));
+        assert!(closure.contains(&format!(
+            "0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
+        )));
+        assert!(!closure.contains(&format!(
+            "0x{TYPE_BGEO:08X}-0x00000000-0x{unrelated_instance:016X}"
+        )));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn merged_object_clone_follows_objk_vpxy_model_geometry_and_texture_chain() {
+        let temp = temporary_test_dir("merged_object_dependencies");
+        let source = temp.join("merged.package");
+
+        let object_instance = 0x120u64;
+        let vpxy_instance = 0x230u64;
+        let modl_instance = 0x340u64;
+        let mlod_instance = 0x450u64;
+        let geom_instance = 0x560u64;
+        let txtc_instance = 0x670u64;
+        let unrelated_instance = 0x780u64;
+
+        let objk_data = format!(
+            "0x{TYPE_VPXY:08X}-0x00000000-0x{vpxy_instance:016X}"
+        );
+        let vpxy_data = format!(
+            "0x{TYPE_MODL:08X}-0x00000000-0x{modl_instance:016X}"
+        );
+        let modl_data = format!(
+            "0x{TYPE_MLOD:08X}-0x00000000-0x{mlod_instance:016X} \
+             0x{TYPE_GEOM:08X}-0x00000000-0x{geom_instance:016X} \
+             0x{TYPE_TXTC:08X}-0x00000000-0x{txtc_instance:016X}"
+        );
+
+        write_test_package(
+            &source,
+            &[
+                (TYPE_OBJD, object_instance, b""),
+                (TYPE_OBJK, object_instance, objk_data.as_bytes()),
+                (TYPE_VPXY, vpxy_instance, vpxy_data.as_bytes()),
+                (TYPE_MODL, modl_instance, modl_data.as_bytes()),
+                (TYPE_MLOD, mlod_instance, b""),
+                (TYPE_GEOM, geom_instance, b""),
+                (TYPE_TXTC, txtc_instance, b""),
+                (TYPE_GEOM, unrelated_instance, b""),
+            ],
+        );
+
+        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let selected = HashSet::from([format!(
+            "0x{TYPE_OBJD:08X}-0x00000000-0x{object_instance:016X}"
+        )]);
+        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+
+        for (resource_type, instance) in [
+            (TYPE_OBJD, object_instance),
+            (TYPE_OBJK, object_instance),
+            (TYPE_VPXY, vpxy_instance),
+            (TYPE_MODL, modl_instance),
+            (TYPE_MLOD, mlod_instance),
+            (TYPE_GEOM, geom_instance),
+            (TYPE_TXTC, txtc_instance),
+        ] {
+            assert!(
+                closure.contains(&format!(
+                    "0x{resource_type:08X}-0x00000000-0x{instance:016X}"
+                )),
+                "missing dependency type 0x{resource_type:08X}, instance 0x{instance:016X}"
+            );
+        }
+        assert!(!closure.contains(&format!(
+            "0x{TYPE_GEOM:08X}-0x00000000-0x{unrelated_instance:016X}"
+        )));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn merged_mods_container_becomes_one_selected_clone() {
         let temp = temporary_test_dir("merged_mods");
         let source = temp.join("merged.package");
