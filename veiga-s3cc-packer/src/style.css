@@ -1564,3 +1564,119 @@ body {
   border: 1px solid rgba(255,255,255,.11);
   background: rgba(0,0,0,.18);
 }
+
+
+.cc-links-export-bar {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.cc-links-export-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.cc-links-export-actions .secondary-btn {
+  min-width: 66px;
+}
+
+.cc-links-export-options {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cc-links-export-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: .82rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cc-links-export-mode input {
+  accent-color: var(--green);
+}
+
+.cc-links-export-help {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: 50%;
+  background: rgba(255,255,255,.06);
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 900;
+  cursor: help;
+  outline: none;
+}
+
+.cc-links-export-help::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 40;
+  width: min(360px, 72vw);
+  padding: 10px 12px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 10px;
+  background: #111611;
+  box-shadow: 0 12px 30px rgba(0,0,0,.4);
+  color: var(--text);
+  font-size: .76rem;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity .16s ease, transform .16s ease, visibility .16s ease;
+}
+
+.cc-links-export-help:hover::after,
+.cc-links-export-help:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.cc-links-export-summary {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.4;
+  padding-top: 2px;
+}
+
+@media (max-width: 1100px) {
+  .cc-links-export-bar {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .cc-links-export-options {
+    justify-content: flex-start;
+  }
+  .cc-links-export-actions {
+    justify-content: stretch;
+  }
+  .cc-links-export-actions .secondary-btn {
+    flex: 1 1 30%;
+  }
+}
