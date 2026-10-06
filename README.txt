@@ -1,14 +1,17 @@
 What's new in v3.2.0
 
-- Standard, Library and Save Game modes are available in the current application.
-- The verifier works with supported .sim, .package, .sims3pack and The Sims 3 save-game inputs.
-- Save Game mode records usage context for Sims, household objects, residential/community lots, worlds and unresolved references.
-- Results support content filters, file name / Instance ID / TGI search, multiple selection, Shift + click and Select All / Select None over the visible result set.
-- Source scanning supports Mods/Packages together with configured Downloads, DCBackup and DCCache sources, including duplicate suppression across discovered content.
-- Export logic can preserve or rebuild selected logical content from merged/package containers and recognizes Veiga Merge Manifest data when available.
-- CC Links supports writable CSV/XLSX master catalogs, read-only XLS/XLSB/ODS catalogs, localized Creator / Converter aliases, editable Type metadata and multiple export formats.
-- CC Links includes Compact export, localized HTML, Tumblr Handle support and versioned Missing CC Links output.
-- The interface is available in English, Portuguese and Spanish with themed dialogs and responsive layouts.
+- Standard, Library, Save Game and CC Links are consolidated in the current application.
+- Library reads supported SavedSims/Library content with thumbnails, structured Sim/Lot metadata, localized Store names, search and CC analysis.
+- Save Game browsing includes search, thumbnails, world/household information and verified CC analysis with usage context.
+- CC previews can fall back to The Sims 3 thumbnail cache packages when no usable embedded preview is available.
+- Library Copy/ZIP exports can include the original .sim or Library .package together with the detected Packages tree.
+- Verification supports content filters, file name / Instance ID / TGI search, multiple selection, Shift + click and visible-set Select All / Select None.
+- Source scanning supports Mods/Packages together with configured Downloads, DCBackup and DCCache sources, including duplicate suppression.
+- Merged extraction supports CASP, FACE/sliders, objects, SkinTone/TONE, custom Patterns and supported Veiga Merge Manifest metadata.
+- CC Links supports localized Creator / Converter aliases, editable Type metadata, Creator ↔ Tumblr Handle suggestions, inline previews, shared-URL warnings/collabs and automatic or per-row saving.
+- CC Links includes Standard and Compact export modes, Save As, export-health summaries, structured Missing CC Links reports and responsive localized HTML.
+- Windows builds are configured to use Veiga's S3CC Packer.exe.
+- The interface is available in English, Portuguese and Spanish.
 
 What this tool does
 
@@ -31,7 +34,7 @@ Save Game mode reads a recognized save-game folder and associates discovered CC 
 - World
 - Unresolved
 
-The optional Organize by Usage setting is available only in Save Game mode and places exported results into usage-based output folders.
+Save Game analysis keeps usage context and places organized exports into usage-based output folders.
 
 CC Links
 
