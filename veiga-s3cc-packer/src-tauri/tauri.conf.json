@@ -1,7 +1,7 @@
 {
   "$schema": "../src-tauri/gen/schemas/desktop-schema.json",
   "productName": "Veiga´s S3CC Packer",
-  "version": "3.0.1",
+  "version": "3.2.0",
   "identifier": "com.VeigaSims.s3ccpacker",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -35,9 +35,9 @@
     "active": true,
     "targets": "all",
     "icon": [
-  "icons/icon.png",
-  "icons/icon.ico",
-  "icons/icon.icns"
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
     ]
   }
 }
