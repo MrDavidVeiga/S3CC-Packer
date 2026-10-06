@@ -965,7 +965,7 @@ function render() {
   el.progressTitle.textContent = state.isZipping ? t("zip") : t("verify");
   el.progressMessage.textContent = state.isZipping
     ? (state.zipMessage || t("zipPreparing"))
-    : t("scanning");
+    : (state.verifyMessage || t("scanning"));
   el.resultsTitle.textContent = t("verified");
   el.previewTitle.textContent = t("preview");
   el.previewEmpty.textContent = t("previewEmpty");
