@@ -118,6 +118,7 @@ pub struct CatalogExportPayload {
 #[serde(rename_all = "camelCase")]
 pub struct CatalogExportResult {
     pub path: String,
+    pub missing_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1586,6 +1587,82 @@ fn write_html(path: &Path, rows: &[CatalogMatchRow], language: &str) -> Result<(
     Ok(())
 }
 
+fn missing_cc_status(row: &CatalogMatchRow) -> Option<&'static str> {
+    if row.status == "missing" {
+        return Some("NOT_IN_MASTER");
+    }
+    if row.status == "possible" {
+        return Some("POSSIBLE_MATCH");
+    }
+    if row.url.trim().is_empty() {
+        return Some("MISSING_URL");
+    }
+    if browser_url(&row.url).is_none() {
+        return Some("INVALID_URL");
+    }
+    if row.metadata.type_name.trim().is_empty() {
+        return Some("MISSING_TYPE");
+    }
+    None
+}
+
+fn missing_cc_rows(rows: &[CatalogMatchRow]) -> Vec<(&CatalogMatchRow, &'static str)> {
+    rows.iter()
+        .filter_map(|row| missing_cc_status(row).map(|status| (row, status)))
+        .collect()
+}
+
+fn missing_cc_value(value: &str) -> String {
+    value.replace('\r', " ").replace('\n', " ").trim().to_string()
+}
+
+fn write_missing_cc_links(
+    path: &Path,
+    rows: &[CatalogMatchRow],
+    language: &str,
+    export_mode: &str,
+    input_name: &str,
+) -> Result<usize, String> {
+    let missing = missing_cc_rows(rows);
+    if missing.is_empty() {
+        return Ok(0);
+    }
+
+    let generated_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+
+    let mut file = File::create(path).map_err(|error| error.to_string())?;
+    writeln!(file, "VEIGAS_S3CC_MISSING_LINKS").map_err(|error| error.to_string())?;
+    writeln!(file, "SCHEMA=1").map_err(|error| error.to_string())?;
+    writeln!(file, "SOURCE=Veiga's S3CC Packer").map_err(|error| error.to_string())?;
+    writeln!(file, "LANGUAGE={}", missing_cc_value(language)).map_err(|error| error.to_string())?;
+    writeln!(file, "EXPORT_MODE={}", missing_cc_value(export_mode)).map_err(|error| error.to_string())?;
+    writeln!(file, "INPUT_NAME={}", missing_cc_value(input_name)).map_err(|error| error.to_string())?;
+    writeln!(file, "GENERATED_AT={generated_at}").map_err(|error| error.to_string())?;
+    writeln!(file, "TOTAL={}", missing.len()).map_err(|error| error.to_string())?;
+
+    for (row, status) in &missing {
+        writeln!(file).map_err(|error| error.to_string())?;
+        writeln!(file, "[ITEM]").map_err(|error| error.to_string())?;
+        writeln!(file, "STATUS={status}").map_err(|error| error.to_string())?;
+        writeln!(file, "FILE_NAME={}", missing_cc_value(
+            if row.catalog_file_name.trim().is_empty() { &row.output_file_name } else { &row.catalog_file_name }
+        )).map_err(|error| error.to_string())?;
+        writeln!(file, "DETECTED_NAME={}", missing_cc_value(&row.detected_name)).map_err(|error| error.to_string())?;
+        writeln!(file, "CREATOR_CONVERTER={}", missing_cc_value(&row.creator)).map_err(|error| error.to_string())?;
+        writeln!(file, "TYPE={}", missing_cc_value(&row.metadata.type_name)).map_err(|error| error.to_string())?;
+        writeln!(file, "URL={}", missing_cc_value(&row.url)).map_err(|error| error.to_string())?;
+        writeln!(file, "USED_BY={}", missing_cc_value(&row.used_by.join("; "))).map_err(|error| error.to_string())?;
+        writeln!(file, "CATALOG_ROW={}", row.catalog_row.map(|value| value.to_string()).unwrap_or_default()).map_err(|error| error.to_string())?;
+        writeln!(file, "RESOURCE_TYPE={}", missing_cc_value(&row.metadata.resource_type)).map_err(|error| error.to_string())?;
+        writeln!(file, "INSTANCE={}", missing_cc_value(&row.metadata.instance)).map_err(|error| error.to_string())?;
+        writeln!(file, "TGI={}", missing_cc_value(&row.metadata.tgi)).map_err(|error| error.to_string())?;
+    }
+    Ok(missing.len())
+}
+
 #[tauri::command]
 pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExportResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1624,8 +1701,23 @@ pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExp
             _ => unreachable!(),
         }
 
+        let missing_path = PathBuf::from(&payload.destination_folder)
+            .join(format!("{base} - Missing CC Links.txt"));
+        let export_mode = if format.contains("compact") { "COMPACT" } else { "STANDARD" };
+        let missing_count = write_missing_cc_links(
+            &missing_path,
+            &payload.rows,
+            &payload.language,
+            export_mode,
+            &base,
+        )?;
+        if missing_count == 0 && missing_path.exists() {
+            let _ = std::fs::remove_file(&missing_path);
+        }
+
         Ok(CatalogExportResult {
             path: path.display().to_string(),
+            missing_path: (missing_count > 0).then(|| missing_path.display().to_string()),
         })
     })
     .await
