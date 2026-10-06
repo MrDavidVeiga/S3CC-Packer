@@ -1065,6 +1065,7 @@ function render() {
   renderSaves();
   renderAuxResults();
   renderCcLinks();
+  syncAnalysisResultsModal();
 }
 
 function setPathLabel(node, value) {
@@ -2518,7 +2519,7 @@ function renderSaves() {
   const meta = [];
   if (item.worldName) meta.push([t("world"), item.worldName]);
   if (item.householdName) meta.push([t("householdName"), item.householdName]);
-  if (item.modifiedAt) meta.push([t("date"), formatTimestamp(item.modifiedAt)]);
+  if (item.modifiedAt) meta.push([t("modified"), formatTimestamp(item.modifiedAt)]);
   for (const [label, value] of meta) {
     const dt = document.createElement("dt"); dt.textContent = label;
     const dd = document.createElement("dd"); dd.textContent = value;
