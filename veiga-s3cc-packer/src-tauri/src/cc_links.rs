@@ -47,6 +47,13 @@ struct CatalogTarget {
     used_by: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCreatorProfile {
+    pub creator: String,
+    pub tumblr_handle: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogCandidate {
@@ -98,6 +105,7 @@ pub struct CatalogMatchResult {
     pub matched: usize,
     pub possible: usize,
     pub missing: usize,
+    pub creator_profiles: Vec<CatalogCreatorProfile>,
 }
 fn default_export_language() -> String {
     "en".to_string()
@@ -689,6 +697,29 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
 pub async fn match_cc_catalog(payload: CatalogMatchPayload) -> Result<CatalogMatchResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let entries = read_catalog(Path::new(&payload.master_file))?;
+        let mut profile_keys = BTreeSet::new();
+        let mut creator_profiles = entries
+            .iter()
+            .filter_map(|entry| {
+                let creator = entry.creator.trim();
+                if creator.is_empty() {
+                    return None;
+                }
+                let handle = entry.tumblr_handle.trim().trim_start_matches('@');
+                let key = format!("{}|{}", creator.to_lowercase(), handle.to_lowercase());
+                profile_keys.insert(key).then(|| CatalogCreatorProfile {
+                    creator: creator.to_string(),
+                    tumblr_handle: handle.to_string(),
+                })
+            })
+            .collect::<Vec<_>>();
+        creator_profiles.sort_by(|a, b| {
+            a.creator
+                .to_lowercase()
+                .cmp(&b.creator.to_lowercase())
+                .then_with(|| a.tumblr_handle.to_lowercase().cmp(&b.tumblr_handle.to_lowercase()))
+        });
+
         let mut rows = catalog_targets(&payload.items)
             .iter()
             .map(|target| match_target(target, &entries))
@@ -715,6 +746,7 @@ pub async fn match_cc_catalog(payload: CatalogMatchPayload) -> Result<CatalogMat
             matched,
             possible,
             missing,
+            creator_profiles,
         })
     })
     .await
