@@ -2,14 +2,14 @@ import "@fortawesome/fontawesome-free/css/all.min.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import noPreviewImage from "./assets/no-preview.png";
 import exportIcon from "./assets/icons/export.png";
 import zipIcon from "./assets/icons/zip.png";
 import clearIcon from "./assets/icons/clear.png";
 import linkIcon from "./assets/icons/link.png";
-import { buildCcLinksExportPayload } from "./cc-links-export.js";
+import { buildCcLinksExportPayload, summarizeCcLinksRows } from "./cc-links-export.js";
 import {
   CONTENT_FILTERS,
   availableContentFilters,
@@ -153,6 +153,16 @@ const I18N = {
     ccLinksSearchGoogle: "Search Google",
     ccLinksNoUrl: "No URL",
     ccLinksMasterEntries: "catalog entries",
+    ccLinksExportStandard: "Standard",
+    ccLinksExportCompact: "Compact",
+    ccLinksExportHelp: "Standard exports full CC information. Compact groups by Type + URL and removes repeated links. Compact requires Type.",
+    ccLinksSaveDialog: "Save CC Links",
+    ccLinksReadyForExport: "CCs with confirmed valid links",
+    ccLinksPendingForExport: "CCs pending",
+    ccLinksExportSuccess: "CC Links exported.",
+    ccLinksExportedValid: "CCs with valid links exported",
+    ccLinksMissingGenerated: "Missing CC Links report",
+    ccLinksNoMissing: "No missing CC Links.",
     ccLinksSharedUrlWarning: "This URL is linked to more than one creator.",
     ccLinksMarkCollab: "Mark as collab",
     ccLinksCollabAllowed: "Shared URL accepted as a collaboration.",
@@ -292,6 +302,16 @@ const I18N = {
     ccLinksSearchGoogle: "Buscar en Google",
     ccLinksNoUrl: "Sin URL",
     ccLinksMasterEntries: "entradas del catálogo",
+    ccLinksExportStandard: "Estándar",
+    ccLinksExportCompact: "Compacto",
+    ccLinksExportHelp: "Estándar exporta la información completa. Compacto agrupa por Tipo + URL y elimina enlaces repetidos. Compacto requiere Tipo.",
+    ccLinksSaveDialog: "Guardar CC Links",
+    ccLinksReadyForExport: "CCs con enlaces válidos confirmados",
+    ccLinksPendingForExport: "CCs pendientes",
+    ccLinksExportSuccess: "CC Links exportados.",
+    ccLinksExportedValid: "CCs con enlaces válidos exportados",
+    ccLinksMissingGenerated: "Informe Missing CC Links",
+    ccLinksNoMissing: "No hay CC Links pendientes.",
     ccLinksSharedUrlWarning: "Esta URL está asociada a más de un creador.",
     ccLinksMarkCollab: "Marcar como collab",
     ccLinksCollabAllowed: "URL compartida aceptada como colaboración.",
@@ -431,6 +451,16 @@ const I18N = {
     ccLinksSearchGoogle: "Pesquisar no Google",
     ccLinksNoUrl: "Sem URL",
     ccLinksMasterEntries: "entradas no catálogo",
+    ccLinksExportStandard: "Padrão",
+    ccLinksExportCompact: "Compacto",
+    ccLinksExportHelp: "Padrão exporta as informações completas dos CCs. Compacto agrupa por Tipo + URL e remove links repetidos. Compacto exige Tipo.",
+    ccLinksSaveDialog: "Salvar CC Links",
+    ccLinksReadyForExport: "CCs com links válidos confirmados",
+    ccLinksPendingForExport: "CCs pendentes",
+    ccLinksExportSuccess: "CC Links exportados.",
+    ccLinksExportedValid: "CCs com links válidos exportados",
+    ccLinksMissingGenerated: "Relatório Missing CC Links",
+    ccLinksNoMissing: "Nenhum CC Link pendente.",
     ccLinksSharedUrlWarning: "Esta URL está associada a mais de um criador.",
     ccLinksMarkCollab: "Marcar como collab",
     ccLinksCollabAllowed: "URL compartilhada aceita como colaboração.",
@@ -487,6 +517,7 @@ const FILTER_LABELS = {
 const STORAGE_KEYS = Object.freeze({
   modsFolder: "veigaS3ccPacker.lastModsFolder",
   exportFolder: "veigaS3ccPacker.lastExportFolder",
+  ccLinksExportFolder: "veigaS3ccPacker.lastCcLinksExportFolder",
 });
 
 const state = {
@@ -559,6 +590,7 @@ const state = {
     creatorProfiles: [],
     allowedSharedUrls: new Set(),
     autoSave: localStorage.getItem("veigaS3ccPacker.ccLinksAutoSave") === "true",
+    exportMode: localStorage.getItem("veigaS3ccPacker.ccLinksExportMode") || "standard",
   },
 };
 
@@ -1203,10 +1235,34 @@ function renderCcLinks() {
   el.ccLinksDestinationPath.textContent = state.destinationFolder || "";
   el.ccLinksDestinationPath.classList.toggle("hidden", !state.destinationFolder);
 
+  if (el.ccLinksStandardLabel) el.ccLinksStandardLabel.textContent = t("ccLinksExportStandard");
+  if (el.ccLinksCompactLabel) el.ccLinksCompactLabel.textContent = t("ccLinksExportCompact");
+  if (el.ccLinksExportHelp) el.ccLinksExportHelp.title = t("ccLinksExportHelp");
+  if (el.ccLinksStandardMode) el.ccLinksStandardMode.checked = state.ccLinks.exportMode !== "compact";
+  if (el.ccLinksCompactMode) el.ccLinksCompactMode.checked = state.ccLinks.exportMode === "compact";
+  const exportHealth = summarizeCcLinksRows(state.ccLinks.rows, state.ccLinks.exportMode);
+  if (el.ccLinksExportSummary) {
+    el.ccLinksExportSummary.textContent =
+      `${t("ccLinksReadyForExport")}: ${exportHealth.ready} · ${t("ccLinksPendingForExport")}: ${exportHealth.pending}`;
+    el.ccLinksExportSummary.classList.toggle("hidden", state.ccLinks.rows.length === 0);
+  }
+
   const counts = ccLinksCounts();
   el.ccLinksMatchedCount.textContent = String(counts.matched);
   el.ccLinksPossibleCount.textContent = String(counts.possible);
   el.ccLinksMissingCount.textContent = String(counts.missing);
+  el.ccLinksStandardMode?.addEventListener("change", (event) => {
+    if (!event.currentTarget.checked) return;
+    state.ccLinks.exportMode = "standard";
+    localStorage.setItem("veigaS3ccPacker.ccLinksExportMode", "standard");
+    render();
+  });
+  el.ccLinksCompactMode?.addEventListener("change", (event) => {
+    if (!event.currentTarget.checked) return;
+    state.ccLinks.exportMode = "compact";
+    localStorage.setItem("veigaS3ccPacker.ccLinksExportMode", "compact");
+    render();
+  });
   el.ccLinksFilterButtons.forEach((button) => {
     button.classList.toggle("active", button.dataset.ccFilter === state.ccLinks.filter);
   });
@@ -1218,7 +1274,7 @@ function renderCcLinks() {
   el.ccLinksEmpty.classList.toggle("hidden", !showEmpty);
   el.ccLinksResults.classList.toggle("hidden", state.ccLinks.isLoading || state.ccLinks.rows.length === 0);
 
-  const canExportLinks = !!state.destinationFolder && state.ccLinks.rows.length > 0 && !state.ccLinks.isLoading;
+  const canExportLinks = state.ccLinks.rows.length > 0 && !state.ccLinks.isLoading;
   el.ccLinksExportButtons.forEach((button) => {
     button.disabled = !canExportLinks;
   });
@@ -1608,21 +1664,84 @@ async function saveCcCatalog(silent = false, onlyRow = null) {
   }
 }
 
+function ccLinksFormatInfo(format) {
+  const map = {
+    xlsx: { extension: "xlsx", label: "XLSX", suffix: "" },
+    csv: { extension: "csv", label: "CSV", suffix: "" },
+    txt: { extension: "txt", label: "Text", suffix: "" },
+    tumblr: { extension: "txt", label: "Tumblr", suffix: " - Tumblr" },
+    mts: { extension: "txt", label: "Mod The Sims", suffix: " - Mod The Sims" },
+    simblr: { extension: "txt", label: "Simblr.cc", suffix: " - Simblr" },
+    blogspot: { extension: "txt", label: "Blogspot", suffix: " - Blogspot" },
+    md: { extension: "md", label: "Markdown", suffix: "" },
+    html: { extension: "html", label: "HTML", suffix: "" },
+  };
+  return map[format] || null;
+}
+
+function ccLinksOutputBaseName() {
+  const raw = String(state.selectedFile || "CC Links").split(/[\\/]/).pop() || "CC Links";
+  const lower = raw.toLowerCase();
+  const base = lower.endsWith(".sims3.backup")
+    ? raw.slice(0, -".sims3.backup".length)
+    : raw.replace(/\.[^.]+$/, "");
+  return (base || "CC Links").replace(/[<>:"/\\|?*]/g, "_");
+}
+
+function joinDialogPath(folder, fileName) {
+  if (!folder) return fileName;
+  const separator = folder.includes("\\") ? "\\" : "/";
+  return `${folder.replace(/[\\/]+$/, "")}${separator}${fileName}`;
+}
+
+function parentFolder(path) {
+  const value = String(path || "");
+  const index = Math.max(value.lastIndexOf("\\"), value.lastIndexOf("/"));
+  return index > 0 ? value.slice(0, index) : "";
+}
+
 async function exportCcLinks(format) {
-  if (!state.destinationFolder || !state.ccLinks.rows.length) return;
+  if (!state.ccLinks.rows.length) return;
+  const info = ccLinksFormatInfo(format);
+  if (!info) return;
+
+  const mode = state.ccLinks.exportMode === "compact" ? "compact" : "standard";
+  const lastFolder = localStorage.getItem(STORAGE_KEYS.ccLinksExportFolder)
+    || state.destinationFolder
+    || "";
+  const modeSuffix = mode === "compact" ? " - Compact" : "";
+  const defaultName = `${ccLinksOutputBaseName()} - CC Links${modeSuffix}${info.suffix}.${info.extension}`;
+  const outputFile = await save({
+    title: t("ccLinksSaveDialog"),
+    defaultPath: joinDialogPath(lastFolder, defaultName),
+    filters: [{ name: info.label, extensions: [info.extension] }],
+  });
+  if (typeof outputFile !== "string" || !outputFile) return;
 
   try {
     const result = await invoke("export_cc_links", {
       payload: buildCcLinksExportPayload({
-        destinationFolder: state.destinationFolder,
+        outputFile,
+        masterFile: state.ccLinks.masterFile,
         inputFile: state.selectedFile,
         format,
+        exportMode: mode,
         rows: state.ccLinks.rows,
         language: state.lang,
       }),
     });
     if (result?.path) {
+      const folder = parentFolder(result.path) || parentFolder(outputFile);
+      if (folder) localStorage.setItem(STORAGE_KEYS.ccLinksExportFolder, folder);
       await revealItemInDir(result.path);
+      const details = [
+        t("ccLinksExportSuccess"),
+        `${t("ccLinksExportedValid")}: ${Number(result.exportedItems || 0)}`,
+        result.missingPath
+          ? `${t("ccLinksMissingGenerated")}: ${Number(result.missingItems || 0)}\n${result.missingPath}`
+          : t("ccLinksNoMissing"),
+      ].filter(Boolean).join("\n");
+      await showSuccess(details);
     }
   } catch (error) {
     console.error(error);
@@ -2507,8 +2626,7 @@ function setupEvents() {
       ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 150);
     }
     render();
-  });
-  el.ccLinksDestinationBtn.addEventListener("click", pickDestinationFolder);
+  });
   el.ccLinksFilterButtons.forEach((button) => {
     button.addEventListener("click", () => {
       state.ccLinks.filter = button.dataset.ccFilter || "matched";
