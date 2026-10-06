@@ -111,12 +111,23 @@ fn default_export_language() -> String {
     "en".to_string()
 }
 
+fn default_export_mode() -> String {
+    "standard".to_string()
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogExportPayload {
+    #[serde(default)]
     pub destination_folder: String,
+    #[serde(default)]
+    pub output_file: String,
+    #[serde(default)]
+    pub master_file: String,
     pub input_file: String,
     pub format: String,
+    #[serde(default = "default_export_mode")]
+    pub export_mode: String,
     #[serde(default = "default_export_language")]
     pub language: String,
     pub rows: Vec<CatalogMatchRow>,
@@ -127,6 +138,8 @@ pub struct CatalogExportPayload {
 pub struct CatalogExportResult {
     pub path: String,
     pub missing_path: Option<String>,
+    pub exported_items: usize,
+    pub missing_items: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1369,6 +1382,92 @@ fn grouped_link_rows(rows: &[CatalogMatchRow]) -> BTreeMap<(String, String), Vec
     groups
 }
 
+fn exportable_rows_for_mode(
+    rows: &[CatalogMatchRow],
+    compact: bool,
+) -> (Vec<CatalogMatchRow>, Vec<CatalogMatchRow>) {
+    let mut valid = Vec::new();
+    let mut missing = Vec::new();
+
+    for row in sorted_export_rows(rows) {
+        let usable = row.status == "matched"
+            && browser_url(&row.url).is_some()
+            && (!compact || !row.metadata.type_name.trim().is_empty());
+        if usable {
+            valid.push(row);
+        } else {
+            missing.push(row);
+        }
+    }
+    (valid, missing)
+}
+
+fn compact_link_rows(rows: &[CatalogMatchRow]) -> Vec<(String, String)> {
+    let mut links: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+    for row in sorted_export_rows(rows) {
+        let content_type = row.metadata.type_name.trim();
+        let Some(url) = browser_url(&row.url) else { continue; };
+        if content_type.is_empty() {
+            continue;
+        }
+        links
+            .entry((content_type.to_lowercase(), url.to_lowercase()))
+            .or_insert((content_type.to_string(), url));
+    }
+    links.into_values().collect()
+}
+
+fn write_compact_csv(path: &Path, links: &[(String, String)]) -> Result<(), String> {
+    let mut writer = WriterBuilder::new()
+        .from_path(path)
+        .map_err(|error| error.to_string())?;
+    writer.write_record(["Type", "URL"]).map_err(|error| error.to_string())?;
+    for (content_type, url) in links {
+        writer.write_record([content_type, url]).map_err(|error| error.to_string())?;
+    }
+    writer.flush().map_err(|error| error.to_string())
+}
+
+fn write_compact_xlsx(path: &Path, links: &[(String, String)]) -> Result<(), String> {
+    let mut workbook = Workbook::new();
+    let worksheet = workbook.add_worksheet();
+    worksheet.write_string(0, 0, "Type").map_err(|e| e.to_string())?;
+    worksheet.write_string(0, 1, "URL").map_err(|e| e.to_string())?;
+    for (index, (content_type, url)) in links.iter().enumerate() {
+        let row = (index + 1) as u32;
+        worksheet.write_string(row, 0, content_type).map_err(|e| e.to_string())?;
+        worksheet.write_string(row, 1, url).map_err(|e| e.to_string())?;
+    }
+    worksheet.set_column_width(0, 28).map_err(|e| e.to_string())?;
+    worksheet.set_column_width(1, 52).map_err(|e| e.to_string())?;
+    workbook.save(path).map_err(|e| e.to_string())
+}
+
+fn write_compact_markdown(path: &Path, links: &[(String, String)]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for (content_type, url) in links {
+        writeln!(file, "- [{content_type}]({url})").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_compact_mts(path: &Path, links: &[(String, String)]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for (content_type, url) in links {
+        writeln!(file, "[url={url}]{content_type}[/url]").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_compact_html_text(path: &Path, links: &[(String, String)]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    for (content_type, url) in links {
+        writeln!(file, "<a href=\"{}\">{}</a><br>", html_escape(url), html_escape(content_type))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn write_compact_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
     let mut groups: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for row in rows {
@@ -1716,7 +1815,7 @@ fn write_html(path: &Path, rows: &[CatalogMatchRow], language: &str) -> Result<(
     Ok(())
 }
 
-fn missing_cc_status(row: &CatalogMatchRow) -> Option<&'static str> {
+fn missing_cc_status(row: &CatalogMatchRow, compact: bool) -> Option<&'static str> {
     if row.status == "missing" {
         return Some("NOT_IN_MASTER");
     }
@@ -1729,15 +1828,18 @@ fn missing_cc_status(row: &CatalogMatchRow) -> Option<&'static str> {
     if browser_url(&row.url).is_none() {
         return Some("INVALID_URL");
     }
-    if row.metadata.type_name.trim().is_empty() {
+    if compact && row.metadata.type_name.trim().is_empty() {
         return Some("MISSING_TYPE");
     }
     None
 }
 
-fn missing_cc_rows(rows: &[CatalogMatchRow]) -> Vec<(&CatalogMatchRow, &'static str)> {
+fn missing_cc_rows(
+    rows: &[CatalogMatchRow],
+    compact: bool,
+) -> Vec<(&CatalogMatchRow, &'static str)> {
     rows.iter()
-        .filter_map(|row| missing_cc_status(row).map(|status| (row, status)))
+        .filter_map(|row| missing_cc_status(row, compact).map(|status| (row, status)))
         .collect()
 }
 
@@ -1752,7 +1854,8 @@ fn write_missing_cc_links(
     export_mode: &str,
     input_name: &str,
 ) -> Result<usize, String> {
-    let missing = missing_cc_rows(rows);
+    let compact = export_mode.trim().eq_ignore_ascii_case("compact");
+    let missing = missing_cc_rows(rows, compact);
     if missing.is_empty() {
         return Ok(0);
     }
@@ -1795,60 +1898,103 @@ fn write_missing_cc_links(
 #[tauri::command]
 pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExportResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if payload.destination_folder.trim().is_empty() {
-            return Err("Destination folder not selected.".to_string());
-        }
-        create_dir_all(&payload.destination_folder).map_err(|e| e.to_string())?;
-
         let format = payload.format.trim().to_ascii_lowercase();
-        let (extension, suffix) = match format.as_str() {
-            "xlsx" => ("xlsx", ""),
-            "csv" => ("csv", ""),
-            "md" => ("md", ""),
-            "txt" => ("txt", ""),
-            "compact" => ("txt", " - Compact"),
-            "tumblr" => ("txt", " - Tumblr"),
-            "mts" => ("txt", " - Mod The Sims"),
-            "simblr" => ("txt", " - Simblr"),
-            "blogspot" => ("txt", " - Blogspot"),
-            "html" => ("html", ""),
+        let extension = match format.as_str() {
+            "xlsx" => "xlsx",
+            "csv" => "csv",
+            "md" => "md",
+            "txt" | "tumblr" | "mts" | "simblr" | "blogspot" | "compact" => "txt",
+            "html" => "html",
             _ => return Err("Unsupported CC Links export format.".to_string()),
         };
-        let base = safe_output_base(&payload.input_file);
-        let path = PathBuf::from(&payload.destination_folder)
-            .join(format!("{base} - CC Links{suffix}.{extension}"));
 
-        match format.as_str() {
-            "xlsx" => write_xlsx(&path, &payload.rows)?,
-            "csv" => write_csv(&path, &payload.rows)?,
-            "md" => write_markdown(&path, &payload.rows)?,
-            "txt" => write_text(&path, &payload.rows)?,
-            "compact" => write_compact_text(&path, &payload.rows)?,
-            "tumblr" => write_tumblr_text(&path, &payload.rows)?,
-            "mts" => write_mts_text(&path, &payload.rows)?,
-            "simblr" => write_simblr_text(&path, &payload.rows)?,
-            "blogspot" => write_blogspot_text(&path, &payload.rows)?,
-            "html" => write_html(&path, &payload.rows, &payload.language)?,
-            _ => unreachable!(),
+        let compact = payload.export_mode.trim().eq_ignore_ascii_case("compact")
+            || format == "compact";
+        let (export_rows, missing_rows) = exportable_rows_for_mode(&payload.rows, compact);
+        let compact_links = compact.then(|| compact_link_rows(&export_rows));
+
+        let mut path = if !payload.output_file.trim().is_empty() {
+            PathBuf::from(payload.output_file.trim())
+        } else {
+            if payload.destination_folder.trim().is_empty() {
+                return Err("Output file or destination folder not selected.".to_string());
+            }
+            create_dir_all(&payload.destination_folder).map_err(|e| e.to_string())?;
+            let base = safe_output_base(&payload.input_file);
+            let suffix = if compact { " - Compact" } else { "" };
+            PathBuf::from(&payload.destination_folder)
+                .join(format!("{base} - CC Links{suffix}.{extension}"))
+        };
+
+        if path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| !value.eq_ignore_ascii_case(extension))
+            .unwrap_or(true)
+        {
+            path.set_extension(extension);
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
         }
 
-        let missing_path = PathBuf::from(&payload.destination_folder)
+        if let Some(links) = compact_links.as_deref() {
+            match format.as_str() {
+                "xlsx" => write_compact_xlsx(&path, links)?,
+                "csv" => write_compact_csv(&path, links)?,
+                "txt" | "compact" => {
+                    let compact_rows = export_rows.clone();
+                    write_compact_text(&path, &compact_rows)?
+                }
+                "tumblr" | "blogspot" => write_compact_html_text(&path, links)?,
+                "mts" => write_compact_mts(&path, links)?,
+                "simblr" | "md" => write_compact_markdown(&path, links)?,
+                "html" => write_html(&path, &export_rows, &payload.language)?,
+                _ => unreachable!(),
+            }
+        } else {
+            match format.as_str() {
+                "xlsx" => write_xlsx(&path, &export_rows)?,
+                "csv" => write_csv(&path, &export_rows)?,
+                "md" => write_markdown(&path, &export_rows)?,
+                "txt" => write_text(&path, &export_rows)?,
+                "tumblr" => write_tumblr_text(&path, &export_rows)?,
+                "mts" => write_mts_text(&path, &export_rows)?,
+                "simblr" => write_simblr_text(&path, &export_rows)?,
+                "blogspot" => write_blogspot_text(&path, &export_rows)?,
+                "html" => write_html(&path, &export_rows, &payload.language)?,
+                "compact" => unreachable!(),
+                _ => unreachable!(),
+            }
+        }
+
+        let base = safe_output_base(&payload.input_file);
+        let report_path = path.parent().unwrap_or_else(|| Path::new("."))
             .join(format!("{base} - Missing CC Links.txt"));
-        let export_mode = if format.contains("compact") { "COMPACT" } else { "STANDARD" };
+        let export_mode = if compact { "COMPACT" } else { "STANDARD" };
         let missing_count = write_missing_cc_links(
-            &missing_path,
+            &report_path,
             &payload.rows,
             &payload.language,
             export_mode,
             &base,
         )?;
-        if missing_count == 0 && missing_path.exists() {
-            let _ = std::fs::remove_file(&missing_path);
-        }
+        let missing_path = if missing_count > 0 {
+            Some(report_path.display().to_string())
+        } else {
+            if report_path.exists() {
+                let _ = std::fs::remove_file(&report_path);
+            }
+            None
+        };
 
         Ok(CatalogExportResult {
             path: path.display().to_string(),
-            missing_path: (missing_count > 0).then(|| missing_path.display().to_string()),
+            missing_path,
+            exported_items: export_rows.len(),
+            missing_items: missing_rows.len(),
         })
     })
     .await
