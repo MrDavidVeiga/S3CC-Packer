@@ -145,6 +145,7 @@ const I18N = {
     ccLinksUrl: "URL",
     ccLinksUsedBy: "Used By",
     ccLinksTumblrHandle: "Tumblr @",
+    ccLinksType: "Type",
     ccLinksEmpty: "Choose a master catalog to match the selected CCs.",
     ccLinksLoading: "Reading the catalog and matching CCs...",
     ccLinksDestination: "Export destination",
@@ -277,6 +278,7 @@ const I18N = {
     ccLinksUrl: "URL",
     ccLinksUsedBy: "Usado por",
     ccLinksTumblrHandle: "Tumblr @",
+    ccLinksType: "Tipo",
     ccLinksEmpty: "Elige un catálogo maestro para relacionar los CC seleccionados.",
     ccLinksLoading: "Leyendo el catálogo y relacionando CC...",
     ccLinksDestination: "Destino de exportación",
@@ -409,6 +411,7 @@ const I18N = {
     ccLinksUrl: "URL",
     ccLinksUsedBy: "Usado por",
     ccLinksTumblrHandle: "Tumblr @",
+    ccLinksType: "Tipo",
     ccLinksEmpty: "Escolha uma planilha-mestra para relacionar os CCs selecionados.",
     ccLinksLoading: "Lendo a planilha e relacionando os CCs...",
     ccLinksDestination: "Destino da exportação",
@@ -1237,6 +1240,16 @@ function renderCcLinksRows() {
       });
       itemCell.appendChild(catalogName);
     }
+
+    const typeInput = document.createElement("input");
+    typeInput.className = "cc-link-input cc-link-type-input";
+    typeInput.value = row.type || "";
+    typeInput.placeholder = t("ccLinksType");
+    typeInput.addEventListener("change", (event) => {
+      row.type = event.currentTarget.value.trim();
+      markCcLinksDirty(row);
+    });
+    itemCell.appendChild(typeInput);
 
     const urlCell = document.createElement("div");
     const urlInput = document.createElement("input");
