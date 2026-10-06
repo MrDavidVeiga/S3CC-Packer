@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="{{HTML_LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{{PAGE_TITLE}}</title>
+<style>
+:root{--bg:#0d0f0d;--panel:#151815;--border:#2a3028;--text:#ebebeb;--muted:#a9afa5;--accent:#7fad2d;--accent2:#9acd3f}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;font-family:Inter,"Segoe UI",Arial,sans-serif;color:var(--text);background:radial-gradient(circle at top left,rgba(127,173,45,.09),transparent 34rem),linear-gradient(180deg,#101310 0%,var(--bg) 38%,#090b09 100%)}
+.shell{width:min(calc(100% - 32px),1080px);margin:auto;padding:64px 0 48px}.hero{margin-bottom:26px}.eyebrow{display:inline-block;padding:7px 11px;border:1px solid rgba(127,173,45,.24);border-radius:999px;background:rgba(127,173,45,.07);color:#cce59c;font-size:.78rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+h1{margin:18px 0 8px;font-size:clamp(2.3rem,7vw,5rem);line-height:.96;letter-spacing:-.05em}.subtitle{margin:0;color:var(--muted);font-size:1.05rem}.toolbar{position:sticky;top:12px;z-index:5;margin:24px 0 18px;padding:10px;border:1px solid rgba(255,255,255,.07);border-radius:15px;background:rgba(21,24,21,.88);backdrop-filter:blur(15px)}
+#search{width:100%;min-height:46px;border:1px solid var(--border);border-radius:11px;background:#101310;color:var(--text);padding:0 14px;outline:none;font:inherit}#search:focus{border-color:rgba(127,173,45,.7);box-shadow:0 0 0 4px rgba(127,173,45,.08)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{display:block;min-height:126px;padding:18px;border:1px solid var(--border);border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.018),transparent),var(--panel);color:inherit;text-decoration:none;transition:.18s ease}.card:hover{transform:translateY(-2px);border-color:rgba(127,173,45,.5);background:linear-gradient(180deg,rgba(127,173,45,.055),transparent),#181c17}.creator{color:#dff1ba;font-weight:800;font-size:.94rem}.items{margin:8px 0 10px;color:var(--text);font-size:.96rem;line-height:1.45}.site{color:var(--muted);font-size:.82rem;word-break:break-all}.missing{margin:0 0 18px;padding:14px 16px;border:1px solid rgba(222,97,17,.28);border-radius:14px;background:rgba(222,97,17,.055)}.missing h2{margin:0 0 8px;font-size:1rem}.missing ul{margin:0;padding-left:20px;color:var(--muted)}
+.empty{display:none;padding:42px 20px;border:1px dashed var(--border);border-radius:16px;color:var(--muted);text-align:center}.footer{margin-top:30px;padding-top:16px;border-top:1px solid rgba(255,255,255,.06);color:#777f74;font-size:.8rem}
+*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.35) transparent}*::-webkit-scrollbar{width:10px;height:10px}*::-webkit-scrollbar-track{background:transparent}*::-webkit-scrollbar-thumb{background:rgba(255,255,255,.28);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
+@media(max-width:760px){.shell{width:min(calc(100% - 22px),1080px);padding-top:42px}.grid{grid-template-columns:1fr}.toolbar{top:8px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<section class="hero"><div class="eyebrow">S3CC Packer</div><h1>{{PAGE_TITLE}}</h1><p class="subtitle">{{PAGE_DESCRIPTION}}</p></section>
+<div class="toolbar"><input id="search" type="search" autocomplete="off" placeholder="{{SEARCH_PLACEHOLDER}}" aria-label="{{SEARCH_PLACEHOLDER}}"></div>
+{{MISSING_BLOCK}}
+<section id="grid" class="grid">{{LINK_CARDS}}</section>
+<div id="empty" class="empty">{{EMPTY_TEXT}}</div>
+<div class="footer">{{FOOTER_TEXT}}</div>
+</main>
+<script>
+(()=>{const q=document.getElementById("search"),cards=[...document.querySelectorAll(".card")],empty=document.getElementById("empty");const norm=v=>String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();function run(){const n=norm(q.value);let shown=0;for(const c of cards){const ok=!n||norm(c.dataset.search).includes(n);c.hidden=!ok;if(ok)shown++}empty.style.display=shown?"none":"block"}q.addEventListener("input",run);run()})();
+</script>
+</body>
+</html>
