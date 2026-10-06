@@ -541,6 +541,8 @@ const state = {
     isSaving: false,
     isDirty: false,
     sourceSignature: "",
+    creatorProfiles: [],
+    allowedSharedUrls: new Set(),
   },
 };
 
@@ -1199,6 +1201,32 @@ function renderCcLinks() {
 
 function renderCcLinksRows() {
   el.ccLinksList.innerHTML = "";
+
+  document.querySelector("#cc-links-creator-suggestions")?.remove();
+  document.querySelector("#cc-links-handle-suggestions")?.remove();
+  const creatorList = document.createElement("datalist");
+  creatorList.id = "cc-links-creator-suggestions";
+  const handleList = document.createElement("datalist");
+  handleList.id = "cc-links-handle-suggestions";
+  const creators = new Set();
+  const handles = new Set();
+  for (const profile of state.ccLinks.creatorProfiles) {
+    const creator = String(profile?.creator || "").trim();
+    const handle = String(profile?.tumblrHandle || "").trim().replace(/^@+/, "");
+    if (creator && !creators.has(creator.toLowerCase())) {
+      creators.add(creator.toLowerCase());
+      const option = document.createElement("option");
+      option.value = creator;
+      creatorList.appendChild(option);
+    }
+    if (handle && !handles.has(handle.toLowerCase())) {
+      handles.add(handle.toLowerCase());
+      const option = document.createElement("option");
+      option.value = `@${handle}`;
+      handleList.appendChild(option);
+    }
+  }
+  document.body.append(creatorList, handleList);
   const rows = state.ccLinks.rows.filter((row) => row.status === state.ccLinks.filter);
 
   if (!rows.length) {
@@ -1218,8 +1246,13 @@ function renderCcLinksRows() {
     creatorInput.className = "cc-link-input";
     creatorInput.value = row.creator || "";
     creatorInput.placeholder = t("ccLinksCreator");
+    creatorInput.setAttribute("list", "cc-links-creator-suggestions");
     creatorInput.addEventListener("change", (event) => {
       row.creator = event.currentTarget.value.trim();
+      const profile = ccLinksCreatorProfileByCreator(row.creator);
+      if (profile?.tumblrHandle && !String(row.tumblrHandle || "").trim()) {
+        row.tumblrHandle = String(profile.tumblrHandle).replace(/^@+/, "");
+      }
       maybeResolveManualCcLink(row);
       markCcLinksDirty(row);
     });
@@ -1229,8 +1262,13 @@ function renderCcLinksRows() {
     tumblrInput.className = "cc-link-input cc-link-handle-input";
     tumblrInput.value = row.tumblrHandle ? `@${String(row.tumblrHandle).replace(/^@+/, "")}` : "";
     tumblrInput.placeholder = t("ccLinksTumblrHandle");
+    tumblrInput.setAttribute("list", "cc-links-handle-suggestions");
     tumblrInput.addEventListener("change", (event) => {
       row.tumblrHandle = event.currentTarget.value.trim().replace(/^@+/, "");
+      const profile = ccLinksCreatorProfileByHandle(row.tumblrHandle);
+      if (profile?.creator && !String(row.creator || "").trim()) {
+        row.creator = profile.creator;
+      }
       markCcLinksDirty(row);
     });
     creatorCell.appendChild(tumblrInput);
@@ -1368,6 +1406,8 @@ async function openCcLinksPage() {
   state.ccLinks.sourceSignature = signature;
   state.ccLinks.rows = [];
   state.ccLinks.masterEntries = 0;
+  state.ccLinks.creatorProfiles = [];
+  state.ccLinks.allowedSharedUrls = new Set();
   state.ccLinks.filter = "matched";
   render();
   if (state.ccLinks.masterFile) {
@@ -1410,6 +1450,7 @@ async function loadCcCatalog() {
     });
     state.ccLinks.rows = result.rows || [];
     state.ccLinks.masterEntries = Number(result.masterEntries || 0);
+    state.ccLinks.creatorProfiles = Array.isArray(result.creatorProfiles) ? result.creatorProfiles : [];
     state.ccLinks.isDirty = false;
     const counts = ccLinksCounts();
     state.ccLinks.filter = counts.matched ? "matched" : counts.possible ? "possible" : "missing";
