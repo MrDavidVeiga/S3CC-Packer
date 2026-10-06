@@ -1,37 +1,43 @@
-# veiga-s3cc-packer
+# Veiga's S3CC Packer v3.2.0
 
-Base inicial da nova interface do S3CC Packer usando **HTML + CSS + JavaScript** no frontend e **Tauri v2 + Rust** no backend.
+Desktop tool for identifying, verifying, extracting and exporting The Sims 3 custom content.
 
-## Estrutura
+## Current modes
 
-- `index.html` — markup da interface
-- `src/style.css` — estilo do mockup
-- `src/app.js` — estado da UI, i18n, dialogs, drag & drop e chamadas Tauri
-- `src-tauri/` — commands Rust (`verify_ccs`, `export_ccs`, `zip_ccs`, `get_package_preview`)
+- **Standard** — analyzes supported `.sim`, `.package` and `.sims3pack` inputs against configured CC sources.
+- **Library** — reads supported SavedSims/Library content and sends the selected item through the CC analysis pipeline.
+- **Save Game** — reads supported save folders and can preserve usage context when exporting matched content.
+- **CC Links** — matches selected CC against a personal master catalog and exports link lists in multiple formats.
 
-## Como rodar
+## CC sources
 
-Na pasta `veiga-s3cc-packer`:
+The verifier can use Mods/Packages together with configured Downloads, DCBackup and DCCache sources. Duplicate candidates are suppressed using source priority and resource/content identity rules.
+
+## CC Links catalogs
+
+Supported master formats:
+
+- CSV
+- XLSX
+- XLS
+- XLSB
+- ODS
+
+CSV and XLSX can be edited by the Packer. XLS, XLSB and ODS remain read-only for matching. Header detection supports localized English, Portuguese and Spanish aliases, including **Creator / Converter**, and writable catalogs preserve **Type**.
+
+## Development
+
+From `veiga-s3cc-packer`:
 
 ```bash
 npm install
+npm test
+npm run build
 npm run tauri dev
 ```
 
-## O que já está pronto
+Rust tests are run from the repository root with:
 
-- UI baseada no mockup
-- idiomas EN / ES / PT com fallback automático pelo sistema
-- seletor de arquivo, pasta Mods e destino
-- progresso de verificação
-- lista com checkbox
-- selecionar todos / nenhum
-- limpar
-- preview com thumb/nome/caminho
-- commands Rust conectados à lógica principal de verificação/exportação/zip
-
-## O que ainda falta conectar
-
-- thumb real extraído do package em `get_package_preview`
-- drag & drop nativo do Tauri para capturar o caminho real do arquivo solto
-- refinamentos visuais e mensagens de erro na UI
+```bash
+cargo test -p veiga-s3cc-packer
+```
