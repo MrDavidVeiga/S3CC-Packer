@@ -1,55 +1,18 @@
-# Veiga's S3CC Packer v3.2.0
+# Veiga's S3CC Packer v3.2.0-beta.1
 
-Desktop tool for identifying, verifying, extracting and exporting The Sims 3 custom content.
+Patreon beta focused on the core **Standard** workflow.
 
-## Current modes
+## Beta focus
 
-- **Standard** — analyzes supported `.sim`, `.package` and `.sims3pack` inputs against configured CC sources.
-- **Library** — browses SavedSims/Library content with thumbnails, structured metadata, localized Store names, search and CC analysis.
-- **Save Game** — browses supported saves with thumbnails and search, then analyzes CC while preserving usage context.
-- **CC Links** — matches selected CC against a personal master catalog and exports link lists in Standard or Compact mode.
+- Supported `.sim`, `.package` and `.sims3pack` analysis.
+- Mods/Packages, Downloads, DCBackup and DCCache source matching.
+- Search, filters, multi-selection, Shift + click and visible-set Select All / Select None.
+- Improved extraction from supported merged packages.
+- CASP, FACE/sliders, object, SkinTone/TONE and custom Pattern reconstruction.
+- Supported resource-name and Veiga Merge Manifest metadata.
+- Improved preview fallback and export stability.
+- English, Portuguese and Spanish interface.
 
-## Verification and extraction
+Windows builds use `Veiga's S3CC Packer.exe`.
 
-The verifier can use Mods/Packages together with configured Downloads, DCBackup and DCCache sources. Duplicate candidates are suppressed using source priority and resource/content identity rules.
-
-Supported merged-package reconstruction includes CASP, FACE/sliders, objects, SkinTone/TONE, custom Patterns and supported Veiga Merge Manifest/resource-name metadata. Preview loading can fall back to The Sims 3 thumbnail cache packages when a usable embedded preview is unavailable.
-
-Library exports can include the selected source `.sim` or Library `.package` together with the detected Packages tree.
-
-## CC Links catalogs
-
-Supported master formats:
-
-- CSV
-- XLSX
-- XLS
-- XLSB
-- ODS
-
-CSV and XLSX can be edited by the Packer. XLS, XLSB and ODS remain read-only for matching. Header detection supports localized English, Portuguese and Spanish aliases, including **Creator / Converter**, and writable catalogs preserve **Type**.
-
-CC Links also supports Creator ↔ Tumblr Handle suggestions, inline previews, shared-URL/collaboration handling, autosave or per-row saving, Standard/Compact exports, structured Missing CC Links reports and responsive localized HTML.
-
-## Windows executable
-
-Windows packaging uses:
-
-`Veiga's S3CC Packer.exe`
-
-## Development
-
-From `veiga-s3cc-packer`:
-
-```bash
-npm install
-npm test
-npm run build
-npm run tauri dev
-```
-
-Rust tests are run from the repository root with:
-
-```bash
-cargo test -p veiga-s3cc-packer
-```
+This beta is intended for feedback before the public v3.2.0 release.
