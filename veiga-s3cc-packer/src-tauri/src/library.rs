@@ -11,6 +11,7 @@ const TYPE_SIME: u32 = 0x04F88964;
 const TYPE_SIMO: u32 = 0x025ED6F4;
 const TYPE_FAMD: u32 = 0x062853A8;
 const TYPE_LDES: u32 = 0xD063545B;
+const TYPE_MANIFEST: u32 = 0x73E93EEB;
 
 const SIM_THUMBS: [u32; 3] = [0x0580A2CD, 0x0580A2CE, 0x0580A2CF];
 const HOUSEHOLD_THUMBS: [u32; 3] = [0x6B6D837D, 0x6B6D837E, 0x6B6D837F];
@@ -104,6 +105,10 @@ fn best_thumbnail(package: &DBPF<'_>, types: &[u32], instance: Option<u64>) -> O
         .map(|data| STANDARD.encode(data))
 }
 
+fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(data.get(offset..offset + 2)?.try_into().ok()?))
+}
+
 fn read_i32(data: &[u8], offset: usize) -> Option<i32> {
     Some(i32::from_le_bytes(data.get(offset..offset + 4)?.try_into().ok()?))
 }
@@ -136,23 +141,6 @@ fn read_utf16_counted(data: &[u8], offset: usize) -> Option<(String, usize)> {
     Some((String::from_utf16(&units).ok()?, end))
 }
 
-fn utf16_strings(data: &[u8]) -> Vec<String> {
-    let mut values = Vec::new();
-    let mut offset = 0usize;
-    while offset + 4 <= data.len() {
-        if let Some((value, end)) = read_utf16_counted(data, offset) {
-            let trimmed = value.trim();
-            if trimmed.len() >= 2 {
-                values.push(trimmed.to_string());
-            }
-            offset = end;
-        } else {
-            offset += 1;
-        }
-    }
-    values
-}
-
 fn simple_name(value: &str) -> bool {
     let trimmed = value.trim();
     (1..=48).contains(&trimmed.chars().count())
@@ -161,19 +149,54 @@ fn simple_name(value: &str) -> bool {
         && !trimmed.starts_with("Sims3.")
 }
 
-fn sim_name(package: &DBPF<'_>, fallback: &str) -> String {
-    let Some(entry) = package.files.iter().find(|entry| entry.resource_type == TYPE_SIME) else {
-        return fallback.to_string();
-    };
-    let strings = utf16_strings(entry.data())
-        .into_iter()
-        .filter(|value| simple_name(value))
-        .collect::<Vec<_>>();
-    if strings.len() >= 2 {
-        format!("{} {}", strings[0], strings[1])
-    } else {
-        strings.first().cloned().unwrap_or_else(|| fallback.to_string())
+fn saved_sim_display_name(value: &str) -> Option<String> {
+    let mut raw = value.trim();
+    if raw.to_ascii_lowercase().ends_with(".sim") {
+        raw = &raw[..raw.len() - 4];
     }
+
+    let display = raw
+        .replace('_', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    simple_name(&display).then_some(display)
+}
+
+pub(crate) fn sime_export_name(data: &[u8]) -> Option<String> {
+    // SIME starts with WORD version, WORD TGI count, 16 bytes per TGI,
+    // WORD unknown, then DWORD FileNameOffset. Read only that documented
+    // pointer instead of scanning arbitrary binary bytes for UTF-16 strings.
+    let version = read_u16(data, 0)?;
+    if !(1..=0x20).contains(&version) {
+        return None;
+    }
+
+    let tgi_count = read_u16(data, 2)? as usize;
+    if tgi_count > 4096 {
+        return None;
+    }
+
+    let after_tgis = 4usize.checked_add(tgi_count.checked_mul(16)?)?;
+    let file_name_offset_pos = after_tgis.checked_add(2)?;
+    let file_name_offset = read_u32(data, file_name_offset_pos)? as usize;
+
+    if file_name_offset < file_name_offset_pos.checked_add(4)? || file_name_offset >= data.len() {
+        return None;
+    }
+
+    let (value, _) = read_utf16_counted(data, file_name_offset)?;
+    saved_sim_display_name(&value)
+}
+
+fn sim_name(package: &DBPF<'_>, fallback: &str) -> String {
+    let fallback_name = saved_sim_display_name(fallback).unwrap_or_else(|| fallback.to_string());
+    let Some(entry) = package.files.iter().find(|entry| entry.resource_type == TYPE_SIME) else {
+        return fallback_name;
+    };
+
+    sime_export_name(entry.data()).unwrap_or(fallback_name)
 }
 
 fn household_name(package: &DBPF<'_>) -> Option<String> {
@@ -272,26 +295,196 @@ fn parse_simo_demographics(package: &DBPF<'_>) -> (Option<String>, Option<String
     (gender, age, species)
 }
 
-fn lot_data(package: &DBPF<'_>) -> (Option<u32>, Option<u32>, Option<String>, Option<String>) {
-    let Some(entry) = package.files.iter().find(|entry| entry.resource_type == TYPE_LDES) else {
+fn lot_name_candidate(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let char_count = trimmed.chars().count();
+    if !(2..=64).contains(&char_count) || !trimmed.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{FFFE}' | '\u{FFFF}'))
+    {
+        return None;
+    }
+
+    // Very short non-ASCII sequences are commonly false positives produced by
+    // interpreting numeric LDES fields as a UTF-16 length. Keep short readable
+    // ASCII names (for example "Gym"), while longer Unicode lot names remain valid.
+    if char_count < 5 && !trimmed.is_ascii() {
+        return None;
+    }
+
+    let lower = trimmed.to_lowercase();
+    if [
+        "http://",
+        "https://",
+        "/description:",
+        "/lotaddress:",
+        "/lotname:",
+        "/housename:",
+        "catalogobjects/",
+        "cas/store/",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        return None;
+    }
+
+    // Internal export identifiers normally use underscore-separated technical
+    // names. They are not the in-game display name.
+    if trimmed.contains('_') && !trimmed.contains(' ') {
+        return None;
+    }
+
+    Some(trimmed.to_string())
+}
+
+fn skip_utf16_counted(data: &[u8], offset: usize) -> Option<usize> {
+    let count = read_i32(data, offset)?;
+    if !(0..=4096).contains(&count) {
+        return None;
+    }
+    let byte_len = (count as usize).checked_mul(2)?;
+    offset.checked_add(4)?.checked_add(byte_len).filter(|end| *end <= data.len())
+}
+
+fn ldes_layout(data: &[u8]) -> Option<(usize, usize)> {
+    // Library LDES begins with a variable-length technical/export name at 0x1A.
+    // The fixed lot metadata that follows is therefore relative to the end of
+    // that string, not to absolute file offsets.
+    let base = skip_utf16_counted(data, 0x1A)?;
+    let name_offset = base.checked_add(0x38)?;
+    if name_offset > data.len() {
+        return None;
+    }
+
+    // The lot type block follows exactly three counted UTF-16 fields:
+    // display name, description and address.
+    let mut tail = name_offset;
+    for _ in 0..3 {
+        tail = skip_utf16_counted(data, tail)?;
+    }
+    Some((base, tail))
+}
+
+fn lot_name_from_ldes(data: &[u8]) -> Option<String> {
+    let (base, _) = ldes_layout(data)?;
+    let name_offset = base.checked_add(0x38)?;
+    let (value, _) = read_utf16_counted(data, name_offset)?;
+    lot_name_candidate(&value)
+}
+
+fn xml_text_value(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let raw = if trimmed.starts_with("<![CDATA[") && trimmed.ends_with("]]>") {
+        &trimmed[9..trimmed.len().saturating_sub(3)]
+    } else {
+        trimmed
+    };
+    let decoded = raw
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'");
+    let decoded = decoded.trim();
+    (!decoded.is_empty()).then_some(decoded.to_string())
+}
+
+fn manifest_element_text(xml: &str, tag: &str) -> Option<String> {
+    let opening = format!("<{tag}>");
+    let closing = format!("</{tag}>");
+    let start = xml.find(&opening)?.checked_add(opening.len())?;
+    let end = start.checked_add(xml.get(start..)?.find(&closing)?)?;
+    xml_text_value(xml.get(start..end)?)
+}
+
+fn manifest_localized_name_for_language(xml: &str, language: &str) -> Option<String> {
+    let opening = format!("<localizedname language=\"{language}\">");
+    let closing = "</localizedname>";
+    let start = xml.find(&opening)?.checked_add(opening.len())?;
+    let end = start.checked_add(xml.get(start..)?.find(closing)?)?;
+    xml_text_value(xml.get(start..end)?)
+}
+
+fn manifest_language_candidates(ui_lang: &str) -> &'static [&'static str] {
+    match ui_lang.to_ascii_lowercase().as_str() {
+        "pt" | "pt-br" => &["pt-br", "pt-pt", "en-us"],
+        "es" | "es-es" => &["es-es", "es-mx", "en-us"],
+        _ => &["en-us"],
+    }
+}
+
+fn manifest_localized_name_data(data: &[u8], ui_lang: &str) -> Option<String> {
+    let xml = std::str::from_utf8(data).ok()?;
+    for language in manifest_language_candidates(ui_lang) {
+        if let Some(name) = manifest_localized_name_for_language(xml, language) {
+            return Some(name);
+        }
+    }
+    manifest_element_text(xml, "packagetitle")
+}
+
+fn manifest_localized_name(package: &DBPF<'_>, ui_lang: &str) -> Option<String> {
+    package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_MANIFEST)
+        .find_map(|entry| manifest_localized_name_data(entry.data(), ui_lang))
+}
+
+fn lot_name(package: &DBPF<'_>, fallback: &str, ui_lang: &str) -> String {
+    package
+        .files
+        .iter()
+        .find(|entry| entry.resource_type == TYPE_LDES)
+        .and_then(|entry| lot_name_from_ldes(entry.data()))
+        .or_else(|| manifest_localized_name(package, ui_lang))
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn lot_data_from_ldes(
+    data: &[u8],
+) -> (Option<u32>, Option<u32>, Option<String>, Option<String>) {
+    let Some((base, tail)) = ldes_layout(data) else {
         return (None, None, None, None);
     };
-    let data = entry.data();
-    let width = read_u32(data, 0x36).filter(|value| (1..=64).contains(value));
-    let height = read_u32(data, 0x3A).filter(|value| (1..=64).contains(value));
-    let lot_type_raw = read_u32(data, 0x52);
-    let subtype_raw = read_u32(data, 0x56);
+
+    let width = base
+        .checked_add(0x18)
+        .and_then(|offset| read_u32(data, offset))
+        .filter(|value| (1..=64).contains(value));
+    let height = base
+        .checked_add(0x1C)
+        .and_then(|offset| read_u32(data, offset))
+        .filter(|value| (1..=64).contains(value));
+
+    let lot_type_raw = read_u32(data, tail);
+    let subtype_raw = tail.checked_add(4).and_then(|offset| read_u32(data, offset));
     let lot_type = match lot_type_raw {
         Some(0) => Some("residential".to_string()),
         Some(1) => Some("community".to_string()),
         _ => None,
     };
-    // Only expose subtype values that have been validated against real TS3 data.
+
+    // Only expose subtype values whose user-facing label is already validated.
+    // The raw subtype is still parsed structurally so type detection does not
+    // depend on where the variable-length strings happened to end.
     let subtype = match subtype_raw {
         Some(34) if lot_type.as_deref() == Some("community") => Some("hangout".to_string()),
         _ => None,
     };
+
     (width, height, lot_type, subtype)
+}
+
+fn lot_data(package: &DBPF<'_>) -> (Option<u32>, Option<u32>, Option<String>, Option<String>) {
+    let Some(entry) = package.files.iter().find(|entry| entry.resource_type == TYPE_LDES) else {
+        return (None, None, None, None);
+    };
+    lot_data_from_ldes(entry.data())
 }
 
 fn file_stem(path: &Path) -> String {
@@ -300,7 +493,7 @@ fn file_stem(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-fn read_library_file(path: &Path, forced_sim: bool) -> Option<LibraryItem> {
+fn read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Option<LibraryItem> {
     let metadata = fs::metadata(path).ok()?;
     let bytes = fs::read(path).ok()?;
     let package = DBPF::new(&bytes).ok()?;
@@ -325,7 +518,11 @@ fn read_library_file(path: &Path, forced_sim: bool) -> Option<LibraryItem> {
     let hh_name = household_name(&package);
     let name = match kind {
         "sim" => sim_name(&package, &stem),
-        "household" | "householdLot" => hh_name.clone().unwrap_or(stem.clone()),
+        "household" | "householdLot" => hh_name
+            .clone()
+            .or_else(|| manifest_localized_name(&package, ui_lang))
+            .unwrap_or(stem.clone()),
+        "lot" => lot_name(&package, &stem, ui_lang),
         _ => stem.clone(),
     };
     let thumbnail_types: &[u32] = match kind {
@@ -371,7 +568,13 @@ fn read_library_file(path: &Path, forced_sim: bool) -> Option<LibraryItem> {
     })
 }
 
-fn scan_dir_files(dir: &Path, extension: &str, forced_sim: bool, out: &mut Vec<LibraryItem>) {
+fn scan_dir_files(
+    dir: &Path,
+    extension: &str,
+    forced_sim: bool,
+    ui_lang: &str,
+    out: &mut Vec<LibraryItem>,
+) {
     let Ok(read_dir) = fs::read_dir(dir) else { return; };
     for entry in read_dir.flatten() {
         let path = entry.path();
@@ -386,31 +589,39 @@ fn scan_dir_files(dir: &Path, extension: &str, forced_sim: bool, out: &mut Vec<L
         if !matches_extension {
             continue;
         }
-        if let Some(item) = read_library_file(&path, forced_sim) {
+        if let Some(item) = read_library_file(&path, forced_sim, ui_lang) {
             out.push(item);
         }
     }
 }
 
 #[tauri::command]
-pub fn scan_library(app: AppHandle) -> Result<LibraryScanResult, String> {
+pub fn scan_library(app: AppHandle, lang: String) -> Result<LibraryScanResult, String> {
     let root = sims3_root(&app)?;
     let mut items = Vec::new();
-    scan_dir_files(&root.join("SavedSims"), "sim", true, &mut items);
-    scan_dir_files(&root.join("Library"), "package", false, &mut items);
+    scan_dir_files(&root.join("SavedSims"), "sim", true, &lang, &mut items);
+    scan_dir_files(&root.join("Library"), "package", false, &lang, &mut items);
     items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(LibraryScanResult { items })
+}
+
+fn parse_save_meta_data(data: &[u8]) -> Option<(String, String, u64)> {
+    let (world, next) = read_utf16_counted(data, 4)?;
+    let (household, next) = read_utf16_counted(data, next)?;
+
+    // Meta.data stores a third counted UTF-16 field here: the household bio.
+    // It may be empty. The snapshot instance comes after the entire bio, not
+    // immediately after its 4-byte length prefix.
+    let snapshot_offset = skip_utf16_counted(data, next)?;
+    let snapshot_instance = read_u64(data, snapshot_offset)?;
+    Some((world, household, snapshot_instance))
 }
 
 fn parse_save_meta(meta_path: &Path) -> Option<(String, String, u64)> {
     let bytes = fs::read(meta_path).ok()?;
     let package = DBPF::new(&bytes).ok()?;
     let entry = package.files.iter().find(|entry| entry.resource_type == 0x628A788F)?;
-    let data = entry.data();
-    let (world, next) = read_utf16_counted(data, 4)?;
-    let (household, next) = read_utf16_counted(data, next)?;
-    let snapshot_instance = read_u64(data, next + 4)?;
-    Some((world, household, snapshot_instance))
+    parse_save_meta_data(entry.data())
 }
 
 fn save_thumbnail(save_dir: &Path, world_name: &str, snapshot_instance: u64) -> Option<String> {
@@ -569,4 +780,278 @@ pub fn validate_standard_input(path: String) -> Result<StandardInputResult, Stri
         }
     }
     Err("Unsupported input.".to_string())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        lot_data_from_ldes, lot_name_from_ldes, manifest_localized_name_data, parse_save_meta_data,
+        saved_sim_display_name, sime_export_name,
+    };
+
+    fn fake_sime(export_name: &str, file_name_offset: usize) -> Vec<u8> {
+        let encoded = export_name.encode_utf16().collect::<Vec<_>>();
+        let mut data = vec![0u8; file_name_offset];
+
+        data[0..2].copy_from_slice(&4u16.to_le_bytes());
+        data[2..4].copy_from_slice(&0u16.to_le_bytes());
+        data[4..6].copy_from_slice(&0u16.to_le_bytes());
+        data[6..10].copy_from_slice(&(file_name_offset as u32).to_le_bytes());
+
+        data.extend_from_slice(&(encoded.len() as i32).to_le_bytes());
+        for unit in encoded {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+        data
+    }
+
+    fn append_counted_utf16(data: &mut Vec<u8>, value: &str) {
+        let encoded = value.encode_utf16().collect::<Vec<_>>();
+        data.extend_from_slice(&(encoded.len() as i32).to_le_bytes());
+        for unit in encoded {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+
+    fn fake_ldes(
+        technical_name: &str,
+        display_name: &str,
+        description: &str,
+        address: &str,
+        width: u32,
+        height: u32,
+        lot_type: u32,
+        subtype: u32,
+    ) -> Vec<u8> {
+        let mut data = vec![0u8; 0x1A];
+        append_counted_utf16(&mut data, technical_name);
+        let base = data.len();
+
+        data.resize(base + 0x38, 0);
+        data[base + 0x18..base + 0x1C].copy_from_slice(&width.to_le_bytes());
+        data[base + 0x1C..base + 0x20].copy_from_slice(&height.to_le_bytes());
+
+        append_counted_utf16(&mut data, display_name);
+        append_counted_utf16(&mut data, description);
+        append_counted_utf16(&mut data, address);
+        data.extend_from_slice(&lot_type.to_le_bytes());
+        data.extend_from_slice(&subtype.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn ldes_display_name_uses_structured_name_field() {
+        let data = fake_ldes(
+            "",
+            "Buckstar Bakery",
+            "A neighborhood hangout.",
+            "",
+            20,
+            15,
+            1,
+            34,
+        );
+        assert_eq!(lot_name_from_ldes(&data).as_deref(), Some("Buckstar Bakery"));
+    }
+
+    #[test]
+    fn ldes_variable_technical_name_keeps_metadata_aligned() {
+        let data = fake_ldes(
+            "Com_Venue_Firestation_30x40",
+            "",
+            "",
+            "357 4th Avenue",
+            30,
+            40,
+            1,
+            23,
+        );
+        let (width, height, lot_type, subtype) = lot_data_from_ldes(&data);
+        assert_eq!((width, height), (Some(30), Some(40)));
+        assert_eq!(lot_type.as_deref(), Some("community"));
+        assert_eq!(subtype, None);
+    }
+
+    #[test]
+    fn ldes_residential_type_is_read_after_strings() {
+        let data = fake_ldes(
+            "",
+            "Gallery flat - 1 bed, 1 bath",
+            "Four-floor apartment building.",
+            "55 Boulder Ledge",
+            40,
+            40,
+            0,
+            0,
+        );
+        let (width, height, lot_type, subtype) = lot_data_from_ldes(&data);
+        assert_eq!((width, height), (Some(40), Some(40)));
+        assert_eq!(lot_type.as_deref(), Some("residential"));
+        assert_eq!(subtype, None);
+    }
+
+    #[test]
+    fn ldes_hangout_subtype_is_read_from_structured_tail() {
+        let data = fake_ldes("", "Buckstar Bakery", "", "", 20, 15, 1, 34);
+        let (_, _, lot_type, subtype) = lot_data_from_ldes(&data);
+        assert_eq!(lot_type.as_deref(), Some("community"));
+        assert_eq!(subtype.as_deref(), Some("hangout"));
+    }
+
+    #[test]
+    fn ldes_unicode_display_name_is_preserved() {
+        let data = fake_ldes(
+            "",
+            "Пекарня \"Радость сладкоежки\"",
+            "",
+            "",
+            10,
+            10,
+            1,
+            34,
+        );
+        assert_eq!(
+            lot_name_from_ldes(&data).as_deref(),
+            Some("Пекарня \"Радость сладкоежки\"")
+        );
+    }
+
+    #[test]
+    fn ldes_localization_key_does_not_fall_through_to_description_or_address() {
+        let data = fake_ldes(
+            "",
+            "Store/CatalogObjects/Name:CasinoVenue_batch38",
+            "A readable description that must not become the lot name.",
+            "123 Example Road",
+            60,
+            60,
+            1,
+            22,
+        );
+        assert_eq!(lot_name_from_ldes(&data), None);
+    }
+
+    #[test]
+    fn store_manifest_name_follows_interface_language() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <packagetitle>Tiny Prodigies Early Learning Center</packagetitle>
+  <localizednames>
+    <localizedname language="en-us"><![CDATA[Tiny Prodigies Early Learning Center]]></localizedname>
+    <localizedname language="pt-br"><![CDATA[Centro Pré-escolar Pequenos Prodígios]]></localizedname>
+    <localizedname language="es-es"><![CDATA[Centro de Aprendizaje Precoz para Pequeños Prodigios]]></localizedname>
+  </localizednames>
+</manifest>"#.as_bytes();
+
+        assert_eq!(
+            manifest_localized_name_data(xml, "pt").as_deref(),
+            Some("Centro Pré-escolar Pequenos Prodígios")
+        );
+        assert_eq!(
+            manifest_localized_name_data(xml, "es").as_deref(),
+            Some("Centro de Aprendizaje Precoz para Pequeños Prodigios")
+        );
+        assert_eq!(
+            manifest_localized_name_data(xml, "en").as_deref(),
+            Some("Tiny Prodigies Early Learning Center")
+        );
+    }
+
+    #[test]
+    fn store_manifest_name_falls_back_to_package_title() {
+        let xml = br#"<manifest><packagetitle>Fallback Store Lot</packagetitle></manifest>"#;
+        assert_eq!(
+            manifest_localized_name_data(xml, "pt").as_deref(),
+            Some("Fallback Store Lot")
+        );
+    }
+
+    #[test]
+    fn store_manifest_with_empty_localized_names_uses_package_title() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest version="3" packagetype="lot" packagesubtype="0x00000000" paidcontent="false">
+  <packagetitle>Sirinda Modern</packagetitle>
+  <packagedesc>Sirinda Modern house by Autaki TSR</packagedesc>
+  <localizednames/>
+  <localizeddescriptions/>
+</manifest>"#;
+
+        for lang in ["en", "pt", "es"] {
+            assert_eq!(
+                manifest_localized_name_data(xml, lang).as_deref(),
+                Some("Sirinda Modern")
+            );
+        }
+    }
+
+    fn fake_save_meta(world: &str, household: &str, bio: &str, snapshot_instance: u64) -> Vec<u8> {
+        let mut data = 3u32.to_le_bytes().to_vec();
+        append_counted_utf16(&mut data, world);
+        append_counted_utf16(&mut data, household);
+        append_counted_utf16(&mut data, bio);
+        data.extend_from_slice(&snapshot_instance.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn save_meta_snapshot_follows_non_empty_household_bio() {
+        let data = fake_save_meta(
+            "AppaloosaPlains",
+            "Schmidt",
+            "Benjamin: faz-tudo de dia, solteiro cobiçado de noite.",
+            0x75,
+        );
+        let (world, household, snapshot) = parse_save_meta_data(&data).unwrap();
+        assert_eq!(world, "AppaloosaPlains");
+        assert_eq!(household, "Schmidt");
+        assert_eq!(snapshot, 0x75);
+    }
+
+    #[test]
+    fn save_meta_snapshot_follows_empty_household_bio() {
+        let data = fake_save_meta("Starlight Shores", "Veiga", "", 0x81);
+        let (world, household, snapshot) = parse_save_meta_data(&data).unwrap();
+        assert_eq!(world, "Starlight Shores");
+        assert_eq!(household, "Veiga");
+        assert_eq!(snapshot, 0x81);
+    }
+
+    #[test]
+    fn saved_sim_filename_becomes_readable_display_name() {
+        assert_eq!(
+            saved_sim_display_name("Joshua_Bachelor.sim").as_deref(),
+            Some("Joshua Bachelor")
+        );
+        assert_eq!(
+            saved_sim_display_name("Snowshoe").as_deref(),
+            Some("Snowshoe")
+        );
+    }
+
+    #[test]
+    fn sime_name_uses_documented_file_name_offset() {
+        let mut data = fake_sime("Joshua_Bachelor", 32);
+
+        // A valid-looking counted UTF-16 sequence before FileNameOffset used to
+        // fool the byte-by-byte scanner. The structured parser must ignore it.
+        data[12..16].copy_from_slice(&2i32.to_le_bytes());
+        data[16..18].copy_from_slice(&0x523Bu16.to_le_bytes());
+        data[18..20].copy_from_slice(&0x523Bu16.to_le_bytes());
+
+        assert_eq!(sime_export_name(&data).as_deref(), Some("Joshua Bachelor"));
+    }
+
+    #[test]
+    fn structured_unicode_names_are_preserved() {
+        let data = fake_sime("雪猫", 24);
+        assert_eq!(sime_export_name(&data).as_deref(), Some("雪猫"));
+    }
+
+    #[test]
+    fn invalid_sime_offset_is_rejected() {
+        let mut data = fake_sime("Joshua_Bachelor", 24);
+        data[6..10].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        assert_eq!(sime_export_name(&data), None);
+    }
 }
