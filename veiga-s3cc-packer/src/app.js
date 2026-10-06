@@ -156,6 +156,9 @@ const I18N = {
     ccLinksSharedUrlWarning: "This URL is linked to more than one creator.",
     ccLinksMarkCollab: "Mark as collab",
     ccLinksCollabAllowed: "Shared URL accepted as a collaboration.",
+    ccLinksAutosave: "Autosave",
+    ccLinksSaveRow: "Save this CC",
+    ccLinksPreview: "Preview",
     languageName: {
       en: "English",
       es: "Español",
@@ -292,6 +295,9 @@ const I18N = {
     ccLinksSharedUrlWarning: "Esta URL está asociada a más de un creador.",
     ccLinksMarkCollab: "Marcar como collab",
     ccLinksCollabAllowed: "URL compartida aceptada como colaboración.",
+    ccLinksAutosave: "Guardado automático",
+    ccLinksSaveRow: "Guardar este CC",
+    ccLinksPreview: "Vista previa",
     languageName: {
       en: "English",
       es: "Español",
@@ -428,6 +434,9 @@ const I18N = {
     ccLinksSharedUrlWarning: "Esta URL está associada a mais de um criador.",
     ccLinksMarkCollab: "Marcar como collab",
     ccLinksCollabAllowed: "URL compartilhada aceita como colaboração.",
+    ccLinksAutosave: "Salvar automaticamente",
+    ccLinksSaveRow: "Salvar este CC",
+    ccLinksPreview: "Preview",
     languageName: {
       en: "English",
       es: "Español",
@@ -543,8 +552,11 @@ const state = {
     sourceSignature: "",
     creatorProfiles: [],
     allowedSharedUrls: new Set(),
+    autoSave: localStorage.getItem("veigaS3ccPacker.ccLinksAutoSave") === "true",
   },
 };
+
+let ccLinksAutosaveTimer = null;
 
 function getSystemLanguage() {
   const raw = (navigator.language || "en").toLowerCase();
@@ -662,6 +674,8 @@ const el = {
   ccLinksMasterLabel: document.querySelector("#cc-links-master-label"),
   ccLinksPickMasterBtn: document.querySelector("#cc-links-pick-master-btn"),
   ccLinksSaveMasterBtn: document.querySelector("#cc-links-save-master-btn"),
+  ccLinksAutosave: document.querySelector("#cc-links-autosave"),
+  ccLinksAutosaveLabel: document.querySelector("#cc-links-autosave-label"),
   ccLinksMasterPath: document.querySelector("#cc-links-master-path"),
   ccLinksMasterHint: document.querySelector("#cc-links-master-hint"),
   ccLinksMatchedCount: document.querySelector("#cc-links-matched-count"),
@@ -1123,6 +1137,10 @@ function ccLinksMasterWritable() {
 function markCcLinksDirty(row) {
   if (!row || row.status !== "matched") {
     render();
+  if (state.ccLinks.autoSave && ccLinksMasterWritable()) {
+    clearTimeout(ccLinksAutosaveTimer);
+    ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 450);
+  }
     return;
   }
 
@@ -1160,6 +1178,11 @@ function renderCcLinks() {
   el.ccLinksMasterPath.textContent = state.ccLinks.masterFile || "";
   el.ccLinksMasterPath.classList.toggle("hidden", !state.ccLinks.masterFile);
   el.ccLinksMasterHint.textContent = t("ccLinksMasterHint");
+  if (el.ccLinksAutosave) {
+    el.ccLinksAutosave.checked = !!state.ccLinks.autoSave;
+    el.ccLinksAutosave.disabled = !masterWritable || state.ccLinks.isSaving || state.ccLinks.isLoading;
+  }
+  if (el.ccLinksAutosaveLabel) el.ccLinksAutosaveLabel.textContent = t("ccLinksAutosave");
   el.ccLinksMatchedLabel.textContent = t("ccLinksMatched");
   el.ccLinksPossibleLabel.textContent = t("ccLinksPossible");
   el.ccLinksMissingLabel.textContent = t("ccLinksMissing");
@@ -1279,6 +1302,18 @@ function renderCcLinksRows() {
     detected.textContent = row.detectedName;
     detected.title = row.outputFileName || row.detectedName;
     itemCell.appendChild(detected);
+
+    if (row._previewOpen) {
+      const previewWrap = document.createElement("div");
+      previewWrap.className = "cc-link-inline-preview";
+      const previewImage = document.createElement("img");
+      previewImage.alt = row.detectedName || "";
+      previewImage.src = row._previewBase64
+        ? `data:image/png;base64,${row._previewBase64}`
+        : noPreviewImage;
+      previewWrap.appendChild(previewImage);
+      itemCell.appendChild(previewWrap);
+    }
 
     if (row.status === "possible" && Array.isArray(row.alternatives) && row.alternatives.length) {
       const select = document.createElement("select");
@@ -1463,7 +1498,7 @@ async function loadCcCatalog() {
   }
 }
 
-async function saveCcCatalog() {
+async function saveCcCatalog(silent = false, onlyRow = null) {
   if (
     !state.ccLinks.masterFile ||
     !ccLinksMasterWritable() ||
@@ -1494,7 +1529,7 @@ async function saveCcCatalog() {
       `${t("ccLinksAdded")}: ${Number(result?.added || 0)}`,
       result?.backupPath ? `${t("ccLinksBackup")}: ${result.backupPath}` : "",
     ].filter(Boolean).join("\n");
-    await showSuccess(details);
+    if (!silent) await showSuccess(details);
   } catch (error) {
     console.error(error);
     await showError(`${t("ccLinksSaveMaster")}\n${String(error)}`);
@@ -2318,7 +2353,16 @@ function setupEvents() {
   el.clearBtn.addEventListener("click", () => clearResults(true));
   el.ccLinksBackBtn.addEventListener("click", closeCcLinksPage);
   el.ccLinksPickMasterBtn.addEventListener("click", pickCcLinksMaster);
-  el.ccLinksSaveMasterBtn?.addEventListener("click", saveCcCatalog);
+  el.ccLinksSaveMasterBtn?.addEventListener("click", () => saveCcCatalog(false));
+  el.ccLinksAutosave?.addEventListener("change", (event) => {
+    state.ccLinks.autoSave = !!event.currentTarget.checked;
+    localStorage.setItem("veigaS3ccPacker.ccLinksAutoSave", String(state.ccLinks.autoSave));
+    if (state.ccLinks.autoSave && state.ccLinks.isDirty && ccLinksMasterWritable()) {
+      clearTimeout(ccLinksAutosaveTimer);
+      ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 150);
+    }
+    render();
+  });
   el.ccLinksDestinationBtn.addEventListener("click", pickDestinationFolder);
   el.ccLinksFilterButtons.forEach((button) => {
     button.addEventListener("click", () => {
