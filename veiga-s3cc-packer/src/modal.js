@@ -81,6 +81,12 @@ export function createModalManager({ adapter, getLanguage = () => "en" }) {
     const type = normalizeType(options.type);
     const isConfirm = type === "confirm";
     const labels = modalLabels(type, options.language || getLanguage());
+    const dismissValue = Object.prototype.hasOwnProperty.call(options, "dismissValue")
+      ? options.dismissValue
+      : (isConfirm ? false : true);
+    const escapeValue = Object.prototype.hasOwnProperty.call(options, "escapeValue")
+      ? options.escapeValue
+      : dismissValue;
     const config = {
       type,
       title: options.title || labels.title,
@@ -98,10 +104,10 @@ export function createModalManager({ adapter, getLanguage = () => "en" }) {
       adapter.open(config, {
         confirm: () => settle(true),
         cancel: () => settle(false),
-        dismiss: () => settle(isConfirm ? false : true),
+        dismiss: () => settle(dismissValue),
         escape: () => {
           if (options.escapeCloses === false) return;
-          settle(isConfirm ? false : true);
+          settle(escapeValue);
         },
       });
     });
@@ -162,7 +168,7 @@ export function createDomModalAdapter(rootDocument = document) {
       confirmButton.addEventListener("click", handlers.confirm);
       actions.appendChild(confirmButton);
 
-      closeHandler = config.isConfirm ? handlers.cancel : handlers.dismiss;
+      closeHandler = handlers.dismiss;
       closeButton.addEventListener("click", closeHandler);
 
       keydownHandler = (event) => {
