@@ -274,6 +274,8 @@ pub struct ExportPayload {
     pub selected_items: Vec<FoundPackage>,
     pub input_file: String,
     pub dest_folder: String,
+    #[serde(default)]
+    pub include_input_file: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1147,49 +1149,132 @@ fn casp_unknown1_name(data: &[u8]) -> Option<String> {
     }
 }
 
-fn safe_package_resource_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
+fn parse_key_names_data(data: &[u8]) -> BTreeMap<u64, String> {
+    let mut names = BTreeMap::new();
+    if data.len() < 8 {
+        return names;
+    }
+    let Some(count) = read_le_u32(data, 4).map(|v| v as usize) else {
+        return names;
+    };
+    if count > 100_000 {
+        return names;
+    }
+
+    let mut offset = 8usize;
+    for _ in 0..count {
+        if offset + 12 > data.len() {
+            break;
+        }
+        let Some(instance) = read_le_u64(data, offset) else {
+            break;
+        };
+        let Some(length) = read_le_u32(data, offset + 8).map(|v| v as usize) else {
+            break;
+        };
+        offset += 12;
+        if length > 4096 || offset + length > data.len() {
+            break;
+        }
+        let raw = &data[offset..offset + length];
+        offset += length;
+        let name = String::from_utf8_lossy(raw)
+            .trim_matches('\0')
+            .trim()
+            .to_string();
+        if !name.is_empty() {
+            names.entry(instance).or_insert(name);
+        }
+    }
+    names
+}
+
+fn build_key_data_from_names(names: &BTreeMap<u64, String>) -> Vec<u8> {
+    let mut out =
+        Vec::with_capacity(8 + names.values().map(|name| 12 + name.len()).sum::<usize>());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    for (instance, name) in names {
+        let raw = name.as_bytes();
+        out.extend_from_slice(&instance.to_le_bytes());
+        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        out.extend_from_slice(raw);
+    }
+    out
+}
+
+fn raw_package_key_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
     let mut names = BTreeMap::new();
     for entry in package
         .files
         .iter()
         .filter(|entry| entry.resource_type == TYPE_KEY)
     {
-        let data = entry.data();
-        if data.len() < 8 {
-            continue;
-        }
-        let Some(count) = read_le_u32(data, 4).map(|v| v as usize) else {
-            continue;
-        };
-        if count > 100_000 {
-            continue;
-        }
-        let mut offset = 8usize;
-        for _ in 0..count {
-            if offset + 12 > data.len() {
-                break;
-            }
-            let Some(instance) = read_le_u64(data, offset) else {
-                break;
-            };
-            let Some(length) = read_le_u32(data, offset + 8).map(|v| v as usize) else {
-                break;
-            };
-            offset += 12;
-            if length > 4096 || offset + length > data.len() {
-                break;
-            }
-            let raw = &data[offset..offset + length];
-            offset += length;
-            let name = String::from_utf8_lossy(raw)
-                .trim_matches('\0')
-                .trim()
-                .to_string();
-            if !name.is_empty() {
-                names.entry(instance).or_insert(name);
-            }
+        for (instance, name) in parse_key_names_data(entry.data()) {
+            names.entry(instance).or_insert(name);
         }
     }
+    names
+}
+
+fn normalized_key_resource_name(name: &str) -> String {
+    let original = name.trim_matches('\0').trim();
+    if original.is_empty() {
+        return String::new();
+    }
+
+    let mut current = original;
+    loop {
+        let Some((base, suffix)) = current.rsplit_once('_') else {
+            break;
+        };
+        if base.is_empty() || suffix.is_empty() {
+            break;
+        }
+
+        let token_end = suffix
+            .find(|ch: char| ch.is_ascii_digit())
+            .unwrap_or(suffix.len());
+        let token = suffix[..token_end].to_ascii_uppercase();
+        let numeric = &suffix[token_end..];
+        let numeric_ok = numeric.is_empty() || numeric.chars().all(|ch| ch.is_ascii_digit());
+
+        let technical = matches!(
+            token.as_str(),
+            "BONE"
+                | "GEOM"
+                | "IMG"
+                | "IMAG"
+                | "LOD"
+                | "MLOD"
+                | "MODL"
+                | "VPXY"
+                | "TXTC"
+                | "BGEO"
+                | "FBLN"
+                | "BBLN"
+                | "BOND"
+                | "RIG"
+                | "ICON"
+                | "THUM"
+                | "XML"
+        );
+
+        if !technical || !numeric_ok {
+            break;
+        }
+        current = base;
+    }
+
+    current.to_string()
+}
+
+fn safe_package_resource_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
+    let mut names: BTreeMap<u64, String> = raw_package_key_names(package)
+        .into_iter()
+        .map(|(instance, name)| (instance, normalized_key_resource_name(&name)))
+        .filter(|(_, name)| !name.is_empty())
+        .collect();
 
     for entry in package
         .files
@@ -1198,7 +1283,7 @@ fn safe_package_resource_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
     {
         if names
             .get(&entry.instance)
-            .map(|n| !n.trim().is_empty())
+            .map(|name| !name.trim().is_empty())
             .unwrap_or(false)
         {
             continue;
@@ -1208,11 +1293,73 @@ fn safe_package_resource_names(package: &DBPF<'_>) -> BTreeMap<u64, String> {
         }
     }
 
+    // Match the Splitter's object naming fallbacks so logical dependency families
+    // stay stable even when a merged package has incomplete _KEY metadata.
+    for entry in package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_OBJD)
+    {
+        if names
+            .get(&entry.instance)
+            .map(|name| !name.trim().is_empty())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+
+        let fallback = objd_catalog_name(entry.data())
+            .or_else(|| {
+                package.files.iter().find_map(|candidate| {
+                    if candidate.resource_type != TYPE_XML || candidate.instance != entry.instance {
+                        return None;
+                    }
+                    let text = String::from_utf8_lossy(candidate.data());
+                    extract_xml_value_attr(&text, "daeFileName")
+                })
+            })
+            .or_else(|| {
+                package.files.iter().find_map(|candidate| {
+                    if candidate.resource_type != TYPE_OBJK || candidate.instance != entry.instance {
+                        return None;
+                    }
+                    objk_script_class_name(candidate.data())
+                })
+            });
+
+        if let Some(name) = fallback {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                names.insert(entry.instance, trimmed.to_string());
+            }
+        }
+    }
+
+    // Latest Splitter merges intentionally remove per-source _KEY resources.
+    // Their embedded manifest still gives every anchor a reliable original package name.
+    if let Ok(Some(manifest)) = read_from_dbpf(package) {
+        for source in &manifest.packages {
+            let stem = Path::new(&source.name)
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|value| !value.is_empty())
+                .unwrap_or(&source.name)
+                .to_string();
+            for anchor in &source.anchors {
+                if let Ok(parts) = parse_key(&anchor.key) {
+                    names.insert(parts.instance, stem.clone());
+                }
+            }
+        }
+    }
+
     names
 }
 
 fn build_filtered_key_data(package: &DBPF<'_>, selected_keys: &HashSet<String>) -> Vec<u8> {
-    let name_map = package_resource_names(package);
+    // Use normalized names only for dependency discovery. The cloned _KEY must
+    // preserve the original strings exactly, like the Splitter does.
+    let name_map = raw_package_key_names(package);
     let mut filtered: BTreeMap<u64, String> = BTreeMap::new();
 
     for key in selected_keys {
@@ -1234,17 +1381,7 @@ fn build_filtered_key_data(package: &DBPF<'_>, selected_keys: &HashSet<String>) 
             .or_insert_with(|| trimmed.to_string());
     }
 
-    let mut out =
-        Vec::with_capacity(8 + filtered.values().map(|name| 12 + name.len()).sum::<usize>());
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&(filtered.len() as u32).to_le_bytes());
-    for (instance, name) in filtered {
-        let raw = name.as_bytes();
-        out.extend_from_slice(&instance.to_le_bytes());
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        out.extend_from_slice(raw);
-    }
-    out
+    build_key_data_from_names(&filtered)
 }
 
 fn has_type_key(selected_keys: &HashSet<String>) -> bool {
@@ -1358,10 +1495,21 @@ fn usage_context_key(context: &UsageContext) -> String {
 fn usage_context_label(context: &UsageContext) -> String {
     match context {
         UsageContext::Sim {
-            sim_id, sim_name, ..
+            sim_id,
+            sim_name,
+            household_id,
+            household_name,
+            ..
         } => {
             let sim_name = unique_fallback_name(sim_name, *sim_id, "Sim");
-            format!("Sim: {sim_name}")
+            match (household_id, household_name.as_deref()) {
+                (Some(household_id), Some(household_name)) => {
+                    let household_name =
+                        unique_fallback_name(household_name, *household_id, "Household");
+                    format!("Household: {household_name} · Sim: {sim_name}")
+                }
+                _ => format!("Sim: {sim_name}"),
+            }
         }
         UsageContext::HouseholdObjects {
             household_id,
@@ -1396,91 +1544,12 @@ fn usage_context_label(context: &UsageContext) -> String {
     }
 }
 
-fn usage_context_output_prefix(context: &UsageContext) -> String {
-    match context {
-        UsageContext::Sim {
-            sim_id,
-            sim_name,
-            household_name,
-            is_npc,
-            ..
-        } => {
-            let sim_name = unique_fallback_name(sim_name, *sim_id, "Sim");
-            if *is_npc {
-                format!("Packages/NPC/{sim_name}")
-            } else if let Some(household_name) = household_name
-                .as_ref()
-                .map(|name| sanitize_file_name(name))
-                .filter(|name| !name.is_empty() && name != "resource")
-            {
-                format!("Packages/Household {household_name}/{sim_name}")
-            } else {
-                format!("Packages/{sim_name}")
-            }
-        }
-        UsageContext::HouseholdObjects {
-            household_id,
-            household_name,
-            ..
-        } => {
-            let household_name = unique_fallback_name(household_name, *household_id, "Household");
-            format!("Packages/Household {household_name}/Household Objects")
-        }
-        UsageContext::CommunityLot {
-            lot_id, lot_name, ..
-        } => {
-            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
-            format!("Packages/Community Lots/{lot_name}")
-        }
-        UsageContext::ResidentialLot {
-            lot_id, lot_name, ..
-        } => {
-            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
-            format!("Packages/Residential Lots/{lot_name}")
-        }
-        UsageContext::World { world_name, .. } => {
-            let world_name = sanitize_file_name(world_name);
-            format!("Packages/{world_name} CCs")
-        }
-        UsageContext::Unresolved => "Packages/Unresolved".to_string(),
-    }
-}
-
 fn unique_fallback_name(name: &str, id: u64, label: &str) -> String {
     let sanitized = sanitize_file_name(name);
     if sanitized == "resource" || sanitized.trim().is_empty() {
         sanitize_file_name(&format!("{label} [{}]", short_hex(id)))
     } else {
         sanitized
-    }
-}
-
-fn usage_relative_dir(context: &UsageContext, existing_rel_dir: &str) -> String {
-    let prefix = usage_context_output_prefix(context);
-    let tail = existing_rel_dir
-        .strip_prefix("Packages/")
-        .or_else(|| existing_rel_dir.strip_prefix("Packages"))
-        .unwrap_or(existing_rel_dir)
-        .trim_matches('/')
-        .trim_matches('\\');
-
-    // Source-storage buckets are useful in the normal export tree, but they are
-    // implementation details once the user explicitly asks for usage-based output.
-    // Keep meaningful Mods subfolders (Hair, Clothing, etc.) while dropping the
-    // DCBackup/DCCache/Downloads source labels from inside Sim/World contexts.
-    let tail = if matches!(
-        tail.to_ascii_lowercase().as_str(),
-        "packages (dcbackup)" | "packages (dccache)" | "downloads"
-    ) {
-        ""
-    } else {
-        tail
-    };
-
-    if tail.is_empty() {
-        prefix
-    } else {
-        format!("{prefix}/{tail}")
     }
 }
 
@@ -2615,6 +2684,62 @@ fn find_preview_base64(package: &DBPF<'_>, key: ResourceKeyParts) -> Option<Stri
     )
 }
 
+fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
+    let documents = app.path().document_dir().ok()?;
+    let path = documents
+        .join("Electronic Arts")
+        .join("The Sims 3")
+        .join("Thumbnails");
+    path.is_dir().then_some(path)
+}
+
+fn thumbnail_cache_file_order(resource_type: u32) -> [&'static str; 3] {
+    const CAS: &str = "CASThumbnails.package";
+    const OBJECTS: &str = "ObjectThumbnails.package";
+    const DOWNLOADS: &str = "DownloadsThumbnails.package";
+
+    match resource_type {
+        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE => [CAS, OBJECTS, DOWNLOADS],
+        TYPE_OBJD | TYPE_OBJK | TYPE_VPXY | TYPE_MODL | TYPE_MLOD | TYPE_RSLT | TYPE_FTPT
+        | TYPE_LITE | TYPE_RIG => [OBJECTS, CAS, DOWNLOADS],
+        _ => [CAS, OBJECTS, DOWNLOADS],
+    }
+}
+
+fn thumbnail_from_cache_package(path: &Path, instance: u64) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let package = DBPF::new(&bytes).ok()?;
+    encode_best_preview(
+        package
+            .files
+            .iter()
+            .filter(|entry| entry.instance == instance)
+            .map(|entry| (entry.data().len(), entry.data().to_vec())),
+    )
+}
+
+fn external_thumbnail_base64_from_dir(
+    thumbnails_dir: &Path,
+    key: ResourceKeyParts,
+) -> Option<String> {
+    for file_name in thumbnail_cache_file_order(key.resource_type) {
+        if let Some(preview) =
+            thumbnail_from_cache_package(&thumbnails_dir.join(file_name), key.instance)
+        {
+            return Some(preview);
+        }
+    }
+    None
+}
+
+fn external_thumbnail_base64(app: &AppHandle, key: ResourceKeyParts) -> Option<String> {
+    let thumbnails_dir = sims3_thumbnails_dir(app)?;
+    external_thumbnail_base64_from_dir(&thumbnails_dir, key)
+}
+
 fn selected_entry_indices(package: &DBPF<'_>, keys: &HashSet<String>) -> Vec<usize> {
     let expanded = expand_compound_keys(keys);
     package
@@ -3522,6 +3647,7 @@ fn collect_clone_keys(
     base_keys: &HashSet<String>,
     include_thumbnails: bool,
 ) -> Result<HashSet<String>, String> {
+    let name_map = package_resource_names(package);
     let mut resolved = HashSet::new();
     let mut queue = VecDeque::new();
 
@@ -3541,7 +3667,12 @@ fn collect_clone_keys(
                 }
             }
             TYPE_FACE => {
-                for part in face_group_members(package, parts, &package_resource_names(package)) {
+                for part in face_group_members(package, parts, &name_map) {
+                    enqueue_key(package, include_thumbnails, &mut resolved, &mut queue, part);
+                }
+            }
+            TYPE_SKINTONE => {
+                for part in tone_group_members(package, parts, &name_map) {
                     enqueue_key(package, include_thumbnails, &mut resolved, &mut queue, part);
                 }
             }
@@ -3557,7 +3688,8 @@ fn collect_clone_keys(
     while let Some(current) = queue.pop_front() {
         let discovered = match current.resource_type {
             TYPE_CASP => casp_direct_refs(package, current),
-            TYPE_FACE => face_group_members(package, current, &package_resource_names(package)),
+            TYPE_FACE => face_group_members(package, current, &name_map),
+            TYPE_SKINTONE => tone_group_members(package, current, &name_map),
             TYPE_OBJD => object_group_members(package, current),
             TYPE_OBJK => objk_direct_refs(package, current),
             TYPE_VPXY => vpxy_direct_refs(package, current),
@@ -4129,7 +4261,7 @@ pub fn scan_package_resources(payload: ScanPayload) -> Result<ScanResult, String
 }
 
 #[tauri::command]
-pub fn get_resource_preview(payload: PreviewPayload) -> Result<PreviewResult, String> {
+pub fn get_resource_preview(app: AppHandle, payload: PreviewPayload) -> Result<PreviewResult, String> {
     validate_package_extension(&payload.package_path)?;
     let mmap = open_package(&payload.package_path)?;
     let package = parse_package(&mmap)?;
@@ -4154,7 +4286,8 @@ pub fn get_resource_preview(payload: PreviewPayload) -> Result<PreviewResult, St
             "Type 0x{:08X} • Group 0x{:08X}",
             entry.resource_type, entry.resource_group
         ),
-        thumb_base64: find_preview_base64(&package, key),
+        thumb_base64: find_preview_base64(&package, key)
+            .or_else(|| external_thumbnail_base64(&app, key)),
     })
 }
 
@@ -4663,7 +4796,7 @@ fn collect_sim_simo_fallback_keys(sim: &DBPF<'_>) -> Result<HashSet<String>, Str
 
     remove_official_game_keys(&mut keys)?;
     if keys.is_empty() {
-        return Err("The .sim file does not contain referenced CC keys.".to_string());
+        return Err("The .sim file does not contain custom-content references after official game resources are excluded.".to_string());
     }
     Ok(keys)
 }
@@ -5085,7 +5218,8 @@ impl SaveGameReader {
                 known_sim_ids.insert(sim_id);
                 let context = UsageContext::Sim {
                     sim_id,
-                    sim_name: fallback_sim_name(sim_id),
+                    sim_name: crate::library::sime_export_name(entry.data())
+                        .unwrap_or_else(|| fallback_sim_name(sim_id)),
                     household_id: None,
                     household_name: None,
                     is_npc: false,
@@ -5760,6 +5894,13 @@ fn build_logical_items(package: &DBPF<'_>) -> Vec<ResourceItem> {
         package
             .files
             .iter()
+            .filter(|entry| entry.resource_type == TYPE_PATTERN)
+            .map(|entry| build_item(package, entry, &name_map)),
+    );
+    items.extend(
+        package
+            .files
+            .iter()
             .filter(|entry| entry.resource_type == TYPE_OBJD)
             .map(|entry| build_item(package, entry, &name_map)),
     );
@@ -5786,7 +5927,7 @@ fn fallback_items_from_matches(
         .filter(|entry| {
             matches!(
                 entry.resource_type,
-                TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD | TYPE_XML
+                TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN | TYPE_OBJD | TYPE_XML
             )
         })
         .filter(|entry| find_keys.contains(&key_string(entry)))
@@ -5836,7 +5977,7 @@ fn exact_matched_keys(package: &DBPF<'_>, find_keys: &HashSet<String>) -> Vec<St
 fn is_safe_logical_identifier(parts: ResourceKeyParts) -> bool {
     matches!(
         parts.resource_type,
-        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
+        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN | TYPE_OBJD
     )
 }
 
@@ -6662,6 +6803,85 @@ fn prepare_output_tree(
     Ok(())
 }
 
+fn usage_context_output_prefix(context: &UsageContext) -> String {
+    match context {
+        UsageContext::Sim {
+            sim_id,
+            sim_name,
+            household_name,
+            is_npc,
+            ..
+        } => {
+            let sim_name = unique_fallback_name(sim_name, *sim_id, "Sim");
+            if *is_npc {
+                format!("Packages/NPC/{sim_name}")
+            } else if let Some(household_name) = household_name
+                .as_ref()
+                .map(|name| sanitize_file_name(name))
+                .filter(|name| !name.is_empty() && name != "resource")
+            {
+                format!("Packages/Household {household_name}/{sim_name}")
+            } else {
+                format!("Packages/{sim_name}")
+            }
+        }
+        UsageContext::HouseholdObjects {
+            household_id,
+            household_name,
+            ..
+        } => {
+            let household_name = unique_fallback_name(household_name, *household_id, "Household");
+            format!("Packages/Household {household_name}/Household Objects")
+        }
+        UsageContext::CommunityLot {
+            lot_id, lot_name, ..
+        } => {
+            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
+            format!("Packages/Community Lots/{lot_name}")
+        }
+        UsageContext::ResidentialLot {
+            lot_id, lot_name, ..
+        } => {
+            let lot_name = unique_fallback_name(lot_name, *lot_id, "Lot");
+            format!("Packages/Residential Lots/{lot_name}")
+        }
+        UsageContext::World { world_name, .. } => {
+            let world_name = sanitize_file_name(world_name);
+            format!("Packages/{world_name} CCs")
+        }
+        UsageContext::Unresolved => "Packages/Unresolved".to_string(),
+    }
+}
+
+fn usage_relative_dir(context: &UsageContext, existing_rel_dir: &str) -> String {
+    let prefix = usage_context_output_prefix(context);
+    let tail = existing_rel_dir
+        .strip_prefix("Packages/")
+        .or_else(|| existing_rel_dir.strip_prefix("Packages"))
+        .unwrap_or(existing_rel_dir)
+        .trim_matches('/')
+        .trim_matches('\\');
+
+    // Source-storage buckets are useful in the normal export tree, but they are
+    // implementation details once the user explicitly asks for usage-based output.
+    // Keep meaningful Mods subfolders (Hair, Clothing, etc.) while dropping the
+    // DCBackup/DCCache/Downloads source labels from inside Sim/World contexts.
+    let tail = if matches!(
+        tail.to_ascii_lowercase().as_str(),
+        "packages (dcbackup)" | "packages (dccache)" | "downloads"
+    ) {
+        ""
+    } else {
+        tail
+    };
+
+    if tail.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}/{tail}")
+    }
+}
+
 fn apply_usage_contexts_to_found_items(
     items: Vec<FoundPackage>,
     usage_data: &InputUsageData,
@@ -6752,6 +6972,42 @@ fn output_folder_path(destination: &str, input_path: &str) -> PathBuf {
     PathBuf::from(destination).join(output_base_name(input_path))
 }
 
+fn copy_library_input_file(root: &Path, input_file: &str) -> Result<(), String> {
+    let source = Path::new(input_file);
+    if !source.is_file() {
+        return Err(format!("Library source file does not exist: {}", source.display()));
+    }
+
+    let extension = path_extension_lower(source);
+    let rel_dir = match extension.as_deref() {
+        Some("sim") => "SavedSims",
+        Some("package") => "Library",
+        _ => return Ok(()),
+    };
+
+    let file_name = source
+        .file_name()
+        .ok_or_else(|| format!("Library source file has no filename: {}", source.display()))?;
+    let target_dir = root.join(rel_dir);
+    create_dir_all(&target_dir).map_err(|e| {
+        format!(
+            "Could not create Library export folder '{}': {}",
+            target_dir.display(),
+            e
+        )
+    })?;
+    let target = target_dir.join(file_name);
+    std::fs::copy(source, &target).map_err(|e| {
+        format!(
+            "Could not copy Library source '{}' to '{}': {}",
+            source.display(),
+            target.display(),
+            e
+        )
+    })?;
+    Ok(())
+}
+
 fn output_zip_path(destination: &str, input_path: &str) -> PathBuf {
     PathBuf::from(destination).join(format!("{}.zip", output_base_name(input_path)))
 }
@@ -6781,6 +7037,20 @@ fn preview_from_package(package: &DBPF<'_>, key: Option<&str>) -> Option<String>
             None
         }
     })
+}
+
+fn preview_from_package_with_thumbnail_cache(
+    package: &DBPF<'_>,
+    key: Option<&str>,
+    thumbnails_dir: Option<&Path>,
+) -> Option<String> {
+    if let Some(found) = preview_from_package(package, key) {
+        return Some(found);
+    }
+
+    let parts = key.and_then(|value| parse_key(value).ok())?;
+    let thumbnails_dir = thumbnails_dir?;
+    external_thumbnail_base64_from_dir(thumbnails_dir, parts)
 }
 
 #[tauri::command]
@@ -7227,6 +7497,9 @@ fn export_ccs_inner(payload: ExportPayload) -> Result<String, String> {
     let root = output_folder_path(&payload.dest_folder, &payload.input_file);
     let input_keys = input_match_keys(&payload.input_file)?;
     prepare_output_tree(&root, &payload.selected_items, Some(&input_keys))?;
+    if payload.include_input_file {
+        copy_library_input_file(&root, &payload.input_file)?;
+    }
     Ok(root.display().to_string())
 }
 
@@ -7247,6 +7520,9 @@ fn zip_ccs_inner(payload: ExportPayload) -> Result<String, String> {
     let staged_root = temp_root.join(&base_name);
     let input_keys = input_match_keys(&payload.input_file)?;
     prepare_output_tree(&staged_root, &payload.selected_items, Some(&input_keys))?;
+    if payload.include_input_file {
+        copy_library_input_file(&staged_root, &payload.input_file)?;
+    }
     zip_tree(&staged_root, &zip_path)?;
     let _ = std::fs::remove_dir_all(&temp_root);
     Ok(zip_path.display().to_string())
@@ -7254,14 +7530,25 @@ fn zip_ccs_inner(payload: ExportPayload) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn get_package_preview(
+    app: AppHandle,
     payload: FoundPreviewPayload,
 ) -> Result<FoundPreviewResult, String> {
-    tauri::async_runtime::spawn_blocking(move || get_package_preview_inner(payload))
-        .await
-        .map_err(|e| format!("Preview task failed: {e}"))?
+    let thumbnails_dir = sims3_thumbnails_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        get_package_preview_inner_with_thumbnail_cache(payload, thumbnails_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Preview task failed: {e}"))?
 }
 
 fn get_package_preview_inner(payload: FoundPreviewPayload) -> Result<FoundPreviewResult, String> {
+    get_package_preview_inner_with_thumbnail_cache(payload, None)
+}
+
+fn get_package_preview_inner_with_thumbnail_cache(
+    payload: FoundPreviewPayload,
+    thumbnails_dir: Option<&Path>,
+) -> Result<FoundPreviewResult, String> {
     let item = payload.item;
     let preview_key = item.preview_key.as_deref();
     let thumb_base64 = if item.source_type == "downloads" {
@@ -7273,7 +7560,8 @@ fn get_package_preview_inner(payload: FoundPreviewPayload) -> Result<FoundPrevie
             let Ok(package) = DBPF::new(&payload) else {
                 continue;
             };
-            let preview = preview_from_package(&package, preview_key);
+            let preview =
+                preview_from_package_with_thumbnail_cache(&package, preview_key, thumbnails_dir);
             if preview.is_some() {
                 best = preview;
                 break;
@@ -7283,7 +7571,7 @@ fn get_package_preview_inner(payload: FoundPreviewPayload) -> Result<FoundPrevie
     } else {
         let bytes = read_dbpf_bytes(&item.container_path)?;
         let package = DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
-        preview_from_package(&package, preview_key)
+        preview_from_package_with_thumbnail_cache(&package, preview_key, thumbnails_dir)
     };
     Ok(FoundPreviewResult {
         id: item.id,
@@ -7433,6 +7721,90 @@ mod tests {
             hasher.update([0]);
         }
         format!("{:x}", hasher.finalize())
+    }
+
+    #[test]
+    fn external_thumbnail_cache_matches_instance_and_prefers_expected_cache() {
+        let root = temporary_test_dir("external_thumbnail_cache");
+        let thumbnails = root.join("Thumbnails");
+        create_dir_all(&thumbnails).unwrap();
+
+        let instance = 0x1234_5678_9ABC_DEF0u64;
+        let mut cas_png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        cas_png.extend_from_slice(&[1; 32]);
+        let mut object_png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        object_png.extend_from_slice(&[2; 64]);
+
+        write_test_package_full(
+            &thumbnails.join("CASThumbnails.package"),
+            &[(TYPE_THUM_LARGE, 1, instance, cas_png.as_slice())],
+        );
+        write_test_package_full(
+            &thumbnails.join("ObjectThumbnails.package"),
+            &[(0xAD366F96, 1, instance, object_png.as_slice())],
+        );
+
+        let cas_key = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance,
+        };
+        let object_key = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance,
+        };
+
+        let cas_found = external_thumbnail_base64_from_dir(&thumbnails, cas_key).unwrap();
+        let object_found = external_thumbnail_base64_from_dir(&thumbnails, object_key).unwrap();
+
+        assert_eq!(STANDARD.decode(cas_found).unwrap(), cas_png);
+        assert_eq!(STANDARD.decode(object_found).unwrap(), object_png);
+
+        let missing = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: instance + 1,
+        };
+        assert!(external_thumbnail_base64_from_dir(&thumbnails, missing).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn library_sim_source_is_copied_beside_packages_tree() {
+        let temp = temporary_test_dir("library_sim_source");
+        let source = temp.join("Joshua_Bachelor.sim");
+        std::fs::write(&source, b"sim-bytes").unwrap();
+        let root = temp.join("Output");
+        create_dir_all(root.join("Packages")).unwrap();
+
+        copy_library_input_file(&root, source.to_str().unwrap()).unwrap();
+
+        assert_eq!(
+            std::fs::read(root.join("SavedSims").join("Joshua_Bachelor.sim")).unwrap(),
+            b"sim-bytes"
+        );
+        assert!(root.join("Packages").is_dir());
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn library_package_source_is_copied_beside_packages_tree() {
+        let temp = temporary_test_dir("library_package_source");
+        let source = temp.join("Buckstar Bakery.package");
+        std::fs::write(&source, b"lot-bytes").unwrap();
+        let root = temp.join("Output");
+        create_dir_all(root.join("Packages")).unwrap();
+
+        copy_library_input_file(&root, source.to_str().unwrap()).unwrap();
+
+        assert_eq!(
+            std::fs::read(root.join("Library").join("Buckstar Bakery.package")).unwrap(),
+            b"lot-bytes"
+        );
+        assert!(root.join("Packages").is_dir());
+        std::fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]
@@ -7635,12 +8007,15 @@ mod tests {
             .iter()
             .filter_map(|item| item.usage_label.clone())
             .collect::<HashSet<_>>();
-        assert_eq!(scoped.len(), 5);
-        assert!(labels.contains("Household Objects: Familia Silva"));
-        assert!(labels.contains("Community Lot: Central Park"));
-        assert!(labels.contains("Residential Lot: Goth Manor"));
-        assert!(labels.contains("World: Sunset Valley"));
-        assert!(labels.contains("Sim: Bella Goth"));
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(labels.len(), 1);
+
+        let usage_label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(usage_label.contains("Household Objects: Familia Silva"));
+        assert!(usage_label.contains("Community Lot: Central Park"));
+        assert!(usage_label.contains("Residential Lot: Goth Manor"));
+        assert!(usage_label.contains("World: Sunset Valley"));
+        assert!(usage_label.contains("Sim: Bella Goth"));
 
         let serialized = serde_json::to_value(&scoped[0]).unwrap();
         assert!(serialized
@@ -7674,6 +8049,28 @@ mod tests {
 
     fn tgi_sime_fixture(parts: &[ResourceKeyParts]) -> Vec<u8> {
         let mut data = Vec::with_capacity(parts.len() * 16);
+        for part in parts {
+            data.extend(part.instance.to_le_bytes());
+            data.extend(part.resource_group.to_le_bytes());
+            data.extend(part.resource_type.to_le_bytes());
+        }
+        data
+    }
+
+    fn named_sime_fixture(name: &str, parts: &[ResourceKeyParts]) -> Vec<u8> {
+        let name_offset = 16usize;
+        let words = name.encode_utf16().collect::<Vec<_>>();
+        let mut data = vec![0u8; name_offset];
+
+        data[0..2].copy_from_slice(&4u16.to_le_bytes());
+        data[2..4].copy_from_slice(&0u16.to_le_bytes());
+        data[4..6].copy_from_slice(&0u16.to_le_bytes());
+        data[6..10].copy_from_slice(&(name_offset as u32).to_le_bytes());
+
+        data.extend((words.len() as i32).to_le_bytes());
+        for word in words {
+            data.extend(word.to_le_bytes());
+        }
         for part in parts {
             data.extend(part.instance.to_le_bytes());
             data.extend(part.resource_group.to_le_bytes());
@@ -7791,11 +8188,12 @@ mod tests {
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].selected_keys.len(), 2);
         assert!(scoped[0].selected_keys.contains(&dependency));
-        assert!(scoped[0].output_rel_dir.contains("Test Sim"));
+        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].usage_label.as_deref(), Some("Sim: Test Sim"));
     }
 
     #[test]
-    fn save_usage_keeps_two_sims_separate_and_duplicates_shared_cc_by_context() {
+    fn save_usage_consolidates_shared_cc_and_keeps_all_sim_usage_labels() {
         let temp = temporary_test_dir("save_usage_two_sims");
         let save = temp.join("Sunset Valley.sims3");
         create_dir_all(&save).unwrap();
@@ -7839,13 +8237,13 @@ mod tests {
             vec![&key_string_from_parts(shared_hair)],
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
-        let dirs = scoped
-            .iter()
-            .map(|item| item.output_rel_dir.clone())
-            .collect::<HashSet<_>>();
-        assert_eq!(scoped.len(), 2);
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [AAA1]")));
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [BBB2]")));
+
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        let label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(label.contains("Sim: Sim [AAA1]"));
+        assert!(label.contains("Sim: Sim [BBB2]"));
+
         std::fs::remove_dir_all(temp).unwrap();
     }
 
@@ -7878,9 +8276,12 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages");
         assert!(scoped[0]
-            .output_rel_dir
-            .starts_with("Packages/Sunset Valley CCs"));
+            .usage_label
+            .as_deref()
+            .unwrap_or_default()
+            .contains("World: Sunset Valley"));
         std::fs::remove_dir_all(temp).unwrap();
     }
 
@@ -7966,6 +8367,96 @@ mod tests {
     }
 
     #[test]
+    fn save_usage_recovers_sim_and_household_names_without_duplicating_output() {
+        let temp = temporary_test_dir("save_usage_real_names");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+
+        let sim_id = 0xAAA1u64;
+        let household_id = 0x1234u64;
+        let simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x101,
+        };
+        let hair = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x9999,
+        };
+
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[(TYPE_SIME, sim_id, &named_sime_fixture("Joshua_Bachelor", &[simo]))],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[(TYPE_SIMO, simo.instance, &simo_fixture(&[hair]))],
+        );
+
+        let mut famd = famd_fixture("Veiga");
+        famd.extend(sim_id.to_le_bytes());
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[(TYPE_FAMD, household_id, &famd)],
+        );
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        let item = test_found(
+            "Hair",
+            "C:/Mods/Hair.package",
+            vec![&key_string_from_parts(hair)],
+        );
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        let label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(label.contains("Household: Veiga"));
+        assert!(label.contains("Sim: Joshua Bachelor"));
+
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_usage_keeps_one_physical_cc_for_multiple_sim_users() {
+        let key = "0x034AEECB-0x00000000-0x0000000000009999".to_string();
+        let item = test_found("Body Hair", "C:/Mods/BodyHair.package", vec![&key]);
+        let usage = InputUsageData {
+            all_keys: HashSet::from([key.clone()]),
+            usage: vec![
+                UsageReference {
+                    key: key.clone(),
+                    context: UsageContext::Sim {
+                        sim_id: 1,
+                        sim_name: "Joshua Bachelor".to_string(),
+                        household_id: Some(10),
+                        household_name: Some("Bachelor".to_string()),
+                        is_npc: false,
+                    },
+                },
+                UsageReference {
+                    key,
+                    context: UsageContext::Sim {
+                        sim_id: 2,
+                        sim_name: "Michael Bachelor".to_string(),
+                        household_id: Some(10),
+                        household_name: Some("Bachelor".to_string()),
+                        is_npc: false,
+                    },
+                },
+            ],
+        };
+
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        let label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(label.contains("Sim: Joshua Bachelor"));
+        assert!(label.contains("Sim: Michael Bachelor"));
+    }
+
+    #[test]
     fn save_usage_scopes_inventory_object_to_unambiguous_household() {
         let temp = temporary_test_dir("save_usage_household_inventory");
         let save = temp.join("Sunset Valley.sims3");
@@ -7991,7 +8482,11 @@ mod tests {
 
         write_test_package(
             &save.join("TravelDB.package"),
-            &[(TYPE_SIME, sim_id, &tgi_sime_fixture(&[simo]))],
+            &[(
+                TYPE_SIME,
+                sim_id,
+                &named_sime_fixture("Joshua_Bachelor", &[simo]),
+            )],
         );
         write_test_package(
             &save.join("SunsetExportDB.package"),
@@ -8017,9 +8512,11 @@ mod tests {
         );
         let sim_scoped = apply_usage_contexts_to_found_items(vec![sim_item], &usage);
         assert_eq!(sim_scoped.len(), 1);
-        assert!(sim_scoped[0]
-            .output_rel_dir
-            .starts_with("Packages/Household Veiga/Sim [AAA1]"));
+        assert_eq!(sim_scoped[0].output_rel_dir, "Packages");
+        let sim_usage = sim_scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(sim_usage.contains("Household: Veiga"));
+        assert!(sim_usage.contains("Sim: Joshua Bachelor"));
+        assert!(!sim_usage.contains("Sim [AAA1]"));
 
         let object_item = test_found(
             "Chair",
@@ -8028,10 +8525,12 @@ mod tests {
         );
         let object_scoped = apply_usage_contexts_to_found_items(vec![object_item], &usage);
         assert_eq!(object_scoped.len(), 1);
-        assert_eq!(
-            object_scoped[0].output_rel_dir,
-            "Packages/Household Veiga/Household Objects"
-        );
+        assert_eq!(object_scoped[0].output_rel_dir, "Packages");
+        assert!(object_scoped[0]
+            .usage_label
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Household Objects: Veiga"));
 
         std::fs::remove_dir_all(temp).unwrap();
     }
@@ -8070,10 +8569,12 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(
-            scoped[0].output_rel_dir,
-            "Packages/Household Goth/Household Objects"
-        );
+        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert!(scoped[0]
+            .usage_label
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Household Objects: Goth"));
 
         std::fs::remove_dir_all(temp).unwrap();
     }
@@ -9510,156 +10011,144 @@ mod tests {
     }
 
     #[test]
-    fn merged_casp_clone_keeps_direct_dependencies_only() {
-        let temp = temporary_test_dir("merged_casp_dependencies");
-        let source = temp.join("merged.package");
-
-        let casp_instance = 0x100u64;
-        let dependency_instance = 0x200u64;
-        let unrelated_instance = 0x300u64;
-        let mut casp_data = vec![0u8; 9];
-        casp_data[4..8].copy_from_slice(&0i32.to_le_bytes());
-        casp_data[8] = 1;
-        casp_data.extend_from_slice(&dependency_instance.to_le_bytes());
-        casp_data.extend_from_slice(&0u32.to_le_bytes());
-        casp_data.extend_from_slice(&TYPE_BBLN.to_le_bytes());
-
+    fn merged_pattern_is_detected_as_logical_cc_and_extracted_without_siblings() {
+        let temp = temporary_test_dir("merged_pattern_detection");
+        let source = temp.join("merged-patterns.package");
+        let pattern_a = 0xCAFEu64;
+        let pattern_b = 0xBABEu64;
         write_test_package(
             &source,
             &[
-                (TYPE_CASP, casp_instance, casp_data.as_slice()),
-                (TYPE_BBLN, dependency_instance, b""),
-                (TYPE_BBLN, unrelated_instance, b""),
+                (TYPE_PATTERN, pattern_a, b"pattern-a"),
+                (TYPE_PATTERN, pattern_b, b"pattern-b"),
             ],
         );
 
-        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
-        let package = DBPF::new(&bytes).unwrap();
-        let selected = HashSet::from([format!(
-            "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
-        )]);
-        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+        let selected_key =
+            format!("0x{TYPE_PATTERN:08X}-0x00000000-0x{pattern_a:016X}");
+        let mut results = Vec::new();
+        scan_package_container(
+            &source,
+            "mods",
+            "Packages",
+            false,
+            false,
+            &HashSet::from([selected_key]),
+            &mut results,
+            None,
+        );
 
-        assert!(closure.contains(&format!(
-            "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
-        )));
-        assert!(closure.contains(&format!(
-            "0x{TYPE_BBLN:08X}-0x00000000-0x{dependency_instance:016X}"
-        )));
-        assert!(!closure.contains(&format!(
-            "0x{TYPE_BBLN:08X}-0x00000000-0x{unrelated_instance:016X}"
-        )));
+        let items = deduplicate_detected_candidates(results);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].output_mode, "clone");
+
+        let output = temp.join("Output");
+        prepare_output_tree(&output, &items, None).unwrap();
+        let created = WalkDir::new(output.join("Packages"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_file())
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+
+        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone = DBPF::new(&clone_bytes).unwrap();
+        assert!(clone.files.iter().any(|entry| {
+            entry.resource_type == TYPE_PATTERN && entry.instance == pattern_a
+        }));
+        assert!(!clone.files.iter().any(|entry| {
+            entry.resource_type == TYPE_PATTERN && entry.instance == pattern_b
+        }));
+
         std::fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]
-    fn merged_face_clone_keeps_bgeo_and_fbln_dependencies() {
-        let temp = temporary_test_dir("merged_face_dependencies");
-        let source = temp.join("merged.package");
+    fn merged_skin_clone_keeps_tone_companion_resources_like_splitter() {
+        let temp = temporary_test_dir("merged_skin_tone_dependencies");
+        let source = temp.join("merged-skins.package");
 
-        let face_instance = 0x110u64;
-        let bgeo_instance = 0x220u64;
-        let fbln_instance = 0x330u64;
-        let unrelated_instance = 0x440u64;
-        let face_data = format!(
-            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X} \
-             0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
-        );
-
-        write_test_package(
-            &source,
-            &[
-                (TYPE_FACE, face_instance, face_data.as_bytes()),
-                (TYPE_BGEO, bgeo_instance, b""),
-                (TYPE_FBLN, fbln_instance, b""),
-                (TYPE_BGEO, unrelated_instance, b""),
-            ],
-        );
-
-        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
-        let package = DBPF::new(&bytes).unwrap();
-        let selected = HashSet::from([format!(
-            "0x{TYPE_FACE:08X}-0x00000000-0x{face_instance:016X}"
-        )]);
-        let closure = collect_clone_keys(&package, &selected, false).unwrap();
-
-        assert!(closure.contains(&format!(
-            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X}"
-        )));
-        assert!(closure.contains(&format!(
-            "0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
-        )));
-        assert!(!closure.contains(&format!(
-            "0x{TYPE_BGEO:08X}-0x00000000-0x{unrelated_instance:016X}"
-        )));
-        std::fs::remove_dir_all(temp).unwrap();
-    }
-
-    #[test]
-    fn merged_object_clone_follows_objk_vpxy_model_geometry_and_texture_chain() {
-        let temp = temporary_test_dir("merged_object_dependencies");
-        let source = temp.join("merged.package");
-
-        let object_instance = 0x120u64;
-        let vpxy_instance = 0x230u64;
-        let modl_instance = 0x340u64;
-        let mlod_instance = 0x450u64;
-        let geom_instance = 0x560u64;
-        let txtc_instance = 0x670u64;
-        let unrelated_instance = 0x780u64;
-
-        let objk_data = format!(
-            "0x{TYPE_VPXY:08X}-0x00000000-0x{vpxy_instance:016X}"
-        );
-        let vpxy_data = format!(
-            "0x{TYPE_MODL:08X}-0x00000000-0x{modl_instance:016X}"
-        );
-        let modl_data = format!(
-            "0x{TYPE_MLOD:08X}-0x00000000-0x{mlod_instance:016X} \
-             0x{TYPE_GEOM:08X}-0x00000000-0x{geom_instance:016X} \
-             0x{TYPE_TXTC:08X}-0x00000000-0x{txtc_instance:016X}"
-        );
+        let tone_a = 0xA100u64;
+        let image_a = 0xA200u64;
+        let tone_b = 0xB100u64;
+        let image_b = 0xB200u64;
+        let mut key_names = BTreeMap::new();
+        // Technical suffix noise mirrors the cases handled by the Splitter's
+        // normalized _KEY family names. Before this port, the Packer could keep
+        // only TONE and drop its image resources from a merged clone.
+        key_names.insert(tone_a, "CreatorA_Skin_XML".to_string());
+        key_names.insert(image_a, "CreatorA_Skin_IMG".to_string());
+        key_names.insert(tone_b, "CreatorB_Skin_XML".to_string());
+        key_names.insert(image_b, "CreatorB_Skin_IMG".to_string());
+        let key_data = build_key_data_from_names(&key_names);
 
         write_test_package(
             &source,
             &[
-                (TYPE_OBJD, object_instance, b""),
-                (TYPE_OBJK, object_instance, objk_data.as_bytes()),
-                (TYPE_VPXY, vpxy_instance, vpxy_data.as_bytes()),
-                (TYPE_MODL, modl_instance, modl_data.as_bytes()),
-                (TYPE_MLOD, mlod_instance, b""),
-                (TYPE_GEOM, geom_instance, b""),
-                (TYPE_TXTC, txtc_instance, b""),
-                (TYPE_GEOM, unrelated_instance, b""),
+                (TYPE_SKINTONE, tone_a, b"tone-a"),
+                (TYPE_IMG, image_a, b"image-a"),
+                (TYPE_SKINTONE, tone_b, b"tone-b"),
+                (TYPE_IMG, image_b, b"image-b"),
+                (TYPE_KEY, 0, key_data.as_slice()),
             ],
         );
 
-        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
-        let package = DBPF::new(&bytes).unwrap();
-        let selected = HashSet::from([format!(
-            "0x{TYPE_OBJD:08X}-0x00000000-0x{object_instance:016X}"
-        )]);
-        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+        let selected_key =
+            format!("0x{TYPE_SKINTONE:08X}-0x00000000-0x{tone_a:016X}");
+        let mut results = Vec::new();
+        scan_package_container(
+            &source,
+            "mods",
+            "Packages",
+            false,
+            false,
+            &HashSet::from([selected_key]),
+            &mut results,
+            None,
+        );
 
-        for (resource_type, instance) in [
-            (TYPE_OBJD, object_instance),
-            (TYPE_OBJK, object_instance),
-            (TYPE_VPXY, vpxy_instance),
-            (TYPE_MODL, modl_instance),
-            (TYPE_MLOD, mlod_instance),
-            (TYPE_GEOM, geom_instance),
-            (TYPE_TXTC, txtc_instance),
-        ] {
-            assert!(
-                closure.contains(&format!(
-                    "0x{resource_type:08X}-0x00000000-0x{instance:016X}"
-                )),
-                "missing dependency type 0x{resource_type:08X}, instance 0x{instance:016X}"
-            );
-        }
-        assert!(!closure.contains(&format!(
-            "0x{TYPE_GEOM:08X}-0x00000000-0x{unrelated_instance:016X}"
+        let items = deduplicate_detected_candidates(results);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].output_mode, "clone");
+
+        let output = temp.join("Output");
+        prepare_output_tree(&output, &items, None).unwrap();
+        let created = WalkDir::new(output.join("Packages"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_file())
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+
+        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone = DBPF::new(&clone_bytes).unwrap();
+        let clone_keys = clone.files.iter().map(key_string).collect::<HashSet<_>>();
+
+        assert!(clone_keys.contains(&format!(
+            "0x{TYPE_SKINTONE:08X}-0x00000000-0x{tone_a:016X}"
         )));
+        assert!(clone_keys.contains(&format!(
+            "0x{TYPE_IMG:08X}-0x00000000-0x{image_a:016X}"
+        )));
+        assert!(!clone_keys.contains(&format!(
+            "0x{TYPE_SKINTONE:08X}-0x00000000-0x{tone_b:016X}"
+        )));
+        assert!(!clone_keys.contains(&format!(
+            "0x{TYPE_IMG:08X}-0x00000000-0x{image_b:016X}"
+        )));
+
+        let cloned_names = raw_package_key_names(&clone);
+        assert_eq!(
+            cloned_names.get(&tone_a).map(String::as_str),
+            Some("CreatorA_Skin_XML")
+        );
+        assert_eq!(
+            cloned_names.get(&image_a).map(String::as_str),
+            Some("CreatorA_Skin_IMG")
+        );
+        assert!(!cloned_names.contains_key(&tone_b));
+        assert!(!cloned_names.contains_key(&image_b));
+
         std::fs::remove_dir_all(temp).unwrap();
     }
 
@@ -9792,33 +10281,6 @@ mod tests {
         assert_eq!(verify_route(&standard), VerifyRoute::Usage);
     }
 
-    #[test]
-    fn usage_paths_hide_storage_bucket_names_but_keep_meaningful_subfolders() {
-        let context = UsageContext::Sim {
-            sim_id: 0xAAAA,
-            sim_name: "Sim [AAAA]".to_string(),
-            household_id: None,
-            household_name: None,
-            is_npc: false,
-        };
-
-        assert_eq!(
-            usage_relative_dir(&context, "Packages/Packages (DCBackup)"),
-            "Packages/Sim [AAAA]"
-        );
-        assert_eq!(
-            usage_relative_dir(&context, "Packages/Packages (DCCache)"),
-            "Packages/Sim [AAAA]"
-        );
-        assert_eq!(
-            usage_relative_dir(&context, "Downloads"),
-            "Packages/Sim [AAAA]"
-        );
-        assert_eq!(
-            usage_relative_dir(&context, "Packages/Hair"),
-            "Packages/Sim [AAAA]/Hair"
-        );
-    }
 
     #[test]
     fn verify_stats_reports_missing_references_without_counting_context_duplicates() {
@@ -9862,5 +10324,242 @@ mod tests {
         assert_eq!(stats.found_items, 1);
         assert_eq!(stats.suppressed_candidates, 3);
         assert_eq!(stats.sim_contexts, 2);
+    }
+
+#[test]
+    fn save_usage_keeps_two_sims_separate_and_duplicates_shared_cc_by_context() {
+        let temp = temporary_test_dir("save_usage_two_sims");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+
+        let simo_a = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x101,
+        };
+        let simo_b = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x202,
+        };
+        let shared_hair = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x9999,
+        };
+
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[
+                (TYPE_SIME, 0xAAA1, &tgi_sime_fixture(&[simo_a])),
+                (TYPE_SIME, 0xBBB2, &tgi_sime_fixture(&[simo_b])),
+            ],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[
+                (TYPE_SIMO, simo_a.instance, &simo_fixture(&[shared_hair])),
+                (TYPE_SIMO, simo_b.instance, &simo_fixture(&[shared_hair])),
+            ],
+        );
+        write_test_package(&save.join("Sunset Valley.nhd"), &[(TYPE_REFS, 1, b"")]);
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        let item = test_found(
+            "HairShared",
+            "C:/Mods/HairShared.package",
+            vec![&key_string_from_parts(shared_hair)],
+        );
+        let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
+        let dirs = scoped
+            .iter()
+            .map(|item| item.output_rel_dir.clone())
+            .collect::<HashSet<_>>();
+        assert_eq!(scoped.len(), 2);
+        assert!(dirs.iter().any(|dir| dir.contains("Sim [AAA1]")));
+        assert!(dirs.iter().any(|dir| dir.contains("Sim [BBB2]")));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+#[test]
+    fn usage_paths_hide_storage_bucket_names_but_keep_meaningful_subfolders() {
+        let context = UsageContext::Sim {
+            sim_id: 0xAAAA,
+            sim_name: "Sim [AAAA]".to_string(),
+            household_id: None,
+            household_name: None,
+            is_npc: false,
+        };
+
+        assert_eq!(
+            usage_relative_dir(&context, "Packages/Packages (DCBackup)"),
+            "Packages/Sim [AAAA]"
+        );
+        assert_eq!(
+            usage_relative_dir(&context, "Packages/Packages (DCCache)"),
+            "Packages/Sim [AAAA]"
+        );
+        assert_eq!(
+            usage_relative_dir(&context, "Downloads"),
+            "Packages/Sim [AAAA]"
+        );
+        assert_eq!(
+            usage_relative_dir(&context, "Packages/Hair"),
+            "Packages/Sim [AAAA]/Hair"
+        );
+    }
+
+#[test]
+    fn merged_casp_clone_keeps_direct_dependencies_only() {
+        let temp = temporary_test_dir("merged_casp_dependencies");
+        let source = temp.join("merged.package");
+
+        let casp_instance = 0x100u64;
+        let dependency_instance = 0x200u64;
+        let unrelated_instance = 0x300u64;
+        let mut casp_data = vec![0u8; 9];
+        casp_data[4..8].copy_from_slice(&0i32.to_le_bytes());
+        casp_data[8] = 1;
+        casp_data.extend_from_slice(&dependency_instance.to_le_bytes());
+        casp_data.extend_from_slice(&0u32.to_le_bytes());
+        casp_data.extend_from_slice(&TYPE_BBLN.to_le_bytes());
+
+        write_test_package(
+            &source,
+            &[
+                (TYPE_CASP, casp_instance, casp_data.as_slice()),
+                (TYPE_BBLN, dependency_instance, b""),
+                (TYPE_BBLN, unrelated_instance, b""),
+            ],
+        );
+
+        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let selected = HashSet::from([format!(
+            "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
+        )]);
+        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+
+        assert!(closure.contains(&format!(
+            "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
+        )));
+        assert!(closure.contains(&format!(
+            "0x{TYPE_BBLN:08X}-0x00000000-0x{dependency_instance:016X}"
+        )));
+        assert!(!closure.contains(&format!(
+            "0x{TYPE_BBLN:08X}-0x00000000-0x{unrelated_instance:016X}"
+        )));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+#[test]
+    fn merged_face_clone_keeps_bgeo_and_fbln_dependencies() {
+        let temp = temporary_test_dir("merged_face_dependencies");
+        let source = temp.join("merged.package");
+
+        let face_instance = 0x110u64;
+        let bgeo_instance = 0x220u64;
+        let fbln_instance = 0x330u64;
+        let unrelated_instance = 0x440u64;
+        let face_data = format!(
+            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X} \
+             0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
+        );
+
+        write_test_package(
+            &source,
+            &[
+                (TYPE_FACE, face_instance, face_data.as_bytes()),
+                (TYPE_BGEO, bgeo_instance, b""),
+                (TYPE_FBLN, fbln_instance, b""),
+                (TYPE_BGEO, unrelated_instance, b""),
+            ],
+        );
+
+        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let selected = HashSet::from([format!(
+            "0x{TYPE_FACE:08X}-0x00000000-0x{face_instance:016X}"
+        )]);
+        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+
+        assert!(closure.contains(&format!(
+            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X}"
+        )));
+        assert!(closure.contains(&format!(
+            "0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
+        )));
+        assert!(!closure.contains(&format!(
+            "0x{TYPE_BGEO:08X}-0x00000000-0x{unrelated_instance:016X}"
+        )));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+#[test]
+    fn merged_object_clone_follows_objk_vpxy_model_geometry_and_texture_chain() {
+        let temp = temporary_test_dir("merged_object_dependencies");
+        let source = temp.join("merged.package");
+
+        let object_instance = 0x120u64;
+        let vpxy_instance = 0x230u64;
+        let modl_instance = 0x340u64;
+        let mlod_instance = 0x450u64;
+        let geom_instance = 0x560u64;
+        let txtc_instance = 0x670u64;
+        let unrelated_instance = 0x780u64;
+
+        let objk_data = format!(
+            "0x{TYPE_VPXY:08X}-0x00000000-0x{vpxy_instance:016X}"
+        );
+        let vpxy_data = format!(
+            "0x{TYPE_MODL:08X}-0x00000000-0x{modl_instance:016X}"
+        );
+        let modl_data = format!(
+            "0x{TYPE_MLOD:08X}-0x00000000-0x{mlod_instance:016X} \
+             0x{TYPE_GEOM:08X}-0x00000000-0x{geom_instance:016X} \
+             0x{TYPE_TXTC:08X}-0x00000000-0x{txtc_instance:016X}"
+        );
+
+        write_test_package(
+            &source,
+            &[
+                (TYPE_OBJD, object_instance, b""),
+                (TYPE_OBJK, object_instance, objk_data.as_bytes()),
+                (TYPE_VPXY, vpxy_instance, vpxy_data.as_bytes()),
+                (TYPE_MODL, modl_instance, modl_data.as_bytes()),
+                (TYPE_MLOD, mlod_instance, b""),
+                (TYPE_GEOM, geom_instance, b""),
+                (TYPE_TXTC, txtc_instance, b""),
+                (TYPE_GEOM, unrelated_instance, b""),
+            ],
+        );
+
+        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let package = DBPF::new(&bytes).unwrap();
+        let selected = HashSet::from([format!(
+            "0x{TYPE_OBJD:08X}-0x00000000-0x{object_instance:016X}"
+        )]);
+        let closure = collect_clone_keys(&package, &selected, false).unwrap();
+
+        for (resource_type, instance) in [
+            (TYPE_OBJD, object_instance),
+            (TYPE_OBJK, object_instance),
+            (TYPE_VPXY, vpxy_instance),
+            (TYPE_MODL, modl_instance),
+            (TYPE_MLOD, mlod_instance),
+            (TYPE_GEOM, geom_instance),
+            (TYPE_TXTC, txtc_instance),
+        ] {
+            assert!(
+                closure.contains(&format!(
+                    "0x{resource_type:08X}-0x00000000-0x{instance:016X}"
+                )),
+                "missing dependency type 0x{resource_type:08X}, instance 0x{instance:016X}"
+            );
+        }
+        assert!(!closure.contains(&format!(
+            "0x{TYPE_GEOM:08X}-0x00000000-0x{unrelated_instance:016X}"
+        )));
+        std::fs::remove_dir_all(temp).unwrap();
     }
 }
