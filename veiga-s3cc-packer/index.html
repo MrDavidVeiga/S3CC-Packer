@@ -295,15 +295,10 @@
           </div>
 
           <div class="cc-links-export-bar">
-            <div class="cc-links-export-destination">
-              <button id="cc-links-destination-btn" class="secondary-btn" type="button"></button>
-              <div id="cc-links-destination-path" class="path-label cc-links-path"></div>
-            </div>
-            <div class="cc-links-export-actions">
+            <div class="cc-links-export-actions" role="group" aria-label="CC Links export format">
               <button class="secondary-btn cc-export-btn" data-format="xlsx" type="button">XLSX</button>
               <button class="secondary-btn cc-export-btn" data-format="csv" type="button">CSV</button>
               <button class="secondary-btn cc-export-btn" data-format="txt" type="button">TXT</button>
-              <button class="secondary-btn cc-export-btn" data-format="compact" type="button">Compact</button>
               <button class="secondary-btn cc-export-btn cc-export-platform" data-format="tumblr" type="button">Tumblr</button>
               <button class="secondary-btn cc-export-btn cc-export-secondary" data-format="mts" type="button">MTS</button>
               <button class="secondary-btn cc-export-btn cc-export-secondary" data-format="simblr" type="button">Simblr.cc</button>
@@ -311,6 +306,18 @@
               <button class="secondary-btn cc-export-btn cc-export-secondary" data-format="md" type="button">MD</button>
               <button class="secondary-btn cc-export-btn cc-export-secondary" data-format="html" type="button">HTML</button>
             </div>
+            <div class="cc-links-export-options">
+              <label class="cc-links-export-mode">
+                <input id="cc-links-export-standard" name="cc-links-export-mode" type="radio" value="standard" />
+                <span id="cc-links-export-standard-label"></span>
+              </label>
+              <label class="cc-links-export-mode">
+                <input id="cc-links-export-compact" name="cc-links-export-mode" type="radio" value="compact" />
+                <span id="cc-links-export-compact-label"></span>
+              </label>
+              <span id="cc-links-export-help" class="cc-links-export-help" tabindex="0" role="img">?</span>
+            </div>
+            <div id="cc-links-export-summary" class="cc-links-export-summary hidden"></div>
           </div>
         </section>
       </main>
