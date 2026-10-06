@@ -153,6 +153,9 @@ const I18N = {
     ccLinksSearchGoogle: "Search Google",
     ccLinksNoUrl: "No URL",
     ccLinksMasterEntries: "catalog entries",
+    ccLinksSharedUrlWarning: "This URL is linked to more than one creator.",
+    ccLinksMarkCollab: "Mark as collab",
+    ccLinksCollabAllowed: "Shared URL accepted as a collaboration.",
     languageName: {
       en: "English",
       es: "Español",
@@ -286,6 +289,9 @@ const I18N = {
     ccLinksSearchGoogle: "Buscar en Google",
     ccLinksNoUrl: "Sin URL",
     ccLinksMasterEntries: "entradas del catálogo",
+    ccLinksSharedUrlWarning: "Esta URL está asociada a más de un creador.",
+    ccLinksMarkCollab: "Marcar como collab",
+    ccLinksCollabAllowed: "URL compartida aceptada como colaboración.",
     languageName: {
       en: "English",
       es: "Español",
@@ -419,6 +425,9 @@ const I18N = {
     ccLinksSearchGoogle: "Pesquisar no Google",
     ccLinksNoUrl: "Sem URL",
     ccLinksMasterEntries: "entradas no catálogo",
+    ccLinksSharedUrlWarning: "Esta URL está associada a mais de um criador.",
+    ccLinksMarkCollab: "Marcar como collab",
+    ccLinksCollabAllowed: "URL compartilhada aceita como colaboração.",
     languageName: {
       en: "English",
       es: "Español",
@@ -1042,6 +1051,38 @@ function renderPreview() {
   el.previewPath.textContent = sourceItem?.containerPath || state.previewItem.path;
 }
 
+function normalizedCcLinksUrl(value) {
+  return String(value || "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
+function ccLinksUrlConflict(row) {
+  const url = normalizedCcLinksUrl(row?.url);
+  if (!url || state.ccLinks.allowedSharedUrls.has(url)) return false;
+  const creators = new Set(
+    state.ccLinks.rows
+      .filter((item) => normalizedCcLinksUrl(item?.url) === url)
+      .map((item) => String(item?.creator || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  return creators.size > 1;
+}
+
+function ccLinksCreatorProfileByCreator(value) {
+  const key = String(value || "").trim().toLowerCase();
+  if (!key) return null;
+  return state.ccLinks.creatorProfiles.find(
+    (profile) => String(profile?.creator || "").trim().toLowerCase() === key,
+  ) || null;
+}
+
+function ccLinksCreatorProfileByHandle(value) {
+  const key = String(value || "").trim().replace(/^@+/, "").toLowerCase();
+  if (!key) return null;
+  return state.ccLinks.creatorProfiles.find(
+    (profile) => String(profile?.tumblrHandle || "").trim().replace(/^@+/, "").toLowerCase() === key,
+  ) || null;
+}
+
 function ccLinksCounts() {
   return {
     matched: state.ccLinks.rows.filter((row) => row.status === "matched").length,
@@ -1266,6 +1307,23 @@ function renderCcLinksRows() {
       markCcLinksDirty(row);
     });
     urlCell.appendChild(urlInput);
+    if (ccLinksUrlConflict(row)) {
+      const warning = document.createElement("div");
+      warning.className = "cc-link-url-warning";
+      const warningText = document.createElement("span");
+      warningText.textContent = t("ccLinksSharedUrlWarning");
+      const allow = document.createElement("button");
+      allow.type = "button";
+      allow.className = "mini-btn";
+      allow.textContent = t("ccLinksMarkCollab");
+      allow.addEventListener("click", () => {
+        const normalized = normalizedCcLinksUrl(row.url);
+        if (normalized) state.ccLinks.allowedSharedUrls.add(normalized);
+        render();
+      });
+      warning.append(warningText, allow);
+      urlCell.appendChild(warning);
+    }
 
     const usedCell = document.createElement("div");
     usedCell.className = "cc-link-used";
