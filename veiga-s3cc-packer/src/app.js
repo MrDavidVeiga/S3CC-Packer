@@ -1223,6 +1223,10 @@ function renderCcLinksRows() {
         row.catalogFileName = candidate.fileName || row.detectedName;
         row.url = candidate.url || "";
         row.tumblrHandle = candidate.tumblrHandle || "";
+        row.type = candidate.type || "";
+        row.resourceType = candidate.resourceType || "";
+        row.instance = candidate.instance || "";
+        row.tgi = candidate.tgi || "";
         row.catalogRow = candidate.catalogRow ?? null;
         row.score = candidate.score || 0;
         row.status = "matched";
