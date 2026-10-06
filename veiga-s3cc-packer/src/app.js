@@ -1137,10 +1137,6 @@ function ccLinksMasterWritable() {
 function markCcLinksDirty(row) {
   if (!row || row.status !== "matched") {
     render();
-  if (state.ccLinks.autoSave && ccLinksMasterWritable()) {
-    clearTimeout(ccLinksAutosaveTimer);
-    ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 450);
-  }
     return;
   }
 
@@ -1149,6 +1145,11 @@ function markCcLinksDirty(row) {
     (item) => item?._dirty && item.status === "matched",
   );
   render();
+
+  if (state.ccLinks.autoSave && ccLinksMasterWritable()) {
+    clearTimeout(ccLinksAutosaveTimer);
+    ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 450);
+  }
 }
 
 function renderCcLinks() {
@@ -1403,6 +1404,42 @@ function renderCcLinksRows() {
     usedCell.textContent = Array.isArray(row.usedBy) && row.usedBy.length ? row.usedBy.join(", ") : "—";
 
     const actionCell = document.createElement("div");
+
+    const preview = document.createElement("button");
+    preview.className = "mini-btn";
+    preview.type = "button";
+    preview.innerHTML = '<i class="fa-regular fa-image" aria-hidden="true"></i>';
+    preview.title = t("ccLinksPreview");
+    preview.addEventListener("click", async () => {
+      if (row._previewOpen) {
+        row._previewOpen = false;
+        render();
+        return;
+      }
+
+      const sourceItem = state.foundItems.find((candidate) => candidate.id === row.id);
+      if (!sourceItem) return;
+      try {
+        const result = await invoke("get_package_preview", { payload: { item: sourceItem } });
+        row._previewBase64 = result?.thumbBase64 || "";
+        row._previewOpen = true;
+        render();
+      } catch (error) {
+        console.error(error);
+      }
+    });
+    actionCell.appendChild(preview);
+
+    if (!state.ccLinks.autoSave && row._dirty && row.status === "matched" && ccLinksMasterWritable()) {
+      const saveRow = document.createElement("button");
+      saveRow.className = "mini-btn";
+      saveRow.type = "button";
+      saveRow.innerHTML = '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>';
+      saveRow.title = t("ccLinksSaveRow");
+      saveRow.addEventListener("click", () => saveCcCatalog(false, row));
+      actionCell.appendChild(saveRow);
+    }
+
     const search = document.createElement("button");
     search.className = "mini-btn";
     search.type = "button";
@@ -1507,22 +1544,32 @@ async function saveCcCatalog(silent = false, onlyRow = null) {
     state.ccLinks.isSaving
   ) return;
 
+  const rowsToSave = state.ccLinks.rows.filter(
+    (row) => row?._dirty && row.status === "matched" && (!onlyRow || row === onlyRow),
+  );
+  if (!rowsToSave.length) return;
+
   state.ccLinks.isSaving = true;
   render();
   try {
     const result = await invoke("save_cc_catalog", {
       payload: {
         masterFile: state.ccLinks.masterFile,
-        rows: state.ccLinks.rows.filter(
-          (row) => row?._dirty && row.status === "matched",
-        ),
+        rows: rowsToSave,
       },
     });
-    state.ccLinks.rows.forEach((row) => {
+
+    rowsToSave.forEach((row) => {
       delete row._dirty;
     });
-    state.ccLinks.isDirty = false;
-    await loadCcCatalog();
+    state.ccLinks.isDirty = state.ccLinks.rows.some(
+      (row) => row?._dirty && row.status === "matched",
+    );
+
+    if (!onlyRow) {
+      await loadCcCatalog();
+    }
+
     const details = [
       t("ccLinksSavedMaster"),
       `${t("ccLinksUpdated")}: ${Number(result?.updated || 0)}`,
