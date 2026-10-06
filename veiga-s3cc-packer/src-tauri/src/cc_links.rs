@@ -1311,6 +1311,30 @@ fn grouped_link_rows(rows: &[CatalogMatchRow]) -> BTreeMap<(String, String), Vec
     groups
 }
 
+fn write_compact_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
+    let mut groups: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for row in rows {
+        let type_name = row.metadata.type_name.trim();
+        let Some(url) = browser_url(&row.url) else { continue; };
+        if type_name.is_empty() { continue; }
+        groups
+            .entry(type_name.to_string())
+            .or_default()
+            .entry(url.to_ascii_lowercase())
+            .or_insert(url);
+    }
+
+    let mut file = File::create(path).map_err(|error| error.to_string())?;
+    for (type_name, urls) in groups {
+        writeln!(file, "{type_name}").map_err(|error| error.to_string())?;
+        for url in urls.into_values() {
+            writeln!(file, "{url}").map_err(|error| error.to_string())?;
+        }
+        writeln!(file).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn write_text(path: &Path, rows: &[CatalogMatchRow]) -> Result<(), String> {
     let mut file = File::create(path).map_err(|e| e.to_string())?;
     let missing = rows
@@ -1724,6 +1748,7 @@ pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExp
             "csv" => ("csv", ""),
             "md" => ("md", ""),
             "txt" => ("txt", ""),
+            "compact" => ("txt", " - Compact"),
             "tumblr" => ("txt", " - Tumblr"),
             "mts" => ("txt", " - Mod The Sims"),
             "simblr" => ("txt", " - Simblr"),
@@ -1740,6 +1765,7 @@ pub async fn export_cc_links(payload: CatalogExportPayload) -> Result<CatalogExp
             "csv" => write_csv(&path, &payload.rows)?,
             "md" => write_markdown(&path, &payload.rows)?,
             "txt" => write_text(&path, &payload.rows)?,
+            "compact" => write_compact_text(&path, &payload.rows)?,
             "tumblr" => write_tumblr_text(&path, &payload.rows)?,
             "mts" => write_mts_text(&path, &payload.rows)?,
             "simblr" => write_simblr_text(&path, &payload.rows)?,
