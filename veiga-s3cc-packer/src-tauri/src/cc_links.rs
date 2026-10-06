@@ -610,7 +610,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
                 file_name: entry.file_name.clone(),
                 url: entry.url.clone(),
                 tumblr_handle: entry.tumblr_handle.clone(),
-            metadata: CatalogMetadata::default(),
+                metadata: entry.metadata.clone(),
                 catalog_row: Some(entry.catalog_row),
                 score,
             });
@@ -635,7 +635,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
             catalog_file_name: first.file_name.clone(),
             url: first.url.clone(),
             tumblr_handle: first.tumblr_handle.clone(),
-            metadata: CatalogMetadata::default(),
+            metadata: first.metadata.clone(),
             catalog_row: first.catalog_row,
             status: "possible".to_string(),
             score: first.score,
