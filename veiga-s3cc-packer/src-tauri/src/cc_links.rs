@@ -819,12 +819,15 @@ fn save_csv_catalog(
         .iter()
         .position(|row| row.iter().any(|cell| !cell.trim().is_empty()))
         .ok_or_else(|| "The catalog is empty.".to_string())?;
-    let headers = rows[first_nonempty].clone();
+    let header_row = rows.iter()
+        .position(|row| detected_catalog_indices(row).is_some())
+        .unwrap_or(first_nonempty);
+    let headers = rows[header_row].clone();
     let detected = detected_catalog_indices(&headers);
     let (creator_idx, file_idx, url_idx, mut tumblr_idx) = catalog_indices(&headers);
     let (mut type_idx, _, _, _) = optional_catalog_indices(&headers);
     let has_headers = detected.is_some();
-    let mut next_extra_idx = rows[first_nonempty].len();
+    let mut next_extra_idx = rows[header_row].len();
 
     if tumblr_idx.is_none()
         && rows_to_save
@@ -838,8 +841,8 @@ fn save_csv_catalog(
         }
         let new_idx = next_extra_idx;
         next_extra_idx += 1;
-        ensure_len(&mut rows[first_nonempty], new_idx + 1);
-        rows[first_nonempty][new_idx] = "Tumblr Handle".to_string();
+        ensure_len(&mut rows[header_row], new_idx + 1);
+        rows[header_row][new_idx] = "Tumblr Handle".to_string();
         tumblr_idx = Some(new_idx);
     }
 
@@ -852,8 +855,8 @@ fn save_csv_catalog(
             return Err("Type cannot be added safely to a headerless CSV catalog.".to_string());
         }
         let new_idx = next_extra_idx;
-        ensure_len(&mut rows[first_nonempty], new_idx + 1);
-        rows[first_nonempty][new_idx] = "Type".to_string();
+        ensure_len(&mut rows[header_row], new_idx + 1);
+        rows[header_row][new_idx] = "Type".to_string();
         type_idx = Some(new_idx);
     }
 
