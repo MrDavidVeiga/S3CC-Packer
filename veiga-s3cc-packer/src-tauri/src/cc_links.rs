@@ -822,7 +822,9 @@ fn save_csv_catalog(
     let headers = rows[first_nonempty].clone();
     let detected = detected_catalog_indices(&headers);
     let (creator_idx, file_idx, url_idx, mut tumblr_idx) = catalog_indices(&headers);
+    let (mut type_idx, _, _, _) = optional_catalog_indices(&headers);
     let has_headers = detected.is_some();
+    let mut next_extra_idx = rows[first_nonempty].len();
 
     if tumblr_idx.is_none()
         && rows_to_save
@@ -834,16 +836,32 @@ fn save_csv_catalog(
                 "Tumblr Handle cannot be added safely to a headerless CSV catalog.".to_string(),
             );
         }
-        let new_idx = rows[first_nonempty].len();
+        let new_idx = next_extra_idx;
+        next_extra_idx += 1;
         ensure_len(&mut rows[first_nonempty], new_idx + 1);
         rows[first_nonempty][new_idx] = "Tumblr Handle".to_string();
         tumblr_idx = Some(new_idx);
     }
 
+    if type_idx.is_none()
+        && rows_to_save
+            .iter()
+            .any(|row| !row.metadata.type_name.trim().is_empty())
+    {
+        if !has_headers {
+            return Err("Type cannot be added safely to a headerless CSV catalog.".to_string());
+        }
+        let new_idx = next_extra_idx;
+        ensure_len(&mut rows[first_nonempty], new_idx + 1);
+        rows[first_nonempty][new_idx] = "Type".to_string();
+        type_idx = Some(new_idx);
+    }
+
     let required_len = 1 + creator_idx
         .max(file_idx)
         .max(url_idx)
-        .max(tumblr_idx.unwrap_or(0));
+        .max(tumblr_idx.unwrap_or(0))
+        .max(type_idx.unwrap_or(0));
     let mut updated = 0usize;
     let mut added = 0usize;
 
@@ -857,6 +875,9 @@ fn save_csv_catalog(
                 rows[index][tumblr_col] =
                     row.tumblr_handle.trim().trim_start_matches('@').to_string();
             }
+            if let Some(type_col) = type_idx {
+                rows[index][type_col] = row.metadata.type_name.trim().to_string();
+            }
             updated += 1;
         } else {
             let mut new_row = vec![String::new(); required_len];
@@ -865,6 +886,9 @@ fn save_csv_catalog(
             new_row[url_idx] = row.url.trim().to_string();
             if let Some(tumblr_col) = tumblr_idx {
                 new_row[tumblr_col] = row.tumblr_handle.trim().trim_start_matches('@').to_string();
+            }
+            if let Some(type_col) = type_idx {
+                new_row[type_col] = row.metadata.type_name.trim().to_string();
             }
             rows.push(new_row);
             added += 1;
@@ -980,6 +1004,9 @@ fn save_xlsx_catalog(
     let sheet = book
         .get_sheet_mut(&0)
         .ok_or_else(|| "The XLSX catalog does not contain a worksheet.".to_string())?;
+    let (mut type_idx, _, _, _) = optional_catalog_indices(&rows[first_nonempty]);
+    let mut next_extra_idx = rows[first_nonempty].len();
+    let header_row = start_row + first_nonempty as u32 + 1;
 
     if tumblr_idx.is_none()
         && rows_to_save
@@ -991,8 +1018,8 @@ fn save_xlsx_catalog(
                 "Tumblr Handle cannot be added safely to a headerless XLSX catalog.".to_string(),
             );
         }
-        let new_idx = rows[first_nonempty].len();
-        let header_row = start_row + first_nonempty as u32 + 1;
+        let new_idx = next_extra_idx;
+        next_extra_idx += 1;
         let column = start_col + new_idx as u32 + 1;
         sheet
             .get_cell_mut((column, header_row))
@@ -1000,10 +1027,25 @@ fn save_xlsx_catalog(
         tumblr_idx = Some(new_idx);
     }
 
+    if type_idx.is_none()
+        && rows_to_save
+            .iter()
+            .any(|row| !row.metadata.type_name.trim().is_empty())
+    {
+        if !has_headers {
+            return Err("Type cannot be added safely to a headerless XLSX catalog.".to_string());
+        }
+        let new_idx = next_extra_idx;
+        let column = start_col + new_idx as u32 + 1;
+        sheet.get_cell_mut((column, header_row)).set_value("Type");
+        type_idx = Some(new_idx);
+    }
+
     let creator_col = start_col + creator_idx as u32 + 1;
     let file_col = start_col + file_idx as u32 + 1;
     let url_col = start_col + url_idx as u32 + 1;
     let tumblr_col = tumblr_idx.map(|index| start_col + index as u32 + 1);
+    let type_col = type_idx.map(|index| start_col + index as u32 + 1);
     let mut next_row = start_row
         .saturating_add(rows.len() as u32)
         .saturating_add(1);
@@ -1034,6 +1076,11 @@ fn save_xlsx_catalog(
             sheet
                 .get_cell_mut((column, target_row))
                 .set_value(row.tumblr_handle.trim().trim_start_matches('@'));
+        }
+        if let Some(column) = type_col {
+            sheet
+                .get_cell_mut((column, target_row))
+                .set_value(row.metadata.type_name.trim());
         }
     }
 
