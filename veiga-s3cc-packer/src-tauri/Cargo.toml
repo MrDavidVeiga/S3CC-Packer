@@ -1,6 +1,6 @@
 [package]
 name = "veiga-s3cc-packer"
-version = "3.2.0"
+version = "3.2.0-beta.1"
 edition = "2021"
 
 [lib]
