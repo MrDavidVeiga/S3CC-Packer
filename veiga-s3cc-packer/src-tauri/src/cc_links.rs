@@ -180,10 +180,20 @@ fn detected_catalog_indices(headers: &[String]) -> Option<(usize, usize, usize, 
     let creator = find(&[
         "creator",
         "creatorname",
+        "creatorconverter",
+        "creatororconverter",
+        "creatorandconverter",
         "author",
         "criador",
+        "criadorconversor",
+        "criadorouconversor",
         "autor",
         "nomecriador",
+        "creador",
+        "creadorconvertidor",
+        "creadoroconvertidor",
+        "autorcreador",
+        "nombrecreador",
     ]);
     let file_name = find(&[
         "filename",
@@ -197,6 +207,12 @@ fn detected_catalog_indices(headers: &[String]) -> Option<(usize, usize, usize, 
         "nomedoficheiro",
         "nomeitem",
         "nomedoitem",
+        "nombrearchivo",
+        "nombredelarchivo",
+        "nombreitem",
+        "nombredelitem",
+        "elemento",
+        "nombreelemento",
     ]);
     let url = find(&[
         "url",
@@ -206,6 +222,13 @@ fn detected_catalog_indices(headers: &[String]) -> Option<(usize, usize, usize, 
         "downloadurl",
         "downloadlink",
         "origem",
+        "fonte",
+        "enlace",
+        "vinculo",
+        "fuente",
+        "urlfuente",
+        "enlacededescarga",
+        "urldedescarga",
     ]);
     let tumblr_handle = find(&[
         "tumblr",
@@ -233,10 +256,10 @@ fn optional_catalog_indices(headers: &[String]) -> (Option<usize>, Option<usize>
         normalized.iter().position(|header| aliases.iter().any(|alias| header == alias))
     };
     (
-        find(&["type", "tipo", "category", "categoria"]),
-        find(&["resourcetype", "tipoderecurso", "tiporecurso"]),
-        find(&["instance", "instanceid", "instancia"]),
-        find(&["tgi", "resourcekey", "resourceid"]),
+        find(&["type", "tipo", "category", "categoria", "contenttype", "tipodeconteudo", "tipodecontenido"]),
+        find(&["resourcetype", "tipoderecurso", "tiporecurso", "tipoderecursointerno"]),
+        find(&["instance", "instanceid", "instancia", "idinstancia"]),
+        find(&["tgi", "resourcekey", "resourceid", "chavederecurso", "claverecurso"]),
     )
 }
 
@@ -2226,6 +2249,65 @@ mod tests {
         assert_eq!(shoes.creator, "Shoe Creator");
         assert_eq!(shoes.url, "https://shoes.example");
 
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn localized_creator_converter_headers_are_detected() {
+        for headers in [
+            vec!["Creator / Converter", "File Name", "URL", "Type"],
+            vec!["Criador / Conversor", "Nome do Arquivo", "Link", "Tipo"],
+            vec!["Creador / Convertidor", "Nombre del archivo", "Enlace", "Tipo"],
+        ] {
+            let headers = headers.into_iter().map(str::to_string).collect::<Vec<_>>();
+            let detected = detected_catalog_indices(&headers);
+            assert!(detected.is_some(), "failed to detect headers: {headers:?}");
+            let (creator, file, url, _) = detected.unwrap();
+            assert_eq!((creator, file, url), (0, 1, 2));
+            let (type_idx, _, _, _) = optional_catalog_indices(&headers);
+            assert_eq!(type_idx, Some(3));
+        }
+    }
+
+    #[test]
+    fn csv_save_persists_type_and_creator_converter_header() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_cc_links_type_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("catalog.csv");
+        std::fs::write(
+            &path,
+            "Creator / Converter,File Name,URL,Type\nOld,Hair.package,https://old.example,Hair\n",
+        ).unwrap();
+
+        let row = CatalogMatchRow {
+            id: "1".into(),
+            detected_name: "Hair".into(),
+            output_file_name: "Hair.package".into(),
+            creator: "New Creator".into(),
+            catalog_file_name: "Hair.package".into(),
+            url: "https://new.example".into(),
+            tumblr_handle: String::new(),
+            metadata: CatalogMetadata {
+                type_name: "CAS Hair".into(),
+                ..CatalogMetadata::default()
+            },
+            catalog_row: Some(2),
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+
+        save_csv_catalog(&path, &[&row]).unwrap();
+        let entries = read_csv_catalog(&path).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].creator, "New Creator");
+        assert_eq!(entries[0].metadata.type_name, "CAS Hair");
         std::fs::remove_dir_all(root).unwrap();
     }
 
