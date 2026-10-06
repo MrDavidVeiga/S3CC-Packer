@@ -1549,6 +1549,12 @@ async function saveCcCatalog(silent = false, onlyRow = null) {
   );
   if (!rowsToSave.length) return;
 
+  const pendingRows = onlyRow
+    ? state.ccLinks.rows
+        .filter((row) => row !== onlyRow && row?._dirty)
+        .map((row) => ({ ...row, _dirty: true }))
+    : [];
+
   state.ccLinks.isSaving = true;
   render();
   try {
@@ -1566,8 +1572,16 @@ async function saveCcCatalog(silent = false, onlyRow = null) {
       (row) => row?._dirty && row.status === "matched",
     );
 
-    if (!onlyRow) {
-      await loadCcCatalog();
+    await loadCcCatalog();
+
+    if (onlyRow && pendingRows.length) {
+      for (const pending of pendingRows) {
+        const current = state.ccLinks.rows.find((row) => row.id === pending.id);
+        if (current) Object.assign(current, pending, { _dirty: true });
+      }
+      state.ccLinks.isDirty = state.ccLinks.rows.some(
+        (row) => row?._dirty && row.status === "matched",
+      );
     }
 
     const details = [
