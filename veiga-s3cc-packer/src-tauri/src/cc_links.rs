@@ -14,12 +14,26 @@ use crate::commands::FoundPackage;
 
 const POSSIBLE_MATCH_THRESHOLD: f64 = 0.90;
 
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogMetadata {
+    #[serde(default, rename = "type")]
+    pub type_name: String,
+    #[serde(default)]
+    pub resource_type: String,
+    #[serde(default)]
+    pub instance: String,
+    #[serde(default)]
+    pub tgi: String,
+}
+
 #[derive(Debug, Clone)]
 struct CatalogEntry {
     creator: String,
     file_name: String,
     url: String,
     tumblr_handle: String,
+    metadata: CatalogMetadata,
     normalized_name: String,
     catalog_row: u32,
 }
@@ -41,6 +55,8 @@ pub struct CatalogCandidate {
     pub url: String,
     #[serde(default)]
     pub tumblr_handle: String,
+    #[serde(flatten, default)]
+    pub metadata: CatalogMetadata,
     #[serde(default)]
     pub catalog_row: Option<u32>,
     pub score: f64,
@@ -57,6 +73,8 @@ pub struct CatalogMatchRow {
     pub url: String,
     #[serde(default)]
     pub tumblr_handle: String,
+    #[serde(flatten, default)]
+    pub metadata: CatalogMetadata,
     #[serde(default)]
     pub catalog_row: Option<u32>,
     pub status: String,
@@ -208,6 +226,19 @@ fn catalog_indices(headers: &[String]) -> (usize, usize, usize, Option<usize>) {
     detected_catalog_indices(headers).unwrap_or((0, 1, 2, None))
 }
 
+fn optional_catalog_indices(headers: &[String]) -> (Option<usize>, Option<usize>, Option<usize>, Option<usize>) {
+    let normalized = headers.iter().map(|h| normalize_header(h)).collect::<Vec<_>>();
+    let find = |aliases: &[&str]| {
+        normalized.iter().position(|header| aliases.iter().any(|alias| header == alias))
+    };
+    (
+        find(&["type", "tipo", "category", "categoria"]),
+        find(&["resourcetype", "tipoderecurso", "tiporecurso"]),
+        find(&["instance", "instanceid", "instancia"]),
+        find(&["tgi", "resourcekey", "resourceid"]),
+    )
+}
+
 fn entries_from_rows_with_offset(
     rows: Vec<Vec<String>>,
     row_offset: u32,
@@ -234,6 +265,7 @@ fn entries_from_rows_with_offset(
 
     let detected_headers = detected_catalog_indices(&first_row);
     let (creator_idx, file_idx, url_idx, tumblr_idx) = catalog_indices(&first_row);
+    let (type_idx, resource_type_idx, instance_idx, tgi_idx) = optional_catalog_indices(&first_row);
     let data_start = if detected_headers.is_some() { 1 } else { 0 };
     let required_max = creator_idx.max(file_idx).max(url_idx);
 
@@ -258,6 +290,12 @@ fn entries_from_rows_with_offset(
                 .and_then(|index| row.get(index))
                 .map(|value| value.trim().trim_start_matches('@').to_string())
                 .unwrap_or_default(),
+            metadata: CatalogMetadata {
+                type_name: type_idx.and_then(|index| row.get(index)).map(|v| v.trim().to_string()).unwrap_or_default(),
+                resource_type: resource_type_idx.and_then(|index| row.get(index)).map(|v| v.trim().to_string()).unwrap_or_default(),
+                instance: instance_idx.and_then(|index| row.get(index)).map(|v| v.trim().to_string()).unwrap_or_default(),
+                tgi: tgi_idx.and_then(|index| row.get(index)).map(|v| v.trim().to_string()).unwrap_or_default(),
+            },
             normalized_name,
             catalog_row: row_offset + relative_row as u32 + 1,
         });
@@ -441,10 +479,20 @@ fn unique_candidates(candidates: Vec<CatalogCandidate>) -> Vec<CatalogCandidate>
             candidate.url.to_lowercase()
         );
         if let Some(index) = seen.get(&key).copied() {
-            if out[index].tumblr_handle.trim().is_empty()
-                && !candidate.tumblr_handle.trim().is_empty()
-            {
-                out[index].tumblr_handle = candidate.tumblr_handle;
+            if out[index].tumblr_handle.trim().is_empty() && !candidate.tumblr_handle.trim().is_empty() {
+                out[index].tumblr_handle = candidate.tumblr_handle.clone();
+            }
+            if out[index].metadata.type_name.trim().is_empty() && !candidate.metadata.type_name.trim().is_empty() {
+                out[index].metadata.type_name = candidate.metadata.type_name.clone();
+            }
+            if out[index].metadata.resource_type.trim().is_empty() && !candidate.metadata.resource_type.trim().is_empty() {
+                out[index].metadata.resource_type = candidate.metadata.resource_type.clone();
+            }
+            if out[index].metadata.instance.trim().is_empty() && !candidate.metadata.instance.trim().is_empty() {
+                out[index].metadata.instance = candidate.metadata.instance.clone();
+            }
+            if out[index].metadata.tgi.trim().is_empty() && !candidate.metadata.tgi.trim().is_empty() {
+                out[index].metadata.tgi = candidate.metadata.tgi.clone();
             }
         } else {
             seen.insert(key, out.len());
@@ -500,6 +548,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
             file_name: entry.file_name.clone(),
             url: entry.url.clone(),
             tumblr_handle: entry.tumblr_handle.clone(),
+            metadata: entry.metadata.clone(),
             catalog_row: Some(entry.catalog_row),
             score: 1.0,
         })
@@ -516,6 +565,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
             catalog_file_name: candidate.file_name.clone(),
             url: candidate.url.clone(),
             tumblr_handle: candidate.tumblr_handle.clone(),
+            metadata: candidate.metadata.clone(),
             catalog_row: candidate.catalog_row,
             status: "matched".to_string(),
             score: 1.0,
@@ -534,6 +584,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
             catalog_file_name: first.file_name.clone(),
             url: first.url.clone(),
             tumblr_handle: first.tumblr_handle.clone(),
+            metadata: first.metadata.clone(),
             catalog_row: first.catalog_row,
             status: "possible".to_string(),
             score: 1.0,
@@ -559,6 +610,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
                 file_name: entry.file_name.clone(),
                 url: entry.url.clone(),
                 tumblr_handle: entry.tumblr_handle.clone(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: Some(entry.catalog_row),
                 score,
             });
@@ -583,6 +635,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
             catalog_file_name: first.file_name.clone(),
             url: first.url.clone(),
             tumblr_handle: first.tumblr_handle.clone(),
+            metadata: CatalogMetadata::default(),
             catalog_row: first.catalog_row,
             status: "possible".to_string(),
             score: first.score,
@@ -598,6 +651,7 @@ fn match_target(target: &CatalogTarget, entries: &[CatalogEntry]) -> CatalogMatc
             catalog_file_name: strip_cc_extension(&target.output_file_name),
             url: String::new(),
             tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
             catalog_row: None,
             status: "missing".to_string(),
             score: 0.0,
@@ -1671,6 +1725,7 @@ mod tests {
             file_name: "AV_Set_Dibella".into(),
             url: "https://example.com/dibella".into(),
             tumblr_handle: "artvitalex".into(),
+            metadata: CatalogMetadata::default(),
             normalized_name: normalize_cc_name("AV_Set_Dibella"),
             catalog_row: 2,
         }];
@@ -1703,6 +1758,7 @@ mod tests {
                 catalog_file_name: "Item A".into(),
                 url: "https://example.com/set".into(),
                 tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: None,
                 status: "matched".into(),
                 score: 1.0,
@@ -1717,6 +1773,7 @@ mod tests {
                 catalog_file_name: "Item B".into(),
                 url: "https://example.com/set".into(),
                 tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: None,
                 status: "matched".into(),
                 score: 1.0,
@@ -1766,6 +1823,7 @@ mod tests {
             catalog_file_name: "Item".into(),
             url: "https://example.com".into(),
             tumblr_handle: "@artvitalex".into(),
+            metadata: CatalogMetadata::default(),
             catalog_row: None,
             status: "matched".into(),
             score: 1.0,
@@ -1786,6 +1844,7 @@ mod tests {
                 catalog_file_name: "AV_Set_Item_A".into(),
                 url: "https://example.com/set".into(),
                 tumblr_handle: "artvitalex".into(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: None,
                 status: "matched".into(),
                 score: 1.0,
@@ -1800,6 +1859,7 @@ mod tests {
                 catalog_file_name: "AV_Set_Item_B".into(),
                 url: "https://example.com/set".into(),
                 tumblr_handle: "artvitalex".into(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: None,
                 status: "matched".into(),
                 score: 1.0,
@@ -1887,6 +1947,7 @@ mod tests {
                 catalog_file_name: "Missing Hair".into(),
                 url: String::new(),
                 tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: None,
                 status: "missing".into(),
                 score: 0.0,
@@ -1901,6 +1962,7 @@ mod tests {
                 catalog_file_name: "Invalid URL Hair".into(),
                 url: "example.invalid/path".into(),
                 tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
                 catalog_row: None,
                 status: "matched".into(),
                 score: 1.0,
@@ -1951,6 +2013,7 @@ mod tests {
             catalog_file_name: "Hair_A.package".into(),
             url: "https://new.example".into(),
             tumblr_handle: "newcreator".into(),
+            metadata: CatalogMetadata::default(),
             catalog_row: Some(2),
             status: "matched".into(),
             score: 1.0,
@@ -1965,6 +2028,7 @@ mod tests {
             catalog_file_name: "Shoes_B.package".into(),
             url: "https://shoes.example".into(),
             tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
             catalog_row: None,
             status: "matched".into(),
             score: 1.0,
@@ -2005,6 +2069,7 @@ mod tests {
             file_name: "Hair A".into(),
             url: "https://example.com/a".into(),
             tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
             normalized_name: normalize_cc_name("Hair A"),
             catalog_row: 2,
         }];
@@ -2017,6 +2082,7 @@ mod tests {
                 file_name: "Hair_A.package".into(),
                 url: "https://example.com/b".into(),
                 tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
                 normalized_name: normalize_cc_name("Hair_A.package"),
                 catalog_row: 3,
             },
