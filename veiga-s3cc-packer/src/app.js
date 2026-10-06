@@ -484,6 +484,11 @@ const FILTER_LABELS = {
   }
 };
 
+const STORAGE_KEYS = Object.freeze({
+  modsFolder: "veigaS3ccPacker.lastModsFolder",
+  exportFolder: "veigaS3ccPacker.lastExportFolder",
+});
+
 const state = {
   lang: getSystemLanguage(),
   inputMode: "standard",
@@ -508,8 +513,8 @@ const state = {
     save: null,
   },
   selectedFile: "",
-  modsFolder: "",
-  destinationFolder: "",
+  modsFolder: localStorage.getItem(STORAGE_KEYS.modsFolder) || "",
+  destinationFolder: localStorage.getItem(STORAGE_KEYS.exportFolder) || "",
   sims3Sources: {
     rootFolder: "",
     downloadsFolder: "",
@@ -527,6 +532,7 @@ const state = {
   },
   isVerifying: false,
   verifyProgress: 0,
+  verifyMessage: "",
   isZipping: false,
   zipProgress: 0,
   zipMessage: "",
@@ -825,9 +831,11 @@ function setInputMode(mode) {
 }
 
 function setLang(lang) {
+  const refreshLibrary = state.library.items.length > 0;
   state.lang = lang;
   state.isLangMenuOpen = false;
   render();
+  if (refreshLibrary) void scanLibrary();
 }
 
 function render() {
@@ -1631,6 +1639,45 @@ function toggleItem(id) {
   render();
 }
 
+function rememberedFolder(key, currentValue = "") {
+  return currentValue || localStorage.getItem(key) || undefined;
+}
+
+function rememberExportFolder(path) {
+  if (typeof path !== "string" || !path) return;
+  state.destinationFolder = path;
+  localStorage.setItem(STORAGE_KEYS.exportFolder, path);
+}
+
+function renderPreservingAnalysisScroll(owner = state.analysisOwner) {
+  const scrollNode = owner === "library"
+    ? el.libraryGrid
+    : owner === "save"
+      ? el.saveList
+      : null;
+  const scrollTop = scrollNode?.scrollTop ?? null;
+  render();
+  if (scrollNode && scrollTop !== null) scrollNode.scrollTop = scrollTop;
+}
+
+function updateProgressUi(progress, message) {
+  const value = Math.max(0, Math.min(100, Number(progress) || 0));
+  el.progressBar.style.width = `${value}%`;
+  el.progressValue.textContent = `${value}%`;
+  if (message) el.progressMessage.textContent = message;
+}
+
+async function revealLibrarySelection() {
+  const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
+  if (!item?.path) return;
+
+  try {
+    await revealItemInDir(item.path);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 async function validateAndSetInput(path) {
   if (typeof path !== "string" || !path) return false;
   try {
@@ -1651,7 +1698,17 @@ async function pickInputFile() {
   const chooseFolder = await showConfirm(t("chooseInputPrompt"), {
     okText: t("chooseInputFolder"),
     cancelText: t("chooseInputFile"),
+    dismissValue: null,
+    escapeValue: null,
   });
+
+  if (chooseFolder === null) {
+    state.currentPage = "packer";
+    state.mainTab = "standard";
+    render();
+    return;
+  }
+
   const result = chooseFolder
     ? await open({ directory: true, multiple: false })
     : await open({
@@ -1663,17 +1720,26 @@ async function pickInputFile() {
 
 async function pickModsFolder() {
   closeMenus();
-  const result = await open({ directory: true, multiple: false });
+  const result = await open({
+    directory: true,
+    multiple: false,
+    defaultPath: rememberedFolder(STORAGE_KEYS.modsFolder, state.modsFolder),
+  });
 
   if (typeof result === "string") {
     state.modsFolder = result;
+    localStorage.setItem(STORAGE_KEYS.modsFolder, result);
     render();
   }
 }
 
 async function pickDestinationFolder() {
   closeMenus();
-  const result = await open({ directory: true, multiple: false });
+  const result = await open({
+    directory: true,
+    multiple: false,
+    defaultPath: rememberedFolder(STORAGE_KEYS.exportFolder, state.destinationFolder),
+  });
 
   if (typeof result === "string") {
     state.destinationFolder = result;
@@ -1733,6 +1799,7 @@ async function verify(options = {}) {
   state.selectedFile = inputFile;
   state.isVerifying = true;
   state.verifyProgress = 0;
+  state.verifyMessage = "";
   state.isZipping = false;
   state.zipProgress = 0;
   state.zipMessage = "";
@@ -1750,7 +1817,7 @@ async function verify(options = {}) {
   state.ccLinks.isDirty = false;
   state.ccLinks.sourceSignature = "";
   closeMenus();
-  render();
+  renderPreservingAnalysisScroll(owner);
 
   try {
     const result = await invoke("verify_ccs", {
@@ -1777,11 +1844,14 @@ async function verify(options = {}) {
   } catch (error) {
     console.error(error);
     await showError(`${t("verify")}\n${String(error)}`);
+    if (owner === "library") state.libraryResultsModalOpen = false;
+    if (owner === "save") state.saveResultsModalOpen = false;
   } finally {
     state.isVerifying = false;
     state.verifyProgress = 100;
+    state.verifyMessage = "";
     storeAnalysisSession(state.analysisOwner);
-    render();
+    renderPreservingAnalysisScroll(owner);
   }
 }
 
@@ -1789,7 +1859,7 @@ async function loadPreview(item) {
   try {
     const preview = await invoke("get_package_preview", { payload: { item } });
     state.previewItem = preview;
-    render();
+    renderPreservingAnalysisScroll(state.analysisOwner);
   } catch (error) {
     console.error(error);
   }
@@ -1866,7 +1936,8 @@ async function exportSelected() {
   const destinationFolder = await open({
     directory: true,
     multiple: false,
-    title: state.inputMode === "save"
+    defaultPath: rememberedFolder(STORAGE_KEYS.exportFolder, state.destinationFolder),
+    title: state.analysisOwner === "save"
       ? t("exportSaveFolderDialog")
       : t("exportFolderDialog"),
   });
@@ -1881,6 +1952,7 @@ async function exportSelected() {
         selectedItems: currentSelectedItems(),
         inputFile: state.selectedFile,
         destFolder: destinationFolder,
+        includeInputFile: state.analysisOwner === "library",
       },
     });
   } catch (error) {
@@ -1889,6 +1961,8 @@ async function exportSelected() {
     return;
   }
 
+  rememberExportFolder(destinationFolder);
+  renderPreservingAnalysisScroll(state.analysisOwner);
   await revealExportDestination(exportResult, destinationFolder);
 }
 
@@ -1899,7 +1973,8 @@ async function zipSelected() {
   const destinationFolder = await open({
     directory: true,
     multiple: false,
-    title: state.inputMode === "save"
+    defaultPath: rememberedFolder(STORAGE_KEYS.exportFolder, state.destinationFolder),
+    title: state.analysisOwner === "save"
       ? t("exportSaveZipDialog")
       : t("exportZipDialog"),
   });
@@ -1908,7 +1983,7 @@ async function zipSelected() {
   state.isZipping = true;
   state.zipProgress = 0;
   state.zipMessage = t("zipPreparing");
-  render();
+  renderPreservingAnalysisScroll(state.analysisOwner);
 
   let zipPath;
   try {
@@ -1917,8 +1992,10 @@ async function zipSelected() {
         selectedItems: currentSelectedItems(),
         inputFile: state.selectedFile,
         destFolder: destinationFolder,
+        includeInputFile: state.analysisOwner === "library",
       },
     });
+    rememberExportFolder(destinationFolder);
   } catch (error) {
     console.error(error);
     await showError(`${t("zip")}\n${String(error)}`);
@@ -1927,7 +2004,7 @@ async function zipSelected() {
     state.isZipping = false;
     state.zipProgress = 100;
     state.zipMessage = "";
-    render();
+    renderPreservingAnalysisScroll(state.analysisOwner);
   }
 
   try {
@@ -2074,7 +2151,9 @@ async function scanLibrary() {
   state.library.loading = true;
   render();
   try {
-    const result = await invoke("scan_library");
+    const requestedLang = state.lang;
+    const result = await invoke("scan_library", { lang: requestedLang });
+    if (state.lang !== requestedLang) return;
     state.library.items = result.items || [];
     const visible = state.library.items.filter((item) => item.kind === state.library.kind);
     if (!visible.some((item) => item.id === state.library.selectedId)) {
@@ -2158,14 +2237,21 @@ function renderLibrary() {
     button.querySelector("b").textContent = item.name;
     button.querySelector("small").textContent = item.fileName;
     button.addEventListener("click", () => {
+      const scrollTop = el.libraryGrid.scrollTop;
       state.library.selectedId = item.id;
       render();
+      el.libraryGrid.scrollTop = scrollTop;
     });
     el.libraryGrid.appendChild(button);
   }
 
   const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
   el.libraryPreview.classList.toggle("hidden", !item);
+  el.libraryPreview.classList.toggle("clickable", !!item?.path);
+  el.libraryPreview.tabIndex = item?.path ? 0 : -1;
+  el.libraryPreview.setAttribute("role", item?.path ? "button" : "presentation");
+  el.libraryPreview.setAttribute("aria-disabled", String(!item?.path));
+  el.libraryPreview.title = item?.path || "";
   if (!item) return;
   el.libraryPreviewThumb.src = item.thumbnailBase64 ? `data:image/png;base64,${item.thumbnailBase64}` : noPreviewImage;
   el.libraryPreviewKind.textContent = item.kind === "householdLot" ? t("libraryHouseholdLot")
@@ -2312,10 +2398,8 @@ async function analyzeSaveSelection() {
 async function setupProgressListener() {
   await listen("verify-progress", (event) => {
     state.verifyProgress = Number(event.payload.progress || 0);
-    if (event.payload.message) {
-      el.progressMessage.textContent = event.payload.message;
-    }
-    render();
+    if (event.payload.message) state.verifyMessage = event.payload.message;
+    updateProgressUi(state.verifyProgress, state.verifyMessage || t("scanning"));
   });
 }
 
@@ -2323,7 +2407,7 @@ async function setupZipProgressListener() {
   await listen("zip-progress", (event) => {
     state.zipProgress = Number(event.payload.progress || 0);
     state.zipMessage = event.payload.message || "";
-    render();
+    updateProgressUi(state.zipProgress, state.zipMessage || t("zipPreparing"));
   });
 }
 
