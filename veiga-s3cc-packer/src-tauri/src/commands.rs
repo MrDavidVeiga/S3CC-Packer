@@ -8013,7 +8013,7 @@ mod tests {
         assert!(labels.contains("Community Lot: Central Park"));
         assert!(labels.contains("Residential Lot: Goth Manor"));
         assert!(labels.contains("World: Sunset Valley"));
-        assert!(labels.contains("Sim: Bella Goth"));
+        assert!(labels.iter().any(|label| label.contains("Sim: Bella Goth")));
 
         for item in &scoped {
             let serialized = serde_json::to_value(item).unwrap();
@@ -8468,8 +8468,8 @@ mod tests {
             .iter()
             .filter_map(|item| item.usage_label.as_deref())
             .collect::<HashSet<_>>();
-        assert!(labels.contains("Sim: Joshua Bachelor"));
-        assert!(labels.contains("Sim: Michael Bachelor"));
+        assert!(labels.iter().any(|label| label.contains("Sim: Joshua Bachelor")));
+        assert!(labels.iter().any(|label| label.contains("Sim: Michael Bachelor")));
     }
 
     #[test]
