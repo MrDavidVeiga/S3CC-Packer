@@ -8007,21 +8007,21 @@ mod tests {
             .iter()
             .filter_map(|item| item.usage_label.clone())
             .collect::<HashSet<_>>();
-        assert_eq!(scoped.len(), 1);
-        assert_eq!(labels.len(), 1);
+        assert_eq!(scoped.len(), 5);
+        assert_eq!(labels.len(), 5);
+        assert!(labels.contains("Household Objects: Familia Silva"));
+        assert!(labels.contains("Community Lot: Central Park"));
+        assert!(labels.contains("Residential Lot: Goth Manor"));
+        assert!(labels.contains("World: Sunset Valley"));
+        assert!(labels.contains("Sim: Bella Goth"));
 
-        let usage_label = scoped[0].usage_label.as_deref().unwrap_or_default();
-        assert!(usage_label.contains("Household Objects: Familia Silva"));
-        assert!(usage_label.contains("Community Lot: Central Park"));
-        assert!(usage_label.contains("Residential Lot: Goth Manor"));
-        assert!(usage_label.contains("World: Sunset Valley"));
-        assert!(usage_label.contains("Sim: Bella Goth"));
-
-        let serialized = serde_json::to_value(&scoped[0]).unwrap();
-        assert!(serialized
-            .get("usageLabel")
-            .and_then(|value| value.as_str())
-            .is_some());
+        for item in &scoped {
+            let serialized = serde_json::to_value(item).unwrap();
+            assert!(serialized
+                .get("usageLabel")
+                .and_then(|value| value.as_str())
+                .is_some());
+        }
     }
 
     fn simo_fixture(keys: &[ResourceKeyParts]) -> Vec<u8> {
@@ -8188,7 +8188,7 @@ mod tests {
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].selected_keys.len(), 2);
         assert!(scoped[0].selected_keys.contains(&dependency));
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Test Sim");
         assert_eq!(scoped[0].usage_label.as_deref(), Some("Sim: Test Sim"));
     }
 
@@ -8238,11 +8238,19 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
 
-        assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
-        let label = scoped[0].usage_label.as_deref().unwrap_or_default();
-        assert!(label.contains("Sim: Sim [AAA1]"));
-        assert!(label.contains("Sim: Sim [BBB2]"));
+        assert_eq!(scoped.len(), 2);
+        let dirs = scoped
+            .iter()
+            .map(|item| item.output_rel_dir.as_str())
+            .collect::<HashSet<_>>();
+        assert!(dirs.contains("Packages/Sim [AAA1]"));
+        assert!(dirs.contains("Packages/Sim [BBB2]"));
+        let labels = scoped
+            .iter()
+            .filter_map(|item| item.usage_label.as_deref())
+            .collect::<HashSet<_>>();
+        assert!(labels.contains("Sim: Sim [AAA1]"));
+        assert!(labels.contains("Sim: Sim [BBB2]"));
 
         std::fs::remove_dir_all(temp).unwrap();
     }
@@ -8276,7 +8284,7 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Sunset Valley CCs");
         assert!(scoped[0]
             .usage_label
             .as_deref()
@@ -8410,7 +8418,7 @@ mod tests {
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
 
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Household Veiga/Joshua Bachelor");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Household: Veiga"));
         assert!(label.contains("Sim: Joshua Bachelor"));
@@ -8449,11 +8457,19 @@ mod tests {
         };
 
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
-        assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
-        let label = scoped[0].usage_label.as_deref().unwrap_or_default();
-        assert!(label.contains("Sim: Joshua Bachelor"));
-        assert!(label.contains("Sim: Michael Bachelor"));
+        assert_eq!(scoped.len(), 2);
+        let dirs = scoped
+            .iter()
+            .map(|item| item.output_rel_dir.as_str())
+            .collect::<HashSet<_>>();
+        assert!(dirs.contains("Packages/Household Bachelor/Joshua Bachelor"));
+        assert!(dirs.contains("Packages/Household Bachelor/Michael Bachelor"));
+        let labels = scoped
+            .iter()
+            .filter_map(|item| item.usage_label.as_deref())
+            .collect::<HashSet<_>>();
+        assert!(labels.contains("Sim: Joshua Bachelor"));
+        assert!(labels.contains("Sim: Michael Bachelor"));
     }
 
     #[test]
@@ -8512,7 +8528,10 @@ mod tests {
         );
         let sim_scoped = apply_usage_contexts_to_found_items(vec![sim_item], &usage);
         assert_eq!(sim_scoped.len(), 1);
-        assert_eq!(sim_scoped[0].output_rel_dir, "Packages");
+        assert_eq!(
+            sim_scoped[0].output_rel_dir,
+            "Packages/Household Veiga/Joshua Bachelor"
+        );
         let sim_usage = sim_scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(sim_usage.contains("Household: Veiga"));
         assert!(sim_usage.contains("Sim: Joshua Bachelor"));
@@ -8525,7 +8544,10 @@ mod tests {
         );
         let object_scoped = apply_usage_contexts_to_found_items(vec![object_item], &usage);
         assert_eq!(object_scoped.len(), 1);
-        assert_eq!(object_scoped[0].output_rel_dir, "Packages");
+        assert_eq!(
+            object_scoped[0].output_rel_dir,
+            "Packages/Household Veiga/Household Objects"
+        );
         assert!(object_scoped[0]
             .usage_label
             .as_deref()
@@ -8569,7 +8591,10 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(
+            scoped[0].output_rel_dir,
+            "Packages/Household Goth/Household Objects"
+        );
         assert!(scoped[0]
             .usage_label
             .as_deref()
@@ -10461,15 +10486,18 @@ mod tests {
         let bgeo_instance = 0x220u64;
         let fbln_instance = 0x330u64;
         let unrelated_instance = 0x440u64;
-        let face_data = format!(
-            "0x{TYPE_BGEO:08X}-0x00000000-0x{bgeo_instance:016X} \
-             0x{TYPE_FBLN:08X}-0x00000000-0x{fbln_instance:016X}"
-        );
+        let mut face_data = Vec::new();
+        face_data.extend_from_slice(&TYPE_BGEO.to_le_bytes());
+        face_data.extend_from_slice(&0u32.to_le_bytes());
+        face_data.extend_from_slice(&bgeo_instance.to_le_bytes());
+        face_data.extend_from_slice(&TYPE_FBLN.to_le_bytes());
+        face_data.extend_from_slice(&0u32.to_le_bytes());
+        face_data.extend_from_slice(&fbln_instance.to_le_bytes());
 
         write_test_package(
             &source,
             &[
-                (TYPE_FACE, face_instance, face_data.as_bytes()),
+                (TYPE_FACE, face_instance, face_data.as_slice()),
                 (TYPE_BGEO, bgeo_instance, b""),
                 (TYPE_FBLN, fbln_instance, b""),
                 (TYPE_BGEO, unrelated_instance, b""),
@@ -10508,25 +10536,20 @@ mod tests {
         let txtc_instance = 0x670u64;
         let unrelated_instance = 0x780u64;
 
-        let objk_data = format!(
-            "0x{TYPE_VPXY:08X}-0x00000000-0x{vpxy_instance:016X}"
-        );
-        let vpxy_data = format!(
-            "0x{TYPE_MODL:08X}-0x00000000-0x{modl_instance:016X}"
-        );
-        let modl_data = format!(
-            "0x{TYPE_MLOD:08X}-0x00000000-0x{mlod_instance:016X} \
-             0x{TYPE_GEOM:08X}-0x00000000-0x{geom_instance:016X} \
-             0x{TYPE_TXTC:08X}-0x00000000-0x{txtc_instance:016X}"
-        );
+        let objk_data = vpxy_instance.to_le_bytes().to_vec();
+        let vpxy_data = modl_instance.to_le_bytes().to_vec();
+        let mut modl_data = Vec::new();
+        modl_data.extend_from_slice(&mlod_instance.to_le_bytes());
+        modl_data.extend_from_slice(&geom_instance.to_le_bytes());
+        modl_data.extend_from_slice(&txtc_instance.to_le_bytes());
 
         write_test_package(
             &source,
             &[
                 (TYPE_OBJD, object_instance, b""),
-                (TYPE_OBJK, object_instance, objk_data.as_bytes()),
-                (TYPE_VPXY, vpxy_instance, vpxy_data.as_bytes()),
-                (TYPE_MODL, modl_instance, modl_data.as_bytes()),
+                (TYPE_OBJK, object_instance, objk_data.as_slice()),
+                (TYPE_VPXY, vpxy_instance, vpxy_data.as_slice()),
+                (TYPE_MODL, modl_instance, modl_data.as_slice()),
                 (TYPE_MLOD, mlod_instance, b""),
                 (TYPE_GEOM, geom_instance, b""),
                 (TYPE_TXTC, txtc_instance, b""),
