@@ -21,7 +21,8 @@
         "closable": true,
         "center": true,
         "minWidth": 820,
-        "minHeight": 620
+        "minHeight": 620,
+        "decorations": false
       }
     ],
     "security": {
