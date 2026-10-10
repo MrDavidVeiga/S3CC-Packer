@@ -110,21 +110,62 @@ body.release-v1 .library-grid[aria-busy="true"] > .library-empty::before {
   }
 }
 
-/* Standard only: make the File and Mods Folder picker buttons equally narrow.
- * Their parent surfaces differ in padding, so size both relative to sidebar.
- * Preserve text, native pickers, actions and Fluent theme/hover states. */
-body.release-v1 #packer-page :is(#pick-file-btn, #pick-mods-btn) {
-  display: block;
+/* Manager reference: src/ui/fluent/button-geometry.css, rule
+ * body.release-v1 .sidebar > .primary-btn { min-height:52px;
+ * padding:12px 14px; width:100%; }.
+ * Packer has existing dropzone/control-block wrappers around the same primary
+ * actions, so apply identical CTA geometry to those four buttons. Keep
+ * Standard's file/folder chooser modal compact: it has its own selector. */
+body.release-v1 #packer-page > .left-panel > :is(.control-block,.drag-zone) > :is(
+  #pick-file-btn, #pick-mods-btn, #pick-sims3pack-btn, #verify-btn
+) {
   box-sizing: border-box;
-  width: min(180px, calc(var(--sidebar-width) - 48px));
-  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
   min-width: 0;
-  min-height: 34px;
-  margin-inline: auto;
-  padding: 6px 10px;
+  min-height: 52px;
+  height: auto;
+  margin: 0;
+  padding: 12px 14px;
+  font-family: var(--fluent-body-font);
+  font-size: var(--fluent-control-font-size);
+  line-height: 20px;
+  font-weight: 600;
   text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  border-radius: var(--fluent-radius-control);
+  /* Manager's identical Fluent controls.css owns the theme fill and text. */
+}
+/* Preserve all drag/drop events and hint, without a second decorative card
+ * around the first action. Manager primary CTAs have no outer card. */
+body.release-v1 #packer-page > .left-panel > #file-drop-zone {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone.drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  background: var(--accent-low);
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint {
+  color: var(--winui-text-secondary);
+  border: 0;
+  background: transparent;
+  margin: 5px 0 0;
+  padding: 0 2px;
+}
+/* The Sims3Pack dropdown glyph uses the exact current button text color. */
+body.release-v1 #packer-page > .left-panel :is(
+  #pick-file-btn, #pick-mods-btn, #pick-sims3pack-btn, #verify-btn
+) :is(i,svg) {
+  color: inherit;
+  fill: currentColor;
 }
 
 /* Manager parity: social footer actions retain the Manager's lift animation,

@@ -61,7 +61,9 @@ def run():
                 'empty-state':'Selecione um arquivo para analisar'
               };
               Object.entries(labels).forEach(([id,value])=>{
-                const el=document.getElementById(id);if(el)el.textContent=value;
+                const el=document.getElementById(id);
+                if(id==="pick-sims3pack-btn")document.getElementById("sims3pack-btn-label").textContent=value;
+                else if(el)el.textContent=value;
               });
             }""")
             page.evaluate("""() => {
@@ -223,6 +225,45 @@ def run():
                 assert contrast_state["surface"] not in ("transparent","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
                 assert contrast_state["inputText"] not in ("rgba(255, 255, 255, 0)","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
 
+                # Packer CTAs must match Manager primary sidebar geometry
+                # at every viewport and across all seven themes (including
+                # hover, pressed, disabled and icon/text color parity).
+                standard_ctas=page.evaluate("""() => {
+                  const ids=['pick-file-btn','pick-mods-btn','pick-sims3pack-btn','verify-btn'];
+                  return ids.map(id=>{
+                    const el=document.getElementById(id),s=getComputedStyle(el),r=el.getBoundingClientRect();
+                    const icon=el.querySelector('i');
+                    return {id,width:r.width,height:r.height,x:r.x,
+                      bg:s.backgroundColor,color:s.color,padding:s.padding,
+                      font:s.fontSize,clipped:el.scrollWidth>el.clientWidth+1,
+                      iconColor:icon?getComputedStyle(icon).color:null};
+                  });
+                }""")
+                assert all(abs(item["height"]-52)<1 and item["padding"]=="12px 14px"
+                           and item["font"]=="14px" and not item["clipped"] for item in standard_ctas),(width,theme,standard_ctas)
+                assert max(item["width"] for item in standard_ctas)-min(item["width"] for item in standard_ctas)<1,(width,theme,standard_ctas)
+                assert max(item["x"] for item in standard_ctas)-min(item["x"] for item in standard_ctas)<1,(width,theme,standard_ctas)
+                assert all(item["bg"]==standard_ctas[0]["bg"] and item["color"]==standard_ctas[0]["color"]
+                           for item in standard_ctas),(width,theme,standard_ctas)
+                assert standard_ctas[2]["iconColor"]==standard_ctas[2]["color"],(width,theme,standard_ctas[2])
+                page.locator("#pick-sims3pack-btn").hover()
+                page.wait_for_timeout(120)
+                hover=page.locator("#pick-sims3pack-btn").evaluate("""el=>({
+                  bg:getComputedStyle(el).backgroundColor,color:getComputedStyle(el).color,
+                  iconColor:getComputedStyle(el.querySelector('i')).color})""")
+                assert hover["iconColor"]==hover["color"],(width,theme,hover)
+                page.mouse.down()
+                page.wait_for_timeout(120)
+                pressed=page.locator("#pick-sims3pack-btn").evaluate("""el=>({
+                  bg:getComputedStyle(el).backgroundColor,color:getComputedStyle(el).color,
+                  iconColor:getComputedStyle(el.querySelector('i')).color})""")
+                assert pressed["iconColor"]==pressed["color"] and pressed["bg"]!=hover["bg"],(width,theme,hover,pressed)
+                page.mouse.up()
+                page.locator("#verify-btn").evaluate("el=>el.disabled=true")
+                opacity=float(page.locator("#verify-btn").evaluate("el=>getComputedStyle(el).opacity"))
+                assert opacity<0.6,(width,theme,opacity)
+                page.locator("#verify-btn").evaluate("el=>el.disabled=false")
+
                 # Shared action controls: fixed height, equal peer widths,
                 # unclipped PT labels and monochrome icons matching button text.
                 page.evaluate("""() => {
@@ -357,10 +398,9 @@ def run():
                     sidebar=rect(page,"#packer-page .left-panel")
                     assert file_btn and mods_btn and sidebar
                     assert abs(file_btn["width"]-mods_btn["width"])<1, (width,file_btn,mods_btn)
-                    assert 100 <= file_btn["width"] <= 180, (width,file_btn)
-                    assert file_btn["width"] < sidebar["width"]-30, (width,file_btn,sidebar)
+                    assert abs(file_btn["width"]-(sidebar["width"]-24))<1, (width,file_btn,sidebar)
                     for button in (file_btn,mods_btn):
-                        assert button["height"]>=34 and button["height"]<=60, (width,button)
+                        assert abs(button["height"]-52)<1, (width,button)
                         assert button["x"]>=sidebar["x"] and button["x"]+button["width"]<=sidebar["x"]+sidebar["width"]
                 if mode=="results":
                     footer=rect(page,"#results-state > .footer-actions")
