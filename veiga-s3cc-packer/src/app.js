@@ -2389,6 +2389,7 @@ function renderLibrary() {
   el.libraryRefreshBtn.textContent = t("refresh");
   el.librarySearch.placeholder = t("librarySearch");
   el.librarySearch.value = state.library.search;
+  el.libraryGrid.setAttribute("aria-busy", String(state.library.loading));
   el.libraryGrid.innerHTML = "";
   const items = currentLibraryItems();
   if (!items.length) {
@@ -2475,6 +2476,7 @@ function renderSaves() {
     if (document.activeElement !== el.saveSearch) el.saveSearch.value = state.saves.search;
   }
 
+  el.saveList.setAttribute("aria-busy", String(state.saves.loading));
   el.saveList.innerHTML = "";
   const items = currentSaveItems();
   if (!items.length) {
