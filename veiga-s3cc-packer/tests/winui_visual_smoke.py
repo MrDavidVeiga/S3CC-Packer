@@ -466,10 +466,14 @@ def run():
 
             # An unusually pale Windows accent must retain the *same* text
             # token as Manager, never get a Packer-specific black override.
+            page.locator("#theme-button").click()
+            page.locator('button[data-theme="winui-light"]').click()
             page.evaluate("""() => {
-              nativeAppearance={...nativeAppearance,mode:"light",accent:"#EFD6A5"};
-              applyTheme("winui-light",{persist:false});
+              window.invoke=async()=>({mode:"light",accent:"#EFD6A5"});
+              document.dispatchEvent(new Event("visibilitychange"));
             }""")
+            page.wait_for_function("""() => document.documentElement.style
+              .getPropertyValue("--accent").toLowerCase()==="#efd6a5" """)
             pale=page.evaluate("""() => {
               const el=document.getElementById('pick-mods-btn');
               const root=document.documentElement;
