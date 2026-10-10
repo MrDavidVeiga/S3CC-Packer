@@ -8018,6 +8018,33 @@ mod tests {
     }
 
     #[test]
+    fn sims3pack_thumbnail_attachment_does_not_count_as_second_dbpf() {
+        let temp = temporary_test_dir("sims3pack_with_png");
+        let package = temp.join("embedded.package");
+        let manifest = b"<Manifest><PackageTitle>Do Not Apply</PackageTitle></Manifest>";
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&package, &[
+            (TYPE_OBJD, 0xDEAD, &b"object"[..]),
+            (manifest_kind, 10, manifest.as_slice()),
+        ]);
+        let sims3pack_path = temp.join("Single CC with Preview.sims3pack");
+        write_test_sims3pack(&sims3pack_path, &[
+            ("content.package", std::fs::read(&package).unwrap()),
+            ("thumbnail.png", vec![0x89, b'P', b'N', b'G', 0, 0, 0, 0]),
+        ]);
+        let pack = read_sims3pack(&sims3pack_path).unwrap();
+        assert_eq!(sims3pack_dbpf_count(&sims3pack_path, &pack), 1);
+        let key = key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD, resource_group: 0, instance: 0xDEAD
+        });
+        let mut found = Vec::new();
+        scan_downloads_container(&sims3pack_path, false, &HashSet::from([key]), &mut found, None, "en");
+        assert_eq!(found.len(), 1);
+        assert_ne!(found[0].found.output_file_name, "Do Not Apply.package");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn single_file_sims3pack_keeps_legacy_naming() {
         let temp = temporary_test_dir("single_unchanged_manifest_names");
         let source = temp.join("embedded.package");
