@@ -8025,7 +8025,7 @@ mod tests {
         let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
         write_test_package(&package, &[
             (TYPE_OBJD, 0xDEAD, &b"object"[..]),
-            (manifest_kind, 10, manifest.as_slice()),
+            (manifest_kind, 10, &manifest[..]),
         ]);
         let sims3pack_path = temp.join("Single CC with Preview.sims3pack");
         write_test_sims3pack(&sims3pack_path, &[
