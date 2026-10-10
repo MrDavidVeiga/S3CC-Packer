@@ -2024,6 +2024,7 @@ async function verify(options = {}) {
         dcbackupEnabled,
         dccacheEnabled,
         organizeByUsage: options.organizeByUsage ?? /\.sims3(?:\.backup)?$/i.test(inputFile),
+        language: state.lang,
       },
     });
 
