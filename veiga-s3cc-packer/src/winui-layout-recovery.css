@@ -211,3 +211,22 @@ body.release-v1 .topbar .theme-option[aria-checked="true"] {
   body.release-v1 .topbar #theme-button-label { display: none; }
   body.release-v1 .topbar .theme-button { width: 32px; padding: 0; }
 }
+
+/* Audit 1: source photographs from Chromium showed white-on-white text in
+ * Veiga Light/WinUI Light and white-on-pink navigation in Mean Girls.
+ * Explicitly use theme tokens at the final cascade level; leave hover,
+ * accent buttons and dark/light theme palettes under their own tokens. */
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .mode-btn,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .mode-btn.active,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-toggle-btn,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-current-code,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview #lang-label {
+  color: var(--winui-text-primary) !important;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:not(:hover):not(:focus-visible) {
+  color: var(--winui-text-primary) !important;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a svg,
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a svg use {
+  fill: currentColor !important;
+}
