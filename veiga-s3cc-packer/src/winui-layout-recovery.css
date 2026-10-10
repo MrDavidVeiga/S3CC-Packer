@@ -109,3 +109,20 @@ body.release-v1 .library-grid[aria-busy="true"] > .library-empty::before {
     max-height:70%; z-index:3; box-shadow:0 8px 26px var(--winui-shadow);
   }
 }
+
+/* Standard only: make the File and Mods Folder picker buttons equally narrow.
+ * Their parent surfaces differ in padding, so size both relative to sidebar.
+ * Preserve text, native pickers, actions and Fluent theme/hover states. */
+body.release-v1 #packer-page :is(#pick-file-btn, #pick-mods-btn) {
+  display: block;
+  box-sizing: border-box;
+  width: min(180px, calc(var(--sidebar-width) - 48px));
+  max-width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  margin-inline: auto;
+  padding: 6px 10px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
