@@ -75,7 +75,11 @@
 
           <div class="control-block drag-zone" id="file-drop-zone">
             <button id="pick-file-btn" class="primary-btn"></button>
-            <div id="drop-hint" class="drop-hint"></div>
+            <div id="drop-hint" class="drop-hint" role="note">
+              <svg class="drop-hint-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m0 0L7 8m5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+              <span id="drop-hint-title" class="drop-hint-title"></span>
+              <span class="drop-hint-formats">.sim · .sims3pack · .package · .sims3 · .sims3.backup</span>
+            </div>
           </div>
           <div id="selected-file-path" class="path-label hidden"></div>
 

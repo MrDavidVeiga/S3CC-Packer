@@ -55,3 +55,16 @@ test("WinUI Light uses Manager foreground tokens instead of Packer's adaptive ov
   assert.match(tokens,/--fluent-accent-foreground:\s*#ffffff;/);
   assert.match(controls,/\.primary-btn\s*\{\s*background:\s*var\(--fluent-accent-fill\);\s*color:\s*var\(--fluent-accent-foreground\);/);
 });
+
+test("Drag target has localized instructions and preserves native Tauri drop handling",()=>{
+  assert.equal(words.en.dropHint,"Drag your files here");
+  assert.equal(words.pt.dropHint,"Arraste seus arquivos aqui");
+  assert.equal(words.es.dropHint,"Arrastra tus archivos aquí");
+  assert.match(page,/<div class="control-block drag-zone" id="file-drop-zone">/);
+  assert.match(page,/<div id="drop-hint" class="drop-hint" role="note">/);
+  assert.match(page,/class="drop-hint-icon"/);
+  assert.match(page,/class="drop-hint-formats"/);
+  assert.match(app,/el\.dropHint\.querySelector\("\.drop-hint-title"\)\.textContent = t\("dropHint"\)/);
+  assert.match(app,/appWindow\.onDragDropEvent\(/);
+  assert.match(app,/validateAndSetInput\(filePath\)/);
+});

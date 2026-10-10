@@ -138,8 +138,8 @@ body.release-v1 #packer-page > .left-panel > :is(.control-block,.drag-zone) > :i
   border-radius: var(--fluent-radius-control);
   /* Manager's identical Fluent controls.css owns the theme fill and text. */
 }
-/* Preserve all drag/drop events and hint, without a second decorative card
- * around the first action. Manager primary CTAs have no outer card. */
+/* Keep the Manager's 52px full-width CTA independent from the drag target.
+ * The visible target is the note BELOW the button, not a second CTA/card. */
 body.release-v1 #packer-page > .left-panel > #file-drop-zone {
   border: 0;
   border-radius: 0;
@@ -149,16 +149,69 @@ body.release-v1 #packer-page > .left-panel > #file-drop-zone {
   box-shadow: none;
 }
 body.release-v1 #packer-page > .left-panel > #file-drop-zone.drag-over {
-  outline: 2px dashed var(--accent);
-  outline-offset: 4px;
-  background: var(--accent-low);
-}
-body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint {
-  color: var(--winui-text-secondary);
-  border: 0;
+  outline: none;
   background: transparent;
-  margin: 5px 0 0;
-  padding: 0 2px;
+}
+/* WinUI 3/Fluent DropTarget: subtle persistent dashed boundary that follows
+ * actual theme stroke/card/text tokens, with accent on drag-over. */
+body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 94px;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 10px 9px;
+  border: 1px dashed var(--winui-control-stroke-strong);
+  border-radius: var(--winui-control-radius, 4px);
+  background: var(--winui-card-fill-alt);
+  color: var(--winui-text-secondary);
+  text-align: center;
+  font: 400 12px/17px var(--fluent-body-font);
+  overflow-wrap: anywhere;
+  transition: background-color 85ms ease, border-color 85ms ease, color 85ms ease;
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint .drop-hint-icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  color: inherit;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint .drop-hint-title {
+  font-weight: 600;
+  color: inherit;
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint .drop-hint-formats {
+  color: var(--winui-text-tertiary);
+  font-size: 11px;
+  line-height: 15px;
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint:hover {
+  border-color: var(--accent-outline);
+  background: var(--winui-control-fill-hover);
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone.drag-over > .drop-hint {
+  border-color: var(--accent);
+  background: var(--accent-low);
+  color: var(--winui-text-primary);
+  box-shadow: inset 0 0 0 1px var(--accent-outline);
+}
+body.release-v1 #packer-page > .left-panel > #file-drop-zone.drag-over > .drop-hint .drop-hint-formats {
+  color: var(--winui-text-secondary);
+}
+@media (prefers-reduced-motion: reduce) {
+  body.release-v1 #packer-page > .left-panel > #file-drop-zone > .drop-hint {
+    transition: none;
+  }
 }
 /* The Sims3Pack dropdown glyph uses the exact current button text color. */
 body.release-v1 #packer-page > .left-panel :is(

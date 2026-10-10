@@ -100,7 +100,7 @@ const I18N = {
     verified: "Verified CCs ✔",
     none: "No CCs verified yet.",
     rightHint: "The list appears here after verification.",
-    dropHint: "Select or drag here (.sim, .sims3pack, .package, .sims3 or .sims3.backup)",
+    dropHint: "Drag your files here",
     scanning: "Scanning packages and matching compatible resources...",
     zipPreparing: "Preparing files...",
     selectAll: "Select all",
@@ -253,7 +253,7 @@ const I18N = {
     verified: "CCs Verificados ✔",
     none: "Ningún CC verificado aún.",
     rightHint: "La lista aparece aquí después de la verificación.",
-    dropHint: "Selecciona o arrastra aquí (.sim, .sims3pack, .package, .sims3 o .sims3.backup)",
+    dropHint: "Arrastra tus archivos aquí",
     scanning: "Analizando packages y cruzando recursos compatibles...",
     zipPreparing: "Preparando archivos...",
     selectAll: "Seleccionar todo",
@@ -406,7 +406,7 @@ const I18N = {
     verified: "CCs Verificados ✔",
     none: "Nenhum CC verificado ainda.",
     rightHint: "A lista aparece aqui depois da verificação.",
-    dropHint: "Selecione ou arraste aqui (.sim, .sims3pack, .package, .sims3 ou .sims3.backup)",
+    dropHint: "Arraste seus arquivos aqui",
     scanning: "Analisando packages e cruzando recursos compatíveis...",
     zipPreparing: "Preparando arquivos...",
     selectAll: "Selecionar todos",
@@ -977,7 +977,7 @@ function render() {
     el.searchInput.setAttribute("aria-label", t("searchPlaceholder"));
   }
 
-  el.dropHint.textContent = t("dropHint");
+  el.dropHint.querySelector(".drop-hint-title").textContent = t("dropHint");
   el.emptyState.innerHTML = `<div><div>${t("none")}</div><div class="state-subtitle">${t("rightHint")}</div></div>`;
   el.progressTitle.textContent = state.isZipping ? t("zip") : t("verify");
   el.progressMessage.textContent = state.isZipping

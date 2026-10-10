@@ -58,7 +58,8 @@ def run():
                 'select-none-btn':'Limpar seleção','export-btn':'Exportar',
                 'zip-btn':'Compactar','cc-links-btn':'CC Links','clear-btn':'Limpar lista',
                 'lang-label':'Idioma','content-filter-label':'Filtrar',
-                'empty-state':'Selecione um arquivo para analisar'
+                'empty-state':'Selecione um arquivo para analisar',
+                'drop-hint-title':'Arraste seus arquivos aqui'
               };
               Object.entries(labels).forEach(([id,value])=>{
                 const el=document.getElementById(id);
@@ -257,6 +258,47 @@ def run():
                 assert all(item["bg"]==standard_ctas[0]["bg"] and item["color"]==standard_ctas[0]["color"]
                            for item in standard_ctas),(width,theme,standard_ctas)
                 assert standard_ctas[2]["iconColor"]==standard_ctas[2]["color"],(width,theme,standard_ctas[2])
+                # The Fluent drag target is always visually discoverable,
+                # below (never around) the Manager-sized file-picker CTA.
+                drop_style=page.evaluate("""() => {
+                  const zone=document.querySelector('#file-drop-zone');
+                  const hint=document.querySelector('#drop-hint');
+                  const file=document.querySelector('#pick-file-btn');
+                  const hintStyle=getComputedStyle(hint);
+                  const icon=hint.querySelector('svg');
+                  const rect=hint.getBoundingClientRect();
+                  const picker=file.getBoundingClientRect();
+                  return {border:hintStyle.borderTopStyle,
+                    color:hintStyle.color,borderColor:hintStyle.borderTopColor,
+                    background:hintStyle.backgroundColor,
+                    minHeight:hintStyle.minHeight,
+                    format:!!hint.querySelector('.drop-hint-formats')?.textContent,
+                    iconStroke:getComputedStyle(icon).stroke,
+                    visible:rect.width>0 && rect.height>=94,
+                    below:rect.top >= picker.bottom,
+                    pickerHeight:picker.height,
+                    pickerWidth:picker.width};
+                }""")
+                assert drop_style['border']=='dashed' and drop_style['visible'] and drop_style['below'],(width,theme,drop_style)
+                assert drop_style['format'] and drop_style['iconStroke']==drop_style['color'],(width,theme,drop_style)
+                assert drop_style['background'] not in ('transparent','rgba(0, 0, 0, 0)'),(width,theme,drop_style)
+                assert abs(drop_style['pickerHeight']-52)<1,(width,theme,drop_style)
+                # Simulate visual state without native filesystem access.
+                page.locator('#file-drop-zone').evaluate("el=>el.classList.add('drag-over')")
+                page.wait_for_timeout(150)
+                active_drop=page.evaluate("""() => {
+                  const s=getComputedStyle(document.querySelector('#drop-hint'));
+                  const f=document.querySelector('#pick-file-btn').getBoundingClientRect();
+                  return {background:s.backgroundColor,borderColor:s.borderTopColor,
+                    text:s.color,pickerHeight:f.height,pickerWidth:f.width};
+                }""")
+                assert active_drop['background']!=drop_style['background'],(width,theme,drop_style,active_drop)
+                assert active_drop['borderColor']!=drop_style['borderColor'],(width,theme,drop_style,active_drop)
+                assert active_drop['pickerWidth']==drop_style['pickerWidth'] and abs(active_drop['pickerHeight']-52)<1,(width,theme,active_drop)
+                page.locator('#file-drop-zone').evaluate("el=>el.classList.remove('drag-over')")
+                page.wait_for_timeout(150)
+                assert page.locator('#drop-hint').evaluate("el=>getComputedStyle(el).borderTopStyle")=='dashed',(width,theme)
+
                 # Long translated labels must not make one peer taller.
                 for text_label in ("Arquivo ou pasta","File or folder","Archivo o carpeta"):
                     page.locator("#pick-file-btn").evaluate("(el,text)=>el.textContent=text",text_label)
