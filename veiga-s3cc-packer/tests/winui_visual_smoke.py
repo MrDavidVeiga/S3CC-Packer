@@ -64,6 +64,17 @@ def run():
                 const el=document.getElementById(id);if(el)el.textContent=value;
               });
             }""")
+            page.evaluate("""() => {
+              const store={}; window.__themeStore=store;
+              Object.defineProperty(window,"localStorage",{
+                configurable:true,
+                value:{
+                  getItem:key=>Object.hasOwn(store,key)?store[key]:null,
+                  setItem:(key,value)=>{store[key]=String(value)},
+                  removeItem:key=>{delete store[key]}
+                }
+              });
+            }""")
             page.evaluate(standalone_js("src/winui-theme.js"))
             page.evaluate(standalone_js("src/winui-keyboard.js"))
             assert page.locator(".winui-titlebar #theme-button").count()==0
@@ -72,6 +83,17 @@ def run():
             for page_id in ("packer","library","save"):
                 assert page.locator(f"#{page_id}-page .left-panel .winui-social-footer").count()==1
                 assert page.locator(f"#{page_id}-page .right-panel").count()==1
+            theme_surfaces={
+                "system":("dark","#202020","#7FAD2D"),
+                "veiga-light":("light","#f3f3f3","#7FAD2D"),
+                "veiga-dark":("dark","#202020","#7FAD2D"),
+                "mean-girls":("light","#FFBDDB","#F92F60"),
+                "ea-app":("dark","#181B2A","#276AFC"),
+                "winui-light":("light","#f3f3f3","#7FAD2D"),
+                "winui-dark":("dark","#202020","#7FAD2D"),
+            }
+            assert page.locator("#theme-button-label").inner_text() in ("Theme","Tema")
+            assert page.locator(".theme-option").count()==7
             for theme,expected in [
                 ("system","dark"),("veiga-light","light"),("veiga-dark","dark"),
                 ("mean-girls","light"),("ea-app","dark"),
@@ -80,8 +102,32 @@ def run():
                 page.locator("#theme-button").click()
                 menu=rect(page,"#theme-flyout")
                 assert menu and menu["x"]>=0 and menu["x"]+menu["width"]<=width
+                assert page.locator("#theme-button").get_attribute("aria-expanded")=="true"
+                hit=page.locator('#theme-flyout .theme-option').first.evaluate("""el => {
+                  const box=el.getBoundingClientRect();
+                  return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)?.closest(".theme-option")===el;
+                }""")
+                assert hit,(width,theme,"Theme menu is overlapped by another panel")
+
                 page.locator('button[data-theme="'+theme+'"]').click()
                 assert page.evaluate("document.documentElement.dataset.resolvedMode")==expected
+                mode,base,accent=theme_surfaces[theme]
+                theme_state=page.evaluate("""() => {
+                  const root=getComputedStyle(document.documentElement);
+                  return {
+                    base:root.getPropertyValue("--winui-mica-base").trim(),
+                    accent:document.documentElement.style.getPropertyValue("--accent").trim(),
+                    saved:window.__themeStore["s3cc-packer-theme"],
+                    selected:document.querySelectorAll('.theme-option[aria-checked="true"]').length,
+                    active:document.querySelector('.theme-option[aria-checked="true"]')?.dataset.theme
+                  };
+                }""")
+                assert theme_state["base"].lower()==base.lower(),(theme,width,theme_state)
+                assert theme_state["accent"].lower()==accent.lower(),(theme,width,theme_state)
+                assert theme_state["saved"]==theme,(theme,width,theme_state)
+                assert theme_state["selected"]==1 and theme_state["active"]==theme,(theme,width,theme_state)
+                page.screenshot(path=str(images/("winui-"+str(width)+"-theme-"+theme+".png")))
+
                 icon = page.locator("#packer-page .winui-social-footer .social-icons-list a").first
                 icon.hover()
                 page.wait_for_timeout(210)  # CSS hover transition is 180 ms.
