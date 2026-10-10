@@ -8064,7 +8064,7 @@ mod tests {
     #[test]
     fn dccache_and_dcbackup_recover_unambiguous_cc_manifest_names() {
         let temp = temporary_test_dir("dccache_dcbackup_manifest_names");
-        let manifest = br#"<Manifest><PackageTitle>Desk Original</PackageTitle><LocalizedNames><LocalizedName Language="pt-BR">Mesa de Escritório</LocalizedName></LocalizedNames></Manifest>"#;
+        let manifest = r#"<Manifest><PackageTitle>Desk Original</PackageTitle><LocalizedNames><LocalizedName Language="pt-BR">Mesa de Escritório</LocalizedName></LocalizedNames></Manifest>"#.as_bytes();
         let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
         let instance = 0xCAFEu64;
         let key = key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance});
