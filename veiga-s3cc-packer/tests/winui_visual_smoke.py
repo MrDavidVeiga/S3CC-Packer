@@ -246,6 +246,15 @@ def run():
                 assert all(item["bg"]==standard_ctas[0]["bg"] and item["color"]==standard_ctas[0]["color"]
                            for item in standard_ctas),(width,theme,standard_ctas)
                 assert standard_ctas[2]["iconColor"]==standard_ctas[2]["color"],(width,theme,standard_ctas[2])
+                # Long translated labels must not make one peer taller.
+                for text_label in ("Arquivo ou pasta","File or folder","Archivo o carpeta"):
+                    page.locator("#pick-file-btn").evaluate("(el,text)=>el.textContent=text",text_label)
+                    translated=page.locator("#pick-file-btn").evaluate("""el=>({
+                      height:el.getBoundingClientRect().height,
+                      clipped:el.scrollWidth>el.clientWidth+1})""")
+                    assert abs(translated["height"]-52)<1 and not translated["clipped"],(width,theme,text_label,translated)
+                page.locator("#pick-file-btn").evaluate("el=>el.textContent='Arquivo ou pasta'")
+
                 page.locator("#pick-sims3pack-btn").hover()
                 page.wait_for_timeout(120)
                 hover=page.locator("#pick-sims3pack-btn").evaluate("""el=>({

@@ -1,3 +1,4 @@
+# WinUI3 v3.7.0 Manager sidebar: full-width 52px buttons and short PT/EN/ES labels validated.
 # Rebuild v3.7.0 WinUI 3 after Manager sidebar primary CTA 52px/full-width parity fix.
 # WinUI3 v3.7.0: prioritize original name for untranslated language, rerun validation.
 # WinUI 3 v3.7.0: rebuild with UTF-8 manifest fixture compatibility fix.

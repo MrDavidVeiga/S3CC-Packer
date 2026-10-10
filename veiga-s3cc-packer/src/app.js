@@ -28,7 +28,7 @@ import {
 const I18N = {
   en: {
     langLabel: "Language:",
-    chooseFile: "Choose file / folder",
+    chooseFile: "File or folder",
     chooseFileTip: "Select .sim, .sims3pack, .package or a valid .sims3/.sims3.backup save folder",
     chooseInputPrompt: "What do you want to select?",
     chooseInputFile: "File",
@@ -181,7 +181,7 @@ const I18N = {
   },
   es: {
     langLabel: "Idioma:",
-    chooseFile: "Elegir archivo / carpeta",
+    chooseFile: "Archivo o carpeta",
     chooseFileTip: "Selecciona .sim, .sims3pack, .package o una carpeta válida .sims3/.sims3.backup",
     chooseInputPrompt: "¿Qué quieres seleccionar?",
     chooseInputFile: "Archivo",
@@ -334,7 +334,7 @@ const I18N = {
   },
   pt: {
     langLabel: "Idioma:",
-    chooseFile: "Selecionar arquivo / pasta",
+    chooseFile: "Arquivo ou pasta",
     chooseFileTip: "Selecione .sim, .sims3pack, .package ou uma pasta válida .sims3/.sims3.backup",
     chooseInputPrompt: "O que você deseja selecionar?",
     chooseInputFile: "Arquivo",
