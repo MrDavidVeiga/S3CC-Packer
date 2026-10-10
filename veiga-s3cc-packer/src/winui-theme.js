@@ -167,9 +167,32 @@ const localizedNames = {
   pt: ["Sistema","Veiga Claro","Veiga Escuro","Mean Girls","EA App","WinUI Claro","WinUI Escuro"],
   es: ["Sistema","Veiga Claro","Veiga Oscuro","Mean Girls","EA App","WinUI Claro","WinUI Oscuro"]
 };
+const captionLabels = {
+  en: {minimize:"Minimize", maximize:"Maximize", restore:"Restore down", close:"Close", windowControls:"Window controls", inputMode:"Input mode"},
+  pt: {minimize:"Minimizar", maximize:"Maximizar", restore:"Restaurar tamanho", close:"Fechar", windowControls:"Controles da janela", inputMode:"Modo de entrada"},
+  es: {minimize:"Minimizar", maximize:"Maximizar", restore:"Restaurar tamaño", close:"Cerrar", windowControls:"Controles de ventana", inputMode:"Modo de entrada"}
+};
+function currentInterfaceLanguage() {
+  const code=document.getElementById("lang-current-code")?.textContent?.trim().toLowerCase() || "en";
+  return code.startsWith("pt") ? "pt" : code.startsWith("es") ? "es" : "en";
+}
+function setCaptionLabel(id,label) {
+  const control=document.getElementById(id);
+  control?.setAttribute("aria-label",label);
+  if (control) control.title=label;
+}
 function syncThemeLanguage() {
   const code = document.getElementById("lang-current-code")?.textContent?.trim()?.toLowerCase() || "en";
-  const lang = code.startsWith("pt") ? "pt" : code.startsWith("es") ? "es" : "en";
+  const lang = currentInterfaceLanguage();
+  document.documentElement.lang=lang;
+  const captions=captionLabels[lang];
+  setCaptionLabel("titlebar-minimize",captions.minimize);
+  setCaptionLabel("titlebar-close",captions.close);
+  const restoreShown=!document.querySelector("#titlebar-maximize .winui-restore-glyph")?.hasAttribute("hidden");
+  setCaptionLabel("titlebar-maximize",restoreShown?captions.restore:captions.maximize);
+  document.querySelector(".winui-caption-buttons")?.setAttribute("aria-label",captions.windowControls);
+  document.querySelector(".topbar-mode-switcher")?.setAttribute("aria-label",captions.inputMode);
+  setCaptionLabel("analysis-results-close",captions.close);
   const label = lang === "pt" ? "Tema" : lang === "es" ? "Tema" : "Theme";
   const footnote = {
     en: "System theme and accent are read from the operating system when supported.",
@@ -213,7 +236,8 @@ async function updateCaptionMaximize() {
     const maximized = await appWindow.isMaximized();
     maximizeButton.querySelector(".winui-maximize-glyph")?.toggleAttribute("hidden",maximized);
     maximizeButton.querySelector(".winui-restore-glyph")?.toggleAttribute("hidden",!maximized);
-    const text = maximized ? "Restore Down" : "Maximize";
+    const captions=captionLabels[currentInterfaceLanguage()];
+    const text = maximized ? captions.restore : captions.maximize;
     maximizeButton.setAttribute("aria-label",text);
     maximizeButton.title = text;
   } catch { /* Browser preview: static glyph remains available. */ }
