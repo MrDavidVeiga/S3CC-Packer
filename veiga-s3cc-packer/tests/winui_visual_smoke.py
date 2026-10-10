@@ -201,6 +201,46 @@ def run():
                 assert contrast_state["surface"] not in ("transparent","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
                 assert contrast_state["inputText"] not in ("rgba(255, 255, 255, 0)","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
 
+                # Shared action controls: fixed height, equal peer widths,
+                # unclipped PT labels and monochrome icons matching button text.
+                page.evaluate("""() => {
+                    document.getElementById('results-state').classList.remove('hidden');
+                    document.getElementById('empty-state').classList.add('hidden');
+                    document.getElementById('select-all-btn').textContent='Selecionar Todos';
+                    document.getElementById('select-none-btn').textContent='Selecionar Nenhum';
+                    const labels={
+                      'export-btn':'Exportar','zip-btn':'Compactar',
+                      'cc-links-btn':'CC Links','clear-btn':'Limpar Lista'
+                    };
+                    for(const [id,label] of Object.entries(labels)) {
+                      const button=document.getElementById(id);
+                      button.innerHTML='<span class="btn-icon" aria-hidden="true"></span><span>'+label+'</span>';
+                      button.querySelector('.btn-icon').style.setProperty('--button-icon',
+                        'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 2 2%27%3E%3Crect width=%272%27 height=%272%27/%3E%3C/svg%3E")');
+                    }
+                }""")
+                button_rows=page.evaluate("""() => [
+                  ['select-all-btn','select-none-btn'],
+                  ['export-btn','zip-btn','cc-links-btn','clear-btn']
+                ].map(row => row.map(id => {
+                  const el=document.getElementById(id);
+                  const box=el.getBoundingClientRect();
+                  const text=el.querySelector('span:last-child');
+                  const icon=el.querySelector('.btn-icon');
+                  const style=getComputedStyle(el);
+                  const iconStyle=icon && getComputedStyle(icon);
+                  return {id,width:box.width,height:box.height,
+                    overflow:el.scrollWidth>el.clientWidth+1 || (text && text.scrollWidth>text.clientWidth+1),
+                    iconMatched:!icon || (iconStyle.backgroundColor===style.color && iconStyle.maskImage!=='none')};
+                }))""")
+                for group in button_rows:
+                    assert max(x['width'] for x in group)-min(x['width'] for x in group)<1,(width,theme,group)
+                    assert all(abs(x['height']-36)<1 and not x['overflow'] and x['iconMatched'] for x in group),(width,theme,group)
+                page.evaluate("""() => {
+                    document.getElementById('results-state').classList.add('hidden');
+                    document.getElementById('empty-state').classList.remove('hidden');
+                }""")
+
                 page.screenshot(path=str(images/("winui-"+str(width)+"-theme-"+theme+".png")))
                 page.evaluate("""() => {
                     const dialog=document.getElementById("app-modal");
