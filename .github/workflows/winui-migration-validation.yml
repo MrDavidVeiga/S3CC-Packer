@@ -72,3 +72,5 @@ jobs:
         run: cargo check --locked -p veiga-s3cc-packer
       - name: Exercise Sims 3 profile discovery and OneDrive path tests
         run: cargo test --locked -p veiga-s3cc-packer --lib game_paths::tests -- --nocapture
+      - name: Audit stable .sim Library save metadata and DBPF readers
+        run: cargo test --locked -p veiga-s3cc-packer --lib library::tests -- --nocapture
