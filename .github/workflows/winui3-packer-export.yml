@@ -67,7 +67,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $bin = Get-ChildItem -Path "target" -Filter "veiga-s3cc-packer.exe" -Recurse -File |
+          $bin = Get-ChildItem -Path "target" -Filter "*.exe" -Recurse -File |
+            Where-Object { $_.Name -eq "Veiga's S3CC Packer.exe" } |
             Where-Object { $_.FullName -match '\\release\\' -and $_.FullName -notmatch '\\bundle\\' } |
             Select-Object -First 1
           if (!$bin) { throw "Portable Windows x64 executable not found" }
