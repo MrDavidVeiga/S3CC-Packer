@@ -2464,7 +2464,7 @@ function renderLibrary() {
   });
   el.libraryRefreshBtn.textContent = t("refresh");
   el.librarySearch.placeholder = t("librarySearch");
-  el.librarySearch.value = state.library.search;
+  if (document.activeElement !== el.librarySearch) el.librarySearch.value = state.library.search;
   el.libraryGrid.setAttribute("aria-busy", String(state.library.loading));
   el.libraryGrid.innerHTML = "";
   const items = currentLibraryItems();
