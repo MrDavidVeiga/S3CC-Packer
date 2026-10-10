@@ -37,7 +37,7 @@ def run():
     with sync_playwright() as p:
         exe = "/usr/bin/chromium" if Path("/usr/bin/chromium").exists() else None
         browser = p.chromium.launch(headless=True, executable_path=exe, args=["--no-sandbox"])
-        for width,height in [(1280,800),(1024,768),(820,620)]:
+        for width,height in [(1280,800),(1100,720),(1024,768),(900,680),(820,620)]:
             page = browser.new_page(viewport={"width":width,"height":height})
             errors = []
             page.on("pageerror", lambda err: errors.append(str(err)))
@@ -77,6 +77,19 @@ def run():
             }""")
             page.evaluate(standalone_js("src/winui-theme.js"))
             page.evaluate(standalone_js("src/winui-keyboard.js"))
+            titlebar=rect(page,".winui-titlebar")
+            nav=rect(page,".topbar.winui-navview")
+            main=rect(page,"#packer-page")
+            assert titlebar and nav and main
+            assert titlebar["y"] <= 1 and 30 <= titlebar["height"] <= 34, (width,titlebar)
+            assert abs(nav["y"] - (titlebar["y"] + titlebar["height"])) <= 2
+            assert nav["x"]>=0 and nav["x"]+nav["width"]<=width+1
+            for selector in ("#mode-standard-btn","#mode-library-btn","#mode-save-btn","#lang-toggle-btn","#theme-button"):
+                button=rect(page,selector)
+                assert button and button["x"]>=0 and button["x"]+button["width"]<=width+1,(width,selector,button)
+            mode_tab=rect(page,"#mode-save-btn")
+            language=rect(page,"#lang-toggle-btn")
+            assert mode_tab["x"]+mode_tab["width"] <= language["x"]+1,(width,mode_tab,language)
             assert page.locator(".winui-titlebar #theme-button").count()==0
             assert page.locator(".topbar #theme-button").count()==1
             assert page.locator(".left-panel .winui-social-footer").count()==3
@@ -126,6 +139,22 @@ def run():
                 assert theme_state["accent"].lower()==accent.lower(),(theme,width,theme_state)
                 assert theme_state["saved"]==theme,(theme,width,theme_state)
                 assert theme_state["selected"]==1 and theme_state["active"]==theme,(theme,width,theme_state)
+                contrast_state=page.evaluate("""() => {
+                    const root=getComputedStyle(document.documentElement);
+                    const right=document.querySelector("#packer-page .right-panel");
+                    const textbox=document.getElementById("library-search");
+                    return {
+                        primary:root.getPropertyValue("--winui-text-primary").trim(),
+                        secondary:root.getPropertyValue("--winui-text-secondary").trim(),
+                        surface:getComputedStyle(right).backgroundColor,
+                        inputText:getComputedStyle(textbox).color,
+                        foreground:root.getPropertyValue("--fluent-accent-foreground").trim(),
+                    }
+                }""")
+                assert contrast_state["primary"] and contrast_state["secondary"],(width,theme,contrast_state)
+                assert contrast_state["surface"] not in ("transparent","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
+                assert contrast_state["inputText"] not in ("rgba(255, 255, 255, 0)","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
+
                 page.screenshot(path=str(images/("winui-"+str(width)+"-theme-"+theme+".png")))
 
                 icon = page.locator("#packer-page .winui-social-footer .social-icons-list a").first
