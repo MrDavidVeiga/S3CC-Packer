@@ -2955,19 +2955,33 @@ fn textual_key_refs_from_text(
     text: &str,
     allowed: &[u32],
 ) -> Vec<ResourceKeyParts> {
-    let re = Regex::new(r"(?i)key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})").unwrap();
+    // Both the TS3 KEY:TYPE:GROUP:INSTANCE notation and the human-facing
+    // 0xTYPE-0xGROUP-0xINSTANCE notation appear in real mod manifests.
+    // Only include references that actually exist in the source DBPF.
+    let re = Regex::new(
+        r"(?i)(?:key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})|0x([0-9a-f]{8})-0x([0-9a-f]{8})-0x([0-9a-f]{16}))",
+    ).unwrap();
     let mut found = HashSet::new();
 
     for captures in re.captures_iter(text) {
-        let resource_type = match u32::from_str_radix(&captures[1], 16) {
+        let Some(resource_type_hex) = captures.get(1).or_else(|| captures.get(4)) else {
+            continue;
+        };
+        let Some(resource_group_hex) = captures.get(2).or_else(|| captures.get(5)) else {
+            continue;
+        };
+        let Some(instance_hex) = captures.get(3).or_else(|| captures.get(6)) else {
+            continue;
+        };
+        let resource_type = match u32::from_str_radix(resource_type_hex.as_str(), 16) {
             Ok(value) if allowed.contains(&value) => value,
             _ => continue,
         };
-        let resource_group = match u32::from_str_radix(&captures[2], 16) {
+        let resource_group = match u32::from_str_radix(resource_group_hex.as_str(), 16) {
             Ok(value) => value,
             Err(_) => continue,
         };
-        let instance = match u64::from_str_radix(&captures[3], 16) {
+        let instance = match u64::from_str_radix(instance_hex.as_str(), 16) {
             Ok(value) => value,
             Err(_) => continue,
         };
