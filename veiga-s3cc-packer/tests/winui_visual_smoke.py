@@ -81,6 +81,28 @@ def run():
             nav=rect(page,".topbar.winui-navview")
             main=rect(page,"#packer-page")
             assert titlebar and nav and main
+            # Manager/Packer shell parity: icon, transparent sidebar,
+            # layered content surface and 12px Fluent overlay scrollbar.
+            icon=rect(page,".winui-titlebar-identity .winui-app-icon")
+            assert icon and abs(icon["width"]-16)<1 and abs(icon["height"]-16)<1,(width,icon)
+            assert (ROOT / "src-tauri/icons/icon.png").is_file()
+            surfaces=page.evaluate("""() => {
+              const get=s=>getComputedStyle(document.querySelector(s));
+              return {
+                sides:["#packer-page > .left-panel",
+                       "#library-page > .library-sidebar",
+                       "#save-page > .save-sidebar"].map(s=>get(s).backgroundColor),
+                panes:["#packer-page > .right-panel",
+                       "#library-page > .library-main-panel",
+                       "#save-page > .save-main-panel"].map(s=>get(s).backgroundColor),
+                scroll:["#package-list","#library-grid","#save-list","#cc-links-list"]
+                  .map(s=>get(s).scrollbarWidth),
+              };
+            }""")
+            assert all(c in ("transparent","rgba(0, 0, 0, 0)") for c in surfaces["sides"]),(width,surfaces)
+            assert all(c not in ("transparent","rgba(0, 0, 0, 0)") for c in surfaces["panes"]),(width,surfaces)
+            assert all(value=="auto" for value in surfaces["scroll"]),(width,surfaces)
+
             assert titlebar["y"] <= 1 and 30 <= titlebar["height"] <= 34, (width,titlebar)
             assert abs(nav["y"] - (titlebar["y"] + titlebar["height"])) <= 2
             assert nav["x"]>=0 and nav["x"]+nav["width"]<=width+1
