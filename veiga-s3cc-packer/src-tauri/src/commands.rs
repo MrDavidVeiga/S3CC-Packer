@@ -6628,7 +6628,12 @@ fn scan_downloads_container(
             );
             if multi_file_pack && merge_manifest.is_none() {
                 let from_manifest = apply_item_manifest_name(&manifest_titles, &item.key, &mut candidate);
-                if !from_manifest && embedded_logical_count == 1 {
+                if !from_manifest && embedded_logical_count == 1
+                    && reliable_logical_package_file_name(
+                        &selection_output_stem(&package, &item.key),
+                        &item.key,
+                    ).is_none()
+                {
                     if let Some(name) = meaningful_packaged_file_name(&packaged.name) {
                         candidate.name = name.clone();
                         candidate.output_file_name = logical_package_file_name(&name);
