@@ -2432,7 +2432,7 @@ mod tests {
             assert!(html.contains(&format!("<html lang=\"{lang}\">")));
             assert!(html.contains(&format!("<h1>{title}</h1>")));
             assert!(html.contains(missing));
-            assert!(html.contains(unknown));
+            assert!(html.contains(unknown), "language={lang}, missing unknown creator label={unknown:?}; HTML={html}");
             assert!(html.contains(invalid));
         }
 
