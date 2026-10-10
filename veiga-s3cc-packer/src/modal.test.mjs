@@ -94,3 +94,31 @@ test("modal confirmation can return a dedicated Escape value", async () => {
   state.handlers.escape();
   assert.equal(await result, null);
 });
+
+test("File/Folder chooser has an isolated popup variant and preserves File/Folder/Escape semantics", async () => {
+  const { manager, state } = harness("pt");
+  const fileChoice = manager.showConfirm("O que você deseja selecionar?", {
+    variant: "file-folder-choice",
+    okText: "Pasta",
+    cancelText: "Arquivo",
+    dismissValue: null,
+    escapeValue: null,
+  });
+  assert.equal(state.config.variant, "file-folder-choice");
+  assert.equal(state.config.okText, "Pasta");
+  assert.equal(state.config.cancelText, "Arquivo");
+  state.handlers.cancel();
+  assert.equal(await fileChoice, false);
+
+  const folderChoice = manager.showConfirm("O que você deseja selecionar?", {
+    variant: "file-folder-choice", okText: "Pasta", cancelText: "Arquivo",
+    dismissValue: null, escapeValue: null,
+  });
+  state.handlers.confirm();
+  assert.equal(await folderChoice, true);
+
+  const otherConfirmation = manager.showConfirm("Excluir?");
+  assert.equal(state.config.variant, "");
+  state.handlers.escape();
+  assert.equal(await otherConfirmation, false);
+});
