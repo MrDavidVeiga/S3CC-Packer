@@ -7927,6 +7927,96 @@ mod tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
 
+
+    #[test]
+    fn multi_file_sims3pack_uses_each_embedded_manifest_name() {
+        let temp = temporary_test_dir("multi_manifest_names");
+        let a = temp.join("a.package");
+        let b = temp.join("b.package");
+        let manifest_a = br#"<Manifest><PackageTitle>Chair A</PackageTitle><LocalizedNames><LocalizedName Language="pt-BR">Cadeira A</LocalizedName></LocalizedNames></Manifest>"#;
+        let manifest_b = br#"<Manifest><PackageTitle>Table B</PackageTitle></Manifest>"#;
+        let a_inst = 0xAA01u64;
+        let b_inst = 0xBB02u64;
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&a, &[(TYPE_OBJD, a_inst, b"object a"), (manifest_kind, 111, manifest_a)]);
+        write_test_package(&b, &[(TYPE_OBJD, b_inst, b"object b"), (manifest_kind, 222, manifest_b)]);
+        let pack = temp.join("Whole Set.sims3pack");
+        write_test_sims3pack(&pack, &[
+            ("0x00000000000000001.package", std::fs::read(&a).unwrap()),
+            ("0x00000000000000002.package", std::fs::read(&b).unwrap()),
+        ]);
+        let selected = HashSet::from([
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: a_inst}),
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: b_inst}),
+        ]);
+        let mut found = Vec::new();
+        scan_downloads_container(&pack, false, &selected, &mut found, None, "pt");
+        assert_eq!(found.len(), 2);
+        let file_names = found.iter().map(|item| item.found.output_file_name.clone()).collect::<HashSet<_>>();
+        assert!(file_names.contains("Cadeira A.package"), "{file_names:?}");
+        assert!(file_names.contains("Table B.package"), "{file_names:?}");
+        assert!(!file_names.contains("Whole Set.package"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn single_file_sims3pack_keeps_legacy_naming() {
+        let temp = temporary_test_dir("single_unchanged_manifest_names");
+        let source = temp.join("embedded.package");
+        let manifest = b"<Manifest><PackageTitle>Do Not Apply</PackageTitle></Manifest>";
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&source, &[(TYPE_OBJD, 0x10, b"obj"), (manifest_kind, 2, manifest)]);
+        let pack = temp.join("One Package.sims3pack");
+        write_test_sims3pack(&pack, &[("embedded.package", std::fs::read(&source).unwrap())]);
+        let key = key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: 0x10});
+        let mut found = Vec::new();
+        scan_downloads_container(&pack, false, &HashSet::from([key]), &mut found, None, "en");
+        assert_eq!(found.len(), 1);
+        assert_ne!(found[0].found.output_file_name, "Do Not Apply.package");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn dccache_and_dcbackup_recover_unambiguous_cc_manifest_names() {
+        let temp = temporary_test_dir("dccache_dcbackup_manifest_names");
+        let manifest = br#"<Manifest><PackageTitle>Desk Original</PackageTitle><LocalizedNames><LocalizedName Language="pt-BR">Mesa de Escritório</LocalizedName></LocalizedNames></Manifest>"#;
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        let instance = 0xCAFEu64;
+        let key = key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance});
+        for (source, filename) in [("dccache", "dcdb0.dbc"), ("dcbackup", "random.package")] {
+            let path = temp.join(filename);
+            write_test_package(&path, &[(TYPE_OBJD, instance, b"desk"), (manifest_kind, 3, manifest)]);
+            let mut found = Vec::new();
+            scan_package_container(&path, source, "Packages", false, false,
+                &HashSet::from([key.clone()]), &mut found, None, "pt");
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].found.output_file_name, "Mesa de Escritório.package");
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn merged_dccache_never_assigns_whole_set_title_to_unrelated_ccs() {
+        let temp = temporary_test_dir("dccache_mixed_manifest");
+        let file = temp.join("dcdb0.dbc");
+        let manifest = b"<Manifest><PackageTitle>Whole Set</PackageTitle></Manifest>";
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&file, &[
+            (TYPE_OBJD, 0x111, b"object a"),
+            (TYPE_OBJD, 0x222, b"object b"),
+            (manifest_kind, 1, manifest)
+        ]);
+        let keys = HashSet::from([
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: 0x111}),
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: 0x222}),
+        ]);
+        let mut found = Vec::new();
+        scan_package_container(&file, "dccache", "Packages", true, false, &keys, &mut found, None, "en");
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|item| item.found.output_file_name != "Whole Set.package"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn logical_export_file_names_follow_display_names() {
         assert_eq!(
