@@ -110,8 +110,8 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn fixture() -> PathBuf {
-        let path = env::temp_dir().join(format!("packer-sims3-roots-{}", std::process::id()));
+    fn fixture(name: &str) -> PathBuf {
+        let path = env::temp_dir().join(format!("packer-sims3-roots-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         path
     }
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn one_drive_fallback_and_priority_use_existing_directories() {
-        let parent = fixture();
+        let parent = fixture("onedrive");
         let old = parent.join("old").join("Electronic Arts").join("The Sims 3");
         let newer = parent.join("OneDrive").join("Documents").join("Electronic Arts").join("The Sims 3");
         fs::create_dir_all(old.join("Library")).unwrap();
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn nonexistent_game_root_does_not_look_like_an_empty_library() {
-        let parent = fixture();
+        let parent = fixture("not-found");
         assert!(choose_root(&[parent]).is_none());
     }
 }
