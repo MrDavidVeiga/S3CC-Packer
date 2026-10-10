@@ -1878,6 +1878,7 @@ async function validateAndSetInput(path) {
 async function pickInputFile() {
   closeMenus();
   const chooseFolder = await showConfirm(t("chooseInputPrompt"), {
+    variant: "file-folder-choice",
     okText: t("chooseInputFolder"),
     cancelText: t("chooseInputFile"),
     dismissValue: null,
