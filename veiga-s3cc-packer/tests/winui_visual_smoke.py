@@ -313,6 +313,16 @@ def run():
                       preview.classList.remove("hidden");
                       preview.querySelector(".library-preview-name").textContent="Custom Content";
                     }""",mode)
+                    grid_selector="#"+("library-grid" if mode=="library" else "save-list")
+                    cards=page.locator(grid_selector+" > button.library-thumb-card")
+                    assert cards.count()==18,(width,mode)
+                    cards.first.focus()
+                    cards.first.press("ArrowRight")
+                    assert cards.nth(1).evaluate("el=>document.activeElement===el"),(width,mode,"ArrowRight focus")
+                    cards.nth(1).press("End")
+                    assert cards.nth(17).evaluate("el=>document.activeElement===el"),(width,mode,"End focus")
+                    cards.nth(17).press("Home")
+                    assert cards.first.evaluate("el=>document.activeElement===el"),(width,mode,"Home focus")
                     grid=rect(page,"#"+("library-grid" if mode=="library" else "save-list"))
                     preview=rect(page,"#"+("library-preview" if mode=="library" else "save-detail"))
                     assert grid and grid["height"] > 100,(width,mode,grid)
