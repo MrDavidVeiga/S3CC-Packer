@@ -33,6 +33,8 @@ const I18N = {
     chooseInputPrompt: "What do you want to select?",
     chooseInputFile: "File",
     chooseInputFolder: "Folder",
+    chooseGameFolder: "Choose The Sims 3 folder",
+    chooseGameFolderPrompt: "The Sims 3 user-data folder was not found. Select the The Sims 3 folder under Documents (or OneDrive/Documents) to load your Library and Save Games?",
     modeStandard: "Standard",
     modeLibrary: "Library",
     modeSave: "Save Game",
@@ -183,6 +185,8 @@ const I18N = {
     chooseInputPrompt: "¿Qué quieres seleccionar?",
     chooseInputFile: "Archivo",
     chooseInputFolder: "Carpeta",
+    chooseGameFolder: "Elegir carpeta de Los Sims 3",
+    chooseGameFolderPrompt: "No se encontró la carpeta de datos de Los Sims 3. ¿Quieres seleccionar The Sims 3 dentro de Documentos (o OneDrive/Documentos) para cargar la biblioteca y las partidas?",
     modeStandard: "Estándar",
     modeLibrary: "Biblioteca",
     modeSave: "Partida guardada",
@@ -333,6 +337,8 @@ const I18N = {
     chooseInputPrompt: "O que você deseja selecionar?",
     chooseInputFile: "Arquivo",
     chooseInputFolder: "Pasta",
+    chooseGameFolder: "Selecionar pasta The Sims 3",
+    chooseGameFolderPrompt: "A pasta de dados do The Sims 3 não foi encontrada. Deseja selecionar a pasta The Sims 3 em Documentos (ou OneDrive/Documentos) para carregar a Biblioteca e os Save Games?",
     modeStandard: "Padrão",
     modeLibrary: "Biblioteca",
     modeSave: "Save Game",
@@ -521,6 +527,7 @@ const STORAGE_KEYS = Object.freeze({
   modsFolder: "veigaS3ccPacker.lastModsFolder",
   exportFolder: "veigaS3ccPacker.lastExportFolder",
   ccLinksExportFolder: "veigaS3ccPacker.lastCcLinksExportFolder",
+  gameRoot: "veigaS3ccPacker.lastSims3Root",
 });
 
 const state = {
@@ -534,12 +541,14 @@ const state = {
     selectedId: "",
     search: "",
     loading: false,
+    loaded: false,
   },
   saves: {
     items: [],
     selectedId: "",
     search: "",
     loading: false,
+    loaded: false,
   },
   analysisOwner: "standard",
   libraryResultsModalOpen: false,
@@ -1902,6 +1911,9 @@ async function pickModsFolder() {
   if (typeof result === "string") {
     state.modsFolder = result;
     localStorage.setItem(STORAGE_KEYS.modsFolder, result);
+    state.library.loaded = false;
+    state.saves.loaded = false;
+    void initializeSims3Sources();
     render();
   }
 }
@@ -1922,7 +1934,7 @@ async function pickDestinationFolder() {
 
 async function initializeSims3Sources() {
   try {
-    const result = await invoke("detect_sims3_sources");
+    const result = await invoke("detect_sims3_sources", { rootHint: preferredSims3RootHint() });
     state.sims3Sources = {
       rootFolder: result.rootFolder || "",
       downloadsFolder: result.downloadsFolder || "",
@@ -2315,45 +2327,108 @@ function setMainTab(tab) {
   }
   state.currentPage = "packer";
   closeMenus();
-  if (tab === "library" && !state.library.items.length && !state.library.loading) void scanLibrary();
-  if (tab === "save" && !state.saves.items.length && !state.saves.loading) void scanSaveGames();
+  if (tab === "library" && !state.library.loaded && !state.library.loading) void scanLibrary();
+  if (tab === "save" && !state.saves.loaded && !state.saves.loading) void scanSaveGames();
   render();
 }
 
+function preferredSims3RootHint() {
+  // An explicitly selected root always wins. The Mods folder can also serve
+  // as a hint to locate its enclosing Electronic Arts/The Sims 3 directory.
+  return localStorage.getItem(STORAGE_KEYS.gameRoot)
+    || state.modsFolder
+    || state.sims3Sources.rootFolder
+    || state.selectedFile
+    || null;
+}
+
+async function selectMissingSims3Root(error) {
+  if (!String(error).includes("SIMS3_ROOT_NOT_FOUND")) return null;
+  const chosen = await showConfirm(t("chooseGameFolderPrompt"), {
+    okText: t("chooseGameFolder"),
+    dismissValue: false,
+    escapeValue: false,
+  });
+  if (!chosen) return null;
+  let selected;
+  try {
+    selected = await open({ directory: true, multiple: false });
+    if (typeof selected !== "string") return null;
+    const sources = await invoke("detect_sims3_sources", { rootHint: selected });
+    if (!sources.rootFolder) {
+      await showWarning(sources.message || t("chooseGameFolderPrompt"));
+      return null;
+    }
+    localStorage.setItem(STORAGE_KEYS.gameRoot, sources.rootFolder);
+    await initializeSims3Sources();
+    return sources.rootFolder;
+  } catch (failure) {
+    console.error("The Sims 3 folder selection failed:", failure);
+    await showError(String(failure));
+    return null;
+  }
+}
+
 async function scanLibrary() {
+  if (state.library.loading) return;
   state.library.loading = true;
   render();
   try {
     const requestedLang = state.lang;
-    const result = await invoke("scan_library", { lang: requestedLang });
+    let result;
+    try {
+      result = await invoke("scan_library", {
+        lang: requestedLang, rootHint: preferredSims3RootHint(),
+      });
+    } catch (error) {
+      const selectedRoot = await selectMissingSims3Root(error);
+      if (!selectedRoot) {
+        if (!String(error).includes("SIMS3_ROOT_NOT_FOUND")) throw error;
+        return;
+      }
+      result = await invoke("scan_library", { lang: requestedLang, rootHint: selectedRoot });
+    }
     if (state.lang !== requestedLang) return;
-    state.library.items = result.items || [];
-    const visible = state.library.items.filter((item) => item.kind === state.library.kind);
-    if (!visible.some((item) => item.id === state.library.selectedId)) {
+    state.library.items = Array.isArray(result.items) ? result.items : [];
+    const visible = state.library.items.filter(item => item.kind === state.library.kind);
+    if (!visible.some(item => item.id === state.library.selectedId)) {
       state.library.selectedId = visible[0]?.id || "";
     }
   } catch (error) {
-    console.error(error);
+    console.error("Library scan failed:", error);
     await showError(String(error));
   } finally {
+    state.library.loaded = true;
     state.library.loading = false;
     render();
   }
 }
 
 async function scanSaveGames() {
+  if (state.saves.loading) return;
   state.saves.loading = true;
   render();
   try {
-    const result = await invoke("scan_save_games");
-    state.saves.items = result.items || [];
-    if (!state.saves.items.some((item) => item.id === state.saves.selectedId)) {
+    let result;
+    try {
+      result = await invoke("scan_save_games", { rootHint: preferredSims3RootHint() });
+    } catch (error) {
+      const selectedRoot = await selectMissingSims3Root(error);
+      if (!selectedRoot) {
+        if (!String(error).includes("SIMS3_ROOT_NOT_FOUND")) throw error;
+        return;
+      }
+      result = await invoke("scan_save_games", { rootHint: selectedRoot });
+    }
+    state.saves.items = Array.isArray(result.items) ? result.items : [];
+    if (!state.saves.items.some(item => item.id === state.saves.selectedId)) {
       state.saves.selectedId = state.saves.items[0]?.id || "";
     }
   } catch (error) {
-    console.error(error);
+    console.error("Save Game scan failed:", error);
     await showError(String(error));
   } finally {
+    state.saves.loaded = true;
     state.saves.loading = false;
     render();
   }
