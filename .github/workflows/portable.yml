@@ -16,19 +16,19 @@ jobs:
           - platform: windows-2022
             target: ""
             build_args: --no-bundle
-            binary_name: veiga-s3cc-packer.exe
+            binary_name: Veiga's S3CC Packer.exe
             artifact_name: S3CC-Packer-Windows-x64
 
           - platform: windows-2022
             target: i686-pc-windows-msvc
             build_args: --target i686-pc-windows-msvc --no-bundle
-            binary_name: veiga-s3cc-packer.exe
+            binary_name: Veiga's S3CC Packer.exe
             artifact_name: S3CC-Packer-Windows-x86
 
           - platform: windows-11-arm
             target: aarch64-pc-windows-msvc
             build_args: --target aarch64-pc-windows-msvc --no-bundle
-            binary_name: veiga-s3cc-packer.exe
+            binary_name: Veiga's S3CC Packer.exe
             artifact_name: S3CC-Packer-Windows-ARM64
 
           - platform: ubuntu-22.04
