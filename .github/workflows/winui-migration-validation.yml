@@ -36,6 +36,29 @@ jobs:
         run: node --test
       - name: Compile Vite frontend
         run: npm run build
+
+  winui-visual-smoke:
+    name: WinUI browser layout and themes
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Chromium screenshot test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Check Packer pages, action bar, captions and seven themes
+        run: python veiga-s3cc-packer/tests/winui_visual_smoke.py
+      - name: Upload browser previews for visual review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Packer-WinUI3-Layout-Previews
+          path: veiga-s3cc-packer/winui-smoke-previews/
+          if-no-files-found: warn
+          retention-days: 14
   rust-windows:
     runs-on: windows-2022
     steps:
