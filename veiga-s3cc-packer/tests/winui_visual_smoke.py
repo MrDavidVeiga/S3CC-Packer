@@ -1,0 +1,116 @@
+"""Render every Packer view and verify WinUI layout invariants in Chromium.
+
+This test checks browser layout geometry and theme JS without claiming to
+exercise native Tauri IPC or Sims 3 processing. It catches clipping regressions.
+"""
+from pathlib import Path
+import re
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+source = (ROOT / "index.html").read_text(encoding="utf-8")
+
+def inline_styles(match):
+    rel = match.group(1).removeprefix("./")
+    path = ROOT / rel
+    assert path.is_file(), rel
+    css = path.read_text(encoding="utf-8")
+    if rel.endswith("winui-foundation.css"):
+        css = css.replace('@import url("./ui/fluent/tokens.css");',
+                          (ROOT / "src/ui/fluent/tokens.css").read_text())
+    return "<style>\n" + css + "\n</style>"
+
+source = re.sub(r'<link rel="stylesheet" href="([^"]+)"\s*/>', inline_styles, source)
+source = re.sub(r'<script[^>]*>\s*</script>', "", source)
+
+def standalone_js(filename):
+    js = (ROOT / filename).read_text(encoding="utf-8")
+    js = re.sub(r"^import\s+.*?;\s*$", "", js, flags=re.M)
+    return js
+
+def rect(page, selector):
+    return page.locator(selector).first.bounding_box()
+
+def run():
+    images = ROOT / "winui-smoke-previews"
+    images.mkdir(exist_ok=True)
+    with sync_playwright() as p:
+        exe = "/usr/bin/chromium" if Path("/usr/bin/chromium").exists() else None
+        browser = p.chromium.launch(headless=True, executable_path=exe, args=["--no-sandbox"])
+        for width,height in [(1280,800),(1024,768),(820,620)]:
+            page = browser.new_page(viewport={"width":width,"height":height})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.set_content(source,wait_until="domcontentloaded")
+            page.evaluate("""() => {
+              window.invoke=async()=>({mode:'dark',accent:'#7FAD2D'});
+              window.getCurrentWindow=()=>({
+                isMaximized:async()=>false,toggleMaximize:async()=>{},
+                minimize:async()=>{},close:async()=>{},onResized:()=>Promise.resolve(),
+                onFocusChanged:()=>Promise.resolve()
+              });
+              const labels={
+                'mode-standard-btn':'Padrão','mode-library-btn':'Biblioteca',
+                'mode-save-btn':'Save Game','pick-file-btn':'Selecionar arquivo',
+                'pick-mods-btn':'Selecionar pasta Mods','pick-sims3pack-btn':'Sims3Pack',
+                'verify-btn':'Analisar CCs','results-title':'Resultados',
+                'results-summary':'25 CCs encontrados','select-all-btn':'Selecionar tudo',
+                'select-none-btn':'Limpar seleção','export-btn':'Exportar',
+                'zip-btn':'Compactar','cc-links-btn':'CC Links','clear-btn':'Limpar lista',
+                'lang-label':'Idioma','content-filter-label':'Filtrar',
+                'empty-state':'Selecione um arquivo para analisar'
+              };
+              Object.entries(labels).forEach(([id,value])=>{
+                const el=document.getElementById(id);if(el)el.textContent=value;
+              });
+            }""")
+            page.evaluate(standalone_js("src/winui-theme.js"))
+            page.evaluate(standalone_js("src/winui-keyboard.js"))
+            assert page.locator(".winui-titlebar #theme-button").count()==0
+            assert page.locator(".topbar #theme-button").count()==1
+            assert page.locator(".left-panel .winui-social-footer").count()==1
+            for theme,expected in [
+                ("system","dark"),("veiga-light","light"),("veiga-dark","dark"),
+                ("mean-girls","light"),("ea-app","dark"),
+                ("winui-light","light"),("winui-dark","dark")
+            ]:
+                page.locator("#theme-button").click()
+                menu=rect(page,"#theme-flyout")
+                assert menu and menu["x"]>=0 and menu["x"]+menu["width"]<=width
+                page.locator('button[data-theme="'+theme+'"]').click()
+                assert page.evaluate("document.documentElement.dataset.resolvedMode")==expected
+            for mode in ["standard","results","library","save","cc-links"]:
+                page.evaluate("""mode=>{
+                  const visible=mode==='standard'||mode==='results'?'packer':mode;
+                  for(const id of ['packer','library','save','cc-links']){
+                    document.getElementById(id+'-page').classList.toggle('hidden',id!==visible);
+                  }
+                  const results=mode==='results';
+                  document.getElementById('empty-state').classList.toggle('hidden',results);
+                  document.getElementById('results-state').classList.toggle('hidden',!results);
+                  if(results){
+                    const list=document.getElementById('package-list');
+                    if(!list.hasChildNodes()){
+                      for(let i=0;i<25;i++){
+                        const row=document.createElement('div');
+                        row.className='package-row';
+                        row.innerHTML='<input class="package-check" type="checkbox"><button class="package-main">Mod '+i+' Hair.package</button>';
+                        list.append(row);
+                      }
+                    }
+                  }
+                }""",mode)
+                main=rect(page,"#"+("packer" if mode in ("standard","results") else mode)+"-page")
+                assert main and main["height"]>=height-120 and main["y"]+main["height"]<=height+2, (width,mode,main)
+                if mode=="results":
+                    footer=rect(page,"#results-state > .footer-actions")
+                    assert footer and footer["height"]>=32, (width,footer)
+                    assert footer["y"]+footer["height"]<=height-1, (width,footer)
+                page.screenshot(path=str(images/("winui-"+str(width)+"-"+mode+".png")))
+                print("PASS", width, height, mode)
+            assert not errors, errors
+            page.close()
+        browser.close()
+
+if __name__=="__main__":
+    run()
