@@ -331,3 +331,36 @@ body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn,.mini-btn) > i {
     grid-template-columns:repeat(2,minmax(0,1fr));
   }
 }
+
+/* Manager chrome parity — override the legacy global .card surfaces.
+ * html[data-theme-choice] :is(.card,...) has greater specificity than the
+ * earlier .release-v1 .left-panel reset, otherwise sidebars appear opaque. */
+html[data-theme-choice] body.release-v1 :is(
+  #packer-page > .left-panel,
+  #library-page > .library-sidebar,
+  #save-page > .save-sidebar
+) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: var(--winui-text-primary);
+}
+html[data-theme-choice] body.release-v1 :is(
+  #packer-page > .right-panel,
+  #library-page > .library-main-panel,
+  #save-page > .save-main-panel
+) {
+  background: var(--winui-layer-fill);
+  color: var(--winui-text-primary);
+  border-color: var(--winui-control-stroke);
+  border-radius: var(--winui-overlay-radius) 0 0 0;
+}
+/* The Manager's outer Mica radial surface is the canonical normal-theme
+ * backdrop; themed promotional skins intentionally retain their own bases. */
+html[data-theme-choice]:not([data-theme-choice="mean-girls"]):not([data-theme-choice="ea-app"])
+body.release-v1 .app-shell {
+  background: radial-gradient(900px 520px at 10% -8%, var(--accent-low), transparent 64%),
+              var(--winui-mica-base);
+}
