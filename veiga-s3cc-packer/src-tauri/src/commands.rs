@@ -10360,7 +10360,7 @@ mod tests {
     }
 
 #[test]
-    fn save_usage_keeps_two_sims_separate_and_duplicates_shared_cc_by_context() {
+    fn save_usage_preserves_two_sim_references_without_duplicating_shared_cc() {
         let temp = temporary_test_dir("save_usage_two_sims");
         let save = temp.join("Sunset Valley.sims3");
         create_dir_all(&save).unwrap();
@@ -10404,13 +10404,13 @@ mod tests {
             vec![&key_string_from_parts(shared_hair)],
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
-        let dirs = scoped
-            .iter()
-            .map(|item| item.output_rel_dir.clone())
-            .collect::<HashSet<_>>();
-        assert_eq!(scoped.len(), 2);
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [AAA1]")));
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [BBB2]")));
+        // One physical package can belong to two Sims. Export it only once,
+        // preserve both usage contexts, and keep the item in the shared folder.
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
+        let usage_label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(usage_label.contains("Sim: Sim [AAA1]"));
+        assert!(usage_label.contains("Sim: Sim [BBB2]"));
         std::fs::remove_dir_all(temp).unwrap();
     }
 
