@@ -2685,10 +2685,8 @@ fn find_preview_base64(package: &DBPF<'_>, key: ResourceKeyParts) -> Option<Stri
 }
 
 fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
-    let documents = app.path().document_dir().ok()?;
-    let path = documents
-        .join("Electronic Arts")
-        .join("The Sims 3")
+    let path = crate::game_paths::resolve_root(app, None)
+        .ok()?
         .join("Thumbnails");
     path.is_dir().then_some(path)
 }
@@ -4493,26 +4491,25 @@ fn suppress_saved_sim_merged_candidates(
         .collect()
 }
 
-fn detect_sims3_sources_inner(app: &AppHandle) -> Sims3SourcesResult {
-    let Ok(documents) = app.path().document_dir() else {
-        return Sims3SourcesResult {
-            root_folder: None,
-            downloads_folder: None,
-            dcbackup_folder: None,
-            dccache_folder: None,
-            downloads_available: false,
-            dcbackup_available: false,
-            dccache_available: false,
-            message: Some("Could not resolve the Windows Documents folder.".to_string()),
-        };
+fn detect_sims3_sources_inner(app: &AppHandle, root_hint: Option<&str>) -> Sims3SourcesResult {
+    let root = match crate::game_paths::resolve_root(app, root_hint) {
+        Ok(root) => root,
+        Err(message) => {
+            return Sims3SourcesResult {
+                root_folder: None,
+                downloads_folder: None,
+                dcbackup_folder: None,
+                dccache_folder: None,
+                downloads_available: false,
+                dcbackup_available: false,
+                dccache_available: false,
+                message: Some(message),
+            };
+        }
     };
-
-    let root = documents.join("Electronic Arts").join("The Sims 3");
     let downloads = root.join("Downloads");
     let dcbackup = root.join("DCBackup");
     let dccache = root.join("DCCache");
-    let root_exists = root.is_dir();
-
     Sims3SourcesResult {
         root_folder: Some(root.display().to_string()),
         downloads_folder: Some(downloads.display().to_string()),
@@ -4521,14 +4518,7 @@ fn detect_sims3_sources_inner(app: &AppHandle) -> Sims3SourcesResult {
         downloads_available: downloads.is_dir(),
         dcbackup_available: dcbackup.is_dir(),
         dccache_available: dccache.is_dir(),
-        message: if root_exists {
-            None
-        } else {
-            Some(format!(
-                "The Sims 3 folder was not found at {}.",
-                root.display()
-            ))
-        },
+        message: None,
     }
 }
 
@@ -7054,8 +7044,11 @@ fn preview_from_package_with_thumbnail_cache(
 }
 
 #[tauri::command]
-pub fn detect_sims3_sources(app: AppHandle) -> Result<Sims3SourcesResult, String> {
-    Ok(detect_sims3_sources_inner(&app))
+pub fn detect_sims3_sources(
+    app: AppHandle,
+    root_hint: Option<String>,
+) -> Result<Sims3SourcesResult, String> {
+    Ok(detect_sims3_sources_inner(&app, root_hint.as_deref()))
 }
 
 #[tauri::command]
