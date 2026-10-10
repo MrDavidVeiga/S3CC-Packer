@@ -170,6 +170,10 @@ def run():
                     const style=getComputedStyle(el);
                     const svg=el.matches("a")?el.querySelector("svg"):null;
                     return {selector,color:style.color,base,ratio:contrast(style.color,base),
+                      rootPrimary:root.getPropertyValue("--winui-text-primary").trim(),
+                      elementPrimary:style.getPropertyValue("--winui-text-primary").trim(),
+                      resolvedMode:document.documentElement.dataset.resolvedMode,
+                      themeChoice:document.documentElement.dataset.themeChoice,
                       svgFill:svg?getComputedStyle(svg).fill:null};
                   });
                 }""")
