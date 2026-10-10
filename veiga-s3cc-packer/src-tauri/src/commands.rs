@@ -6583,6 +6583,19 @@ fn scan_package_container(
     }
 }
 
+/// Count actual embedded DBPF packages rather than thumbnails/PNG attachments.
+fn sims3pack_dbpf_count(path: &Path, pack: &sims3_pack::ts3pack::Sims3Pack) -> usize {
+    let Ok(mut file) = File::open(path) else { return 0 };
+    pack.packaged_files.iter().filter(|item| {
+        if item.length < 4 { return false; }
+        let Some(offset) = pack.xml_offset.checked_add(item.offset) else { return false };
+        let mut signature = [0u8; 4];
+        file.seek(SeekFrom::Start(offset)).is_ok()
+            && file.read_exact(&mut signature).is_ok()
+            && &signature == b"DBPF"
+    }).count()
+}
+
 fn scan_downloads_container(
     path: &Path,
     _aggregate_by_file: bool,
@@ -6595,6 +6608,7 @@ fn scan_downloads_container(
         return;
     };
     let mut saved_sim_candidates = saved_sim_candidates;
+    let multi_file_pack = sims3pack_dbpf_count(path, &sims3pack) > 1;
 
     for packaged in sims3pack.packaged_files.iter().filter(|pf| pf.length > 0) {
         let Ok(payload) = read_packaged_payload(path, &sims3pack, packaged) else {
@@ -6609,7 +6623,6 @@ fn scan_downloads_container(
             .ok()
             .flatten()
             .filter(|manifest| manifest.validate_keys(&all_keys).is_ok());
-        let multi_file_pack = sims3pack.packaged_files.iter().filter(|f| f.length > 0).count() > 1;
         let manifest_titles = if multi_file_pack && merge_manifest.is_none() {
             container_manifest_titles(&package, language)
         } else {
