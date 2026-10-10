@@ -74,3 +74,5 @@ jobs:
         run: cargo test --locked -p veiga-s3cc-packer --lib game_paths::tests -- --nocapture
       - name: Audit stable .sim Library save metadata and DBPF readers
         run: cargo test --locked -p veiga-s3cc-packer --lib library::tests -- --nocapture
+      - name: Audit entire stable Rust workspace before shipping WinUI changes
+        run: cargo test --locked --workspace
