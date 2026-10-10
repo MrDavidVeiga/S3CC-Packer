@@ -958,10 +958,14 @@ function render() {
   el.sourceDCBackupLabel.textContent = t("dcbackup");
   el.sourceDCCacheLabel.textContent = t("dccache");
   el.verifyBtn.textContent = t("verify");
-  el.exportBtn.innerHTML = `<img src="${exportIcon}" alt="" class="btn-icon" /><span>${t("export")}</span>`;
-  el.zipBtn.innerHTML = `<img src="${zipIcon}" alt="" class="btn-icon" /><span>${t("zip")}</span>`;
-  el.ccLinksBtn.innerHTML = `<img src="${linkIcon}" alt="" class="btn-icon" /><span>${t("ccLinks")}</span>`;
-  el.clearBtn.innerHTML = `<img src="${clearIcon}" alt="" class="btn-icon" /><span>${t("clear")}</span>`;
+  // The icon must always match its button's computed text color in every theme
+  // and interaction state, including pressed, destructive hover and disabled.
+  // PNG assets provide alpha masks; CSS supplies the live `currentColor` fill.
+  const actionIcon = (source) => `<span class="btn-icon" aria-hidden="true" style="--button-icon:url('${source}')"></span>`;
+  el.exportBtn.innerHTML = `${actionIcon(exportIcon)}<span>${t("export")}</span>`;
+  el.zipBtn.innerHTML = `${actionIcon(zipIcon)}<span>${t("zip")}</span>`;
+  el.ccLinksBtn.innerHTML = `${actionIcon(linkIcon)}<span>${t("ccLinks")}</span>`;
+  el.clearBtn.innerHTML = `${actionIcon(clearIcon)}<span>${t("clear")}</span>`;
 
   if (el.selectAllBtn) el.selectAllBtn.textContent = t("selectAll");
   if (el.selectNoneBtn) el.selectNoneBtn.textContent = t("selectNone");
