@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="./src/ui/fluent/bridge.css" />
     <link rel="stylesheet" href="./src/ui/fluent/chrome.css" />
     <link rel="stylesheet" href="./src/ui/fluent/tooltips.css" />
+    <link rel="stylesheet" href="./src/winui-layout-recovery.css" />
   </head>
   <body class="release-v1">
     <div class="app-shell">
@@ -216,8 +217,8 @@
         </section>
       </main>
 
-      <main id="library-page" class="library-page hidden">
-        <section class="library-card card">
+      <main id="library-page" class="layout library-page hidden">
+        <section class="left-panel card library-sidebar">
           <div class="library-toolbar">
             <div class="library-subtabs" role="tablist" aria-label="Library type">
               <button class="secondary-btn library-tab active" data-library-kind="sim" type="button"></button>
@@ -231,6 +232,37 @@
             </div>
           </div>
 
+          <footer class="social-footer winui-social-footer">
+        <ul class="social-icons-list">
+          <li>
+            <a href="https://mypage.thesims3.com/mypage/David_Mtv" target="_blank" rel="noopener noreferrer" aria-label="The Sims">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-sims"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://veigasims.tumblr.com/" target="_blank" rel="noopener noreferrer" aria-label="Tumblr">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-tumblr"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://tiktok.com/@mrdavidveiga" target="_blank" rel="noopener noreferrer" aria-label="TikTok">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-tiktok"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://instagram.com/veigasims" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-instagram"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://twitter.com/mrdavidveiga" target="_blank" rel="noopener noreferrer" aria-label="X (Twitter)">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-x"/></svg>
+            </a>
+          </li>
+        </ul>
+      </footer>
+        </section>
+        <section class="right-panel card library-main-panel">
           <div class="library-content">
             <div id="library-grid" class="library-grid" aria-live="polite"></div>
             <aside id="library-preview" class="library-preview hidden">
@@ -249,8 +281,8 @@
         </section>
       </main>
 
-      <main id="save-page" class="save-page hidden">
-        <section class="library-card card">
+      <main id="save-page" class="layout save-page hidden">
+        <section class="left-panel card save-sidebar">
           <div class="library-toolbar">
             <strong id="save-list-title" class="save-toolbar-title">Save Games</strong>
             <div class="library-tools">
@@ -258,6 +290,37 @@
               <button id="save-refresh-btn" class="secondary-btn" type="button"></button>
             </div>
           </div>
+          <footer class="social-footer winui-social-footer">
+        <ul class="social-icons-list">
+          <li>
+            <a href="https://mypage.thesims3.com/mypage/David_Mtv" target="_blank" rel="noopener noreferrer" aria-label="The Sims">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-sims"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://veigasims.tumblr.com/" target="_blank" rel="noopener noreferrer" aria-label="Tumblr">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-tumblr"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://tiktok.com/@mrdavidveiga" target="_blank" rel="noopener noreferrer" aria-label="TikTok">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-tiktok"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://instagram.com/veigasims" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-instagram"/></svg>
+            </a>
+          </li>
+          <li>
+            <a href="https://twitter.com/mrdavidveiga" target="_blank" rel="noopener noreferrer" aria-label="X (Twitter)">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><use href="#vg-icon-x"/></svg>
+            </a>
+          </li>
+        </ul>
+      </footer>
+        </section>
+        <section class="right-panel card save-main-panel">
           <div class="library-content">
             <div id="save-list" class="library-grid" aria-live="polite"></div>
             <aside id="save-detail" class="library-preview hidden">
