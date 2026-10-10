@@ -113,6 +113,17 @@ def run():
                     assert content and abs(content["x"] - (sidebar["x"]+sidebar["width"])) <= 2, (width,mode,content)
                     assert social and social["y"] >= sidebar["y"] and social["y"]+social["height"] <= sidebar["y"]+sidebar["height"]+2, (width,mode,social)
                     assert page.locator(f"#{mode}-page .library-toolbar").count() == 1
+                if mode=="standard":
+                    file_btn=rect(page,"#pick-file-btn")
+                    mods_btn=rect(page,"#pick-mods-btn")
+                    sidebar=rect(page,"#packer-page .left-panel")
+                    assert file_btn and mods_btn and sidebar
+                    assert abs(file_btn["width"]-mods_btn["width"])<1, (width,file_btn,mods_btn)
+                    assert 100 <= file_btn["width"] <= 180, (width,file_btn)
+                    assert file_btn["width"] < sidebar["width"]-30, (width,file_btn,sidebar)
+                    for button in (file_btn,mods_btn):
+                        assert button["height"]>=34 and button["height"]<=60, (width,button)
+                        assert button["x"]>=sidebar["x"] and button["x"]+button["width"]<=sidebar["x"]+sidebar["width"]
                 if mode=="results":
                     footer=rect(page,"#results-state > .footer-actions")
                     assert footer and footer["height"]>=32, (width,footer)
