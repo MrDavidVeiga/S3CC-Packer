@@ -6915,6 +6915,25 @@ fn apply_usage_contexts_to_found_items(
             expanded.push(unresolved);
             continue;
         }
+        // One physical .package must not be copied repeatedly merely because
+        // multiple Sims/lots share it. Clones with distinct dependency sets
+        // still need separate context-specific outputs.
+        if contexts.len() > 1 && (item.output_mode != "clone" || item.preserve_selected_keys) {
+            let mut labels: Vec<String> = contexts.iter()
+                .map(|(context, _)| usage_context_label(context))
+                .collect();
+            labels.sort();
+            labels.dedup();
+            let combined_label = labels.join(" · ");
+            let mut shared = item.clone();
+            shared.id = format!("{}|usage|shared", item.id);
+            let unresolved = usage_relative_dir(&UsageContext::Unresolved, &item.output_rel_dir);
+            shared.output_rel_dir = unresolved.replacen("Packages/Unresolved", "Packages/Shared CC", 1);
+            shared.details = format!("{} | Usage: {}", item.details, combined_label);
+            shared.usage_label = Some(combined_label);
+            expanded.push(shared);
+            continue;
+        }
         for (context, context_keys) in contexts {
             let mut scoped = item.clone();
             let usage_label = usage_context_label(&context);
