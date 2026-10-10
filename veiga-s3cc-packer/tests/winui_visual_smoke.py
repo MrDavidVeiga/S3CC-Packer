@@ -195,6 +195,29 @@ def run():
                 assert contrast_state["inputText"] not in ("rgba(255, 255, 255, 0)","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
 
                 page.screenshot(path=str(images/("winui-"+str(width)+"-theme-"+theme+".png")))
+                page.evaluate("""() => {
+                    const dialog=document.getElementById("app-modal");
+                    const overlay=document.getElementById("app-modal-overlay");
+                    const actions=document.getElementById("app-modal-actions");
+                    dialog.dataset.modalVariant="file-folder-choice";
+                    actions.innerHTML='<button class="secondary-btn" type="button">Arquivo</button><button class="primary-btn" type="button">Pasta</button>';
+                    overlay.classList.remove("hidden");
+                }""")
+                file_action=rect(page,"#app-modal-actions .secondary-btn")
+                folder_action=rect(page,"#app-modal-actions .primary-btn")
+                assert file_action and folder_action,(width,theme)
+                assert 108<=file_action["width"]<=181,(width,theme,file_action)
+                assert abs(file_action["width"]-folder_action["width"])<1,(width,theme,file_action,folder_action)
+                assert folder_action["x"]>file_action["x"],(width,theme,file_action,folder_action)
+                assert folder_action["x"]+folder_action["width"] <= width,(width,theme,folder_action)
+                page.evaluate("""() => {
+                    const modal=document.getElementById("app-modal");
+                    modal.removeAttribute("data-modal-variant");
+                    const overlay=document.getElementById("app-modal-overlay");
+                    overlay.classList.add("hidden");
+                    document.getElementById("app-modal-actions").innerHTML="";
+                }""")
+
 
                 icon = page.locator("#packer-page .winui-social-footer .social-icons-list a").first
                 icon.hover()
