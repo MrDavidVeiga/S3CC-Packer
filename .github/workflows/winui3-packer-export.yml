@@ -1,6 +1,6 @@
 # Beta Windows x64 build requested on 2026-10-10 after WinUI migration validation #78.
 name: Export WinUI3 Packer
-run-name: WinUI3 Packer layout recovery Windows x64 build on ${{ github.sha }}
+run-name: WinUI3 Packer v3.7.0 Windows x64 test build on ${{ github.sha }}
 
 on:
   push:
@@ -76,7 +76,7 @@ jobs:
           New-Item -ItemType Directory -Force export | Out-Null
           Copy-Item -LiteralPath $bin.FullName -Destination "export/Veigas_S3CC_Packer_WinUI3_Windows_x64.exe"
           $info = @(
-            "Veiga's S3CC Packer - WinUI 3 Windows x64 portable"
+            "Veiga's S3CC Packer v3.7.0 - WinUI 3 Windows x64 portable (test build)"
             "Commit: $env:GITHUB_SHA"
             "Branch: $env:GITHUB_REF_NAME"
             "This is a beta/test build from a feature branch, not a published release."

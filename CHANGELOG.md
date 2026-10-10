@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.7.0] - WinUI 3 integration test (unreleased)
+
+- Synced WinUI 3 frontend and native application version metadata to 3.7.0 without modifying the main branch.
+- Carried forward the existing Standard, Library, Save Game and CC Links workflows and export/report formats developed through the 3.3–3.7 milestones.
+- Included verified internal CC manifest naming for multi-item/world Sims3Packs, DCCache and DCBackup. Names follow the selected UI language; single-item packages and established names retain safe behavior when a manifest is absent.
+- Retained WinUI 3 layout, seven themes, localized PT/EN/ES controls, Library/Save discovery and theme-following action icons.
+- This is a test build only. No release is published by this entry.
+
 ## [3.2.0] - Unreleased
 
 ### Features

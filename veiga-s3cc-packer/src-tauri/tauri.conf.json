@@ -1,7 +1,7 @@
 {
   "$schema": "../src-tauri/gen/schemas/desktop-schema.json",
   "productName": "Veiga´s S3CC Packer",
-  "version": "3.2.0",
+  "version": "3.7.0",
   "identifier": "com.VeigaSims.s3ccpacker",
   "build": {
     "beforeDevCommand": "npm run dev",

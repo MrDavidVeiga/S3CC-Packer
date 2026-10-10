@@ -1,4 +1,4 @@
-What's new in v3.2.0
+What's new in v3.7.0
 
 - Standard, Library, Save Game and CC Links are consolidated in the current application.
 - Library reads supported SavedSims/Library content with thumbnails, structured Sim/Lot metadata, localized Store names, search and CC analysis.
