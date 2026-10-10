@@ -123,6 +123,9 @@ def run():
                 assert hit,(width,theme,"Theme menu is overlapped by another panel")
 
                 page.locator('button[data-theme="'+theme+'"]').click()
+                # Fluent animates text colors for 85ms. Check final rendered
+                # contrast, not an intermediate frame during theme switching.
+                page.wait_for_timeout(220)
                 assert page.evaluate("document.documentElement.dataset.resolvedMode")==expected
                 mode,base,accent=theme_surfaces[theme]
                 theme_state=page.evaluate("""() => {
