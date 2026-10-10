@@ -82,6 +82,27 @@ def run():
                 assert menu and menu["x"]>=0 and menu["x"]+menu["width"]<=width
                 page.locator('button[data-theme="'+theme+'"]').click()
                 assert page.evaluate("document.documentElement.dataset.resolvedMode")==expected
+                icon = page.locator("#packer-page .winui-social-footer .social-icons-list a").first
+                icon.hover()
+                page.wait_for_timeout(210)  # CSS hover transition is 180 ms.
+                icon_state=icon.evaluate("""el => {
+                  const style=getComputedStyle(el);
+                  const sample=document.createElement("span");
+                  sample.style.color="var(--theme-icon-hover)";
+                  sample.style.background="var(--accent-low)";
+                  document.body.appendChild(sample);
+                  const expected=getComputedStyle(sample);
+                  const actual={color:style.color,background:style.backgroundColor,
+                                accent:expected.color,accentBackground:expected.backgroundColor,
+                                lift:new DOMMatrixReadOnly(style.transform).m42};
+                  sample.remove();
+                  return actual;
+                }""")
+                assert icon_state["color"]==icon_state["accent"],(theme,width,icon_state)
+                assert icon_state["background"]==icon_state["accentBackground"],(theme,width,icon_state)
+                assert abs(icon_state["lift"]+2)<0.35,(theme,width,icon_state)
+                page.mouse.move(0,0)
+
             for mode in ["standard","results","library","save","cc-links"]:
                 page.evaluate("""mode=>{
                   const visible=mode==='standard'||mode==='results'?'packer':mode;
@@ -105,6 +126,17 @@ def run():
                 }""",mode)
                 main=rect(page,"#"+("packer" if mode in ("standard","results") else mode)+"-page")
                 assert main and main["height"]>=height-120 and main["y"]+main["height"]<=height+2, (width,mode,main)
+                if mode in ("standard","library","save"):
+                    social_links=page.locator("#"+("packer" if mode=="standard" else mode)+"-page .winui-social-footer .social-icons-list a")
+                    assert social_links.count()==5,(width,mode,social_links.count())
+                    positions=[link.bounding_box() for link in social_links.all()]
+                    assert all(pos and pos["width"]>=29 for pos in positions),(width,mode,positions)
+                    assert all(positions[i+1]["x"]>positions[i]["x"] for i in range(4)),(width,mode,positions)
+                    social_links.first.hover()
+                    page.wait_for_timeout(210)
+                    social_hover=social_links.first.evaluate("el => new DOMMatrixReadOnly(getComputedStyle(el).transform).m42")
+                    assert abs(social_hover+2)<0.35,(width,mode,social_hover)
+                    page.mouse.move(0,0)
                 if mode in ("library","save"):
                     sidebar=rect(page,f"#{mode}-page .left-panel")
                     content=rect(page,f"#{mode}-page .right-panel")
