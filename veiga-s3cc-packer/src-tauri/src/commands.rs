@@ -282,6 +282,8 @@ pub struct ExportPayload {
 #[serde(rename_all = "camelCase")]
 pub struct FoundPreviewPayload {
     pub item: FoundPackage,
+    #[serde(default)]
+    pub root_hint: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2684,11 +2686,15 @@ fn find_preview_base64(package: &DBPF<'_>, key: ResourceKeyParts) -> Option<Stri
     )
 }
 
-fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
-    let path = crate::game_paths::resolve_root(app, None)
+fn sims3_thumbnails_dir_for_hint(app: &AppHandle, root_hint: Option<&str>) -> Option<PathBuf> {
+    let path = crate::game_paths::resolve_root(app, root_hint)
         .ok()?
         .join("Thumbnails");
     path.is_dir().then_some(path)
+}
+
+fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
+    sims3_thumbnails_dir_for_hint(app, None)
 }
 
 fn thumbnail_cache_file_order(resource_type: u32) -> [&'static str; 3] {
@@ -7526,7 +7532,7 @@ pub async fn get_package_preview(
     app: AppHandle,
     payload: FoundPreviewPayload,
 ) -> Result<FoundPreviewResult, String> {
-    let thumbnails_dir = sims3_thumbnails_dir(&app);
+    let thumbnails_dir = sims3_thumbnails_dir_for_hint(&app, payload.root_hint.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
         get_package_preview_inner_with_thumbnail_cache(payload, thumbnails_dir.as_deref())
     })
