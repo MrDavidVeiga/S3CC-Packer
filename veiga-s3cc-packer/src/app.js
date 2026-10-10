@@ -538,6 +538,7 @@ const state = {
   saves: {
     items: [],
     selectedId: "",
+    search: "",
     loading: false,
   },
   analysisOwner: "standard",
