@@ -115,6 +115,38 @@ for(const list of document.querySelectorAll(".package-list,.resource-list")) {
   },true);
 }
 
+/* Library and Save Game cards: the original app owns activation/selection.
+ * Arrow keys navigate responsive columns, Enter/Space activate native buttons. */
+for (const grid of [document.getElementById("library-grid"),document.getElementById("save-list")]) {
+  if (!grid) continue;
+  grid.addEventListener("keydown",event=>{
+    if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(event.key)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const selected=event.target.closest("button.library-thumb-card");
+    if (!selected || !grid.contains(selected)) return;
+    const cards=Array.from(grid.querySelectorAll(":scope > button.library-thumb-card")).filter(visible);
+    const index=cards.indexOf(selected);
+    if (index<0) return;
+    const computed=getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean);
+    const columns=Math.max(1,computed.length);
+    let next=index;
+    switch(event.key){
+      case "ArrowLeft":next=index-1;break;
+      case "ArrowRight":next=index+1;break;
+      case "ArrowUp":next=index-columns;break;
+      case "ArrowDown":next=index+columns;break;
+      case "PageUp":next=index-columns*4;break;
+      case "PageDown":next=index+columns*4;break;
+      case "Home":next=0;break;
+      case "End":next=cards.length-1;break;
+    }
+    next=Math.max(0,Math.min(cards.length-1,next));
+    event.preventDefault();
+    cards[next]?.focus();
+    cards[next]?.scrollIntoView({block:"nearest",inline:"nearest"});
+  });
+}
+
 /* Keep the original progress value authoritative; expose it as a real
  * accessible ProgressBar rather than a purely decorative width animation. */
 for (const track of document.querySelectorAll(".progress-track")) {
