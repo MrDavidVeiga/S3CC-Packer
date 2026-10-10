@@ -45,3 +45,13 @@ test("Custom WinUI titlebar matches Manager's 16px app-icon treatment",()=>{
   for(const lang of ["en","pt","es"])assert.match(theme,new RegExp("^  "+lang+": \\{minimize:","m"));
   assert.match(theme,/document\.documentElement\.lang=lang/);
 });
+
+test("WinUI Light uses Manager foreground tokens instead of Packer's adaptive override",()=>{
+  assert.doesNotMatch(theme,/function accentForeground\s*\(/);
+  assert.doesNotMatch(theme,/style\.setProperty\(["']--fluent-accent-foreground/);
+  assert.match(theme,/style\.removeProperty\(["']--fluent-accent-foreground["']\)/);
+  const tokens=readFileSync(new URL("./ui/fluent/tokens.css",import.meta.url),"utf8");
+  const controls=readFileSync(new URL("./ui/fluent/controls.css",import.meta.url),"utf8");
+  assert.match(tokens,/--fluent-accent-foreground:\s*#ffffff;/);
+  assert.match(controls,/\.primary-btn\s*\{\s*background:\s*var\(--fluent-accent-fill\);\s*color:\s*var\(--fluent-accent-foreground\);/);
+});

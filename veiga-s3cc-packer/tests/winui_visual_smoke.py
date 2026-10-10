@@ -222,6 +222,17 @@ def run():
                     }
                 }""")
                 assert contrast_state["primary"] and contrast_state["secondary"],(width,theme,contrast_state)
+                # Match Manager's exact token values, not an adaptive Packer
+                # override that turns WinUI Light/System text black.
+                expected_foreground = {
+                  "system":"#ffffff","winui-light":"#ffffff","winui-dark":"#ffffff",
+                  "veiga-light":"#142007","veiga-dark":"#142007",
+                  "mean-girls":"#4d1332","ea-app":"#ffffff"
+                }
+                assert contrast_state["foreground"].lower()==expected_foreground[theme],(width,theme,contrast_state)
+                assert page.evaluate("""() => document.documentElement.style.getPropertyValue(
+                  '--fluent-accent-foreground')""")=="",(width,theme,"Unexpected per-tool override")
+
                 assert contrast_state["surface"] not in ("transparent","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
                 assert contrast_state["inputText"] not in ("rgba(255, 255, 255, 0)","rgba(0, 0, 0, 0)"),(width,theme,contrast_state)
 
@@ -452,6 +463,21 @@ def run():
                     page.locator("#"+("library-grid" if mode=="library" else "save-list")).evaluate("(el)=>el.innerHTML=''")
                 print("PASS", width, height, mode)
             assert not errors, errors
+
+            # An unusually pale Windows accent must retain the *same* text
+            # token as Manager, never get a Packer-specific black override.
+            page.evaluate("""() => {
+              nativeAppearance={...nativeAppearance,mode:"light",accent:"#EFD6A5"};
+              applyTheme("winui-light",{persist:false});
+            }""")
+            pale=page.evaluate("""() => {
+              const el=document.getElementById('pick-mods-btn');
+              const root=document.documentElement;
+              return {text:getComputedStyle(el).color,
+                token:getComputedStyle(root).getPropertyValue('--fluent-accent-foreground').trim(),
+                inline:root.style.getPropertyValue('--fluent-accent-foreground').trim()};
+            }""")
+            assert pale['token'].lower()=='#ffffff' and pale['text']=='rgb(255, 255, 255)' and pale['inline']=='',(width,pale)
             page.close()
         browser.close()
 
