@@ -1,0 +1,111 @@
+/* Corrective Packer layout: Library and Save Game share the Manager's
+ * NavigationView sidebar/main-pane geometry without replacing app logic. */
+body.release-v1 #library-page,
+body.release-v1 #save-page {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+  width:100%; height:100%; min-height:0; min-width:0; gap:0; overflow:hidden;
+}
+body.release-v1 #library-page.hidden,
+body.release-v1 #save-page.hidden { display:none !important; }
+body.release-v1 .library-sidebar,body.release-v1 .save-sidebar {
+  display:flex; flex-direction:column; gap:14px;
+  min-width:0; min-height:0; padding:20px 12px 14px;
+  overflow-x:hidden; overflow-y:auto; background:transparent;
+  border:0; border-radius:0; box-shadow:none;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) .library-toolbar {
+  display:flex; flex-direction:column; align-items:stretch;
+  justify-content:flex-start; min-width:0; flex:0 0 auto; gap:14px;
+}
+body.release-v1 .library-sidebar .library-subtabs {
+  display:flex; flex-direction:column; gap:4px; grid-template-columns:none;
+  width:100%; min-width:0;
+}
+body.release-v1 .library-sidebar .library-tab {
+  width:100%; min-width:0; min-height:36px;
+  padding:7px 12px; text-align:left; justify-content:flex-start;
+  border-radius:var(--fluent-radius-control,4px);
+  white-space:normal; overflow-wrap:anywhere; font-weight:400;
+}
+body.release-v1 .library-sidebar .library-tab.active {
+  background:var(--fluent-control-hover);
+  color:var(--fluent-text-primary);
+  border-color:var(--winui-control-stroke);
+  box-shadow:inset 3px 0 0 var(--accent);
+  font-weight:600;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) .library-tools {
+  display:flex; flex-direction:column; align-items:stretch;
+  gap:10px; width:100%; min-width:0;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) :is(.library-search,#save-search,#library-search,.fluent-search-box) {
+  width:100%; min-width:0; max-width:100%;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) :is(#library-refresh-btn,#save-refresh-btn) {
+  width:100%; min-height:36px;
+}
+body.release-v1 .save-sidebar .save-toolbar-title {
+  margin:0; font:600 15px/22px "Segoe UI Variable Text","Segoe UI",sans-serif;
+  color:var(--winui-text-primary);
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) .winui-social-footer {
+  margin-top:auto; position:relative; flex-shrink:0;
+}
+body.release-v1 .library-main-panel,body.release-v1 .save-main-panel {
+  display:flex; flex-direction:column;
+  min-width:0; min-height:0; height:100%; padding:clamp(18px,1.5vw,26px);
+  background:var(--winui-layer-fill);
+  border:1px solid var(--winui-control-stroke);
+  border-right:0; border-bottom:0;
+  border-radius:var(--winui-overlay-radius,8px) 0 0 0;
+  overflow:hidden;
+}
+body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(230px,min(32%,310px));
+  width:100%; height:100%; min-height:0; min-width:0; flex:1 1 auto; gap:14px;
+}
+body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content:has(> .library-preview.hidden) {
+  grid-template-columns:minmax(0,1fr);
+}
+body.release-v1 :is(.library-main-panel,.save-main-panel) .library-grid {
+  width:100%; min-width:0; min-height:0; height:100%;
+  align-content:start;
+}
+body.release-v1 .library-grid > .library-empty {
+  display:grid; place-items:center; grid-column:1/-1;
+  min-height:min(40vh,260px); padding:28px; text-align:center;
+  color:var(--winui-text-secondary);
+  font:400 14px/22px "Segoe UI Variable Text","Segoe UI",sans-serif;
+}
+body.release-v1 .library-grid[aria-busy="true"] > .library-empty::before {
+  content:""; display:block; width:24px; height:24px; margin:0 auto 16px;
+  border:3px solid var(--winui-control-stroke-strong);
+  border-top-color:var(--accent); border-radius:50%;
+  animation:packer-winui-working 900ms linear infinite;
+}
+@keyframes packer-winui-working {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce) {
+  body.release-v1 .library-grid[aria-busy="true"] > .library-empty::before {
+    animation:none; border-style:dotted;
+  }
+}
+@media(max-width:840px) {
+  body.release-v1 #library-page,body.release-v1 #save-page {
+    grid-template-columns:clamp(190px,26vw,240px) minmax(0,1fr);
+  }
+  body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content {
+    grid-template-columns:minmax(0,1fr) minmax(180px,36%); gap:9px;
+  }
+}
+@media(max-width:600px) {
+  body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content {
+    grid-template-columns:minmax(0,1fr);
+  }
+  body.release-v1 :is(.library-main-panel,.save-main-panel) .library-preview:not(.hidden) {
+    position:absolute; inset:auto 12px 12px auto; width:min(300px,55vw);
+    max-height:70%; z-index:3; box-shadow:0 8px 26px var(--winui-shadow);
+  }
+}
