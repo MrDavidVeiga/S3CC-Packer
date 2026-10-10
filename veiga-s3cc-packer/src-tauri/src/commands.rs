@@ -6202,45 +6202,69 @@ fn meaningful_packaged_file_name(value: &str) -> Option<String> {
     (clean != "resource").then_some(clean)
 }
 
-/// Only attach a manifest title when a single logical CC can be associated
-/// with it. DCCache may contain unrelated manifests, often with group zero.
-fn item_manifest_title(package: &DBPF<'_>, key: &str, language: &str) -> Option<String> {
+/// Resolve manifest names once per DBPF, not once for every CC in DCCache.
+/// Never attach an ambiguous collection title to unrelated resources.
+fn container_manifest_titles(package: &DBPF<'_>, language: &str) -> HashMap<String, String> {
     let kind = ResourceType::XMLManifest.to_u32().unwrap();
     let manifests = package.files.iter()
         .filter(|entry| entry.resource_type == kind)
         .collect::<Vec<_>>();
-    if manifests.is_empty() { return None; }
+    if manifests.is_empty() {
+        return HashMap::new();
+    }
+
     let logical = build_logical_items(package);
-    let chosen = if manifests.len() == 1 && logical.len() == 1 {
-        manifests[0]
-    } else {
-        let group = parse_key(first_compound_key(key)).ok()?.resource_group;
-        if group == 0 { return None; }
-        if logical.iter().filter(|item| {
-            parse_key(first_compound_key(&item.key)).ok()
-                .is_some_and(|parts| parts.resource_group == group)
-        }).count() != 1 {
-            return None;
-        }
-        let mut matching = manifests.iter().copied().filter(|m| m.resource_group == group);
-        let unique = matching.next()?;
-        if matching.next().is_some() { return None; }
-        unique
+    let mut names = HashMap::new();
+    let title_of = |entry: &DBPFEntry<'_>| {
+        std::str::from_utf8(entry.data()).ok()
+            .and_then(|xml| parse_manifest(xml).ok())
+            .and_then(|manifest| manifest.best_name(language))
+            .map(|value| sanitize_file_name(&value))
+            .filter(|value| value != "resource")
     };
-    let xml = std::str::from_utf8(chosen.data()).ok()?;
-    parse_manifest(xml).ok()?.best_name(language)
-        .map(|v| sanitize_file_name(&v)).filter(|v| v != "resource")
+    if manifests.len() == 1 && logical.len() == 1 {
+        if let Some(name) = title_of(manifests[0]) {
+            names.insert(logical[0].key.clone(), name);
+        }
+        return names;
+    }
+
+    // Only trust a nonzero group when exactly one logical CC and one manifest
+    // share that group. Group 0 is commonly shared by unrelated resources.
+    let mut logical_group_counts = HashMap::<u32, usize>::new();
+    let mut manifest_group_counts = HashMap::<u32, usize>::new();
+    for item in &logical {
+        if let Ok(parts) = parse_key(first_compound_key(&item.key)) {
+            *logical_group_counts.entry(parts.resource_group).or_default() += 1;
+        }
+    }
+    for entry in &manifests {
+        *manifest_group_counts.entry(entry.resource_group).or_default() += 1;
+    }
+    for item in &logical {
+        let Ok(parts) = parse_key(first_compound_key(&item.key)) else { continue };
+        let group = parts.resource_group;
+        if group == 0 || logical_group_counts.get(&group) != Some(&1)
+            || manifest_group_counts.get(&group) != Some(&1) {
+            continue;
+        }
+        if let Some(entry) = manifests.iter().find(|entry| entry.resource_group == group) {
+            if let Some(name) = title_of(entry) {
+                names.insert(item.key.clone(), name);
+            }
+        }
+    }
+    names
 }
 
 fn apply_item_manifest_name(
-    package: &DBPF<'_>,
+    names: &HashMap<String, String>,
     key: &str,
     found: &mut FoundPackage,
-    language: &str,
 ) -> bool {
-    if let Some(name) = item_manifest_title(package, key, language) {
-        found.output_file_name = logical_package_file_name(&name);
-        found.name = name;
+    if let Some(name) = names.get(key) {
+        found.output_file_name = logical_package_file_name(name);
+        found.name = name.clone();
         true
     } else {
         false
@@ -6483,6 +6507,11 @@ fn scan_package_container(
         if matches.is_empty() {
             return;
         }
+        let manifest_titles = if matches!(source_type, "dccache" | "dcbackup") {
+            container_manifest_titles(&package, language)
+        } else {
+            HashMap::new()
+        };
         if let Some(mut candidate) = build_found_file_candidate(
             path,
             source_type,
@@ -6492,7 +6521,7 @@ fn scan_package_container(
             &matches,
         ) {
             if matches!(source_type, "dccache" | "dcbackup") && matches.len() == 1 {
-                apply_item_manifest_name(&package, &matches[0], &mut candidate, language);
+                apply_item_manifest_name(&manifest_titles, &matches[0], &mut candidate);
             }
             if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
                 candidates.push(SavedSimCandidate {
@@ -6518,6 +6547,11 @@ fn scan_package_container(
 
     let logical_total = build_logical_items(&package).len();
     let clone_mode = force_clone || logical_total > 1 || matches.len() > 1;
+    let manifest_titles = if matches!(source_type, "dccache" | "dcbackup") && merge_manifest.is_none() {
+        container_manifest_titles(&package, language)
+    } else {
+        HashMap::new()
+    };
 
     for item in matches {
         let mut candidate = build_found_item(
@@ -6530,7 +6564,7 @@ fn scan_package_container(
             merge_manifest.as_ref(),
         );
         if matches!(source_type, "dccache" | "dcbackup") && merge_manifest.is_none() {
-            apply_item_manifest_name(&package, &item.key, &mut candidate, language);
+            apply_item_manifest_name(&manifest_titles, &item.key, &mut candidate);
         }
         let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
         if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
@@ -6576,6 +6610,12 @@ fn scan_downloads_container(
             .flatten()
             .filter(|manifest| manifest.validate_keys(&all_keys).is_ok());
         let multi_file_pack = sims3pack.packaged_files.iter().filter(|f| f.length > 0).count() > 1;
+        let manifest_titles = if multi_file_pack && merge_manifest.is_none() {
+            container_manifest_titles(&package, language)
+        } else {
+            HashMap::new()
+        };
+        let embedded_logical_count = if multi_file_pack { build_logical_items(&package).len() } else { 0 };
         for item in matched_logical_items(&package, find_keys) {
             let mut candidate = build_found_item(
                 path,
@@ -6587,8 +6627,8 @@ fn scan_downloads_container(
                 merge_manifest.as_ref(),
             );
             if multi_file_pack && merge_manifest.is_none() {
-                let from_manifest = apply_item_manifest_name(&package, &item.key, &mut candidate, language);
-                if !from_manifest && build_logical_items(&package).len() == 1 {
+                let from_manifest = apply_item_manifest_name(&manifest_titles, &item.key, &mut candidate);
+                if !from_manifest && embedded_logical_count == 1 {
                     if let Some(name) = meaningful_packaged_file_name(&packaged.name) {
                         candidate.name = name.clone();
                         candidate.output_file_name = logical_package_file_name(&name);
