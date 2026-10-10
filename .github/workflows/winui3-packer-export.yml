@@ -1,3 +1,4 @@
+# WinUI3 v3.7.0: prioritize original name for untranslated language, rerun validation.
 # WinUI 3 v3.7.0: rebuild with UTF-8 manifest fixture compatibility fix.
 # Beta Windows x64 build requested on 2026-10-10 after WinUI migration validation #78.
 name: Export WinUI3 Packer

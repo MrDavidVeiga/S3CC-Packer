@@ -40,7 +40,8 @@ impl ManifestInfo {
         let preferred: &[&str] = match language {
             "pt" => &["pt-BR", "pt-PT", "pt"],
             "es" => &["es-ES", "es-MX", "es"],
-            _ => &["en-US", "en-GB", "en"],
+            "en" => &["en-US", "en-GB", "en"],
+            _ => &[],
         };
         for wanted in preferred {
             if let Some((_, name)) = self.localized_names.iter()
