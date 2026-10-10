@@ -320,6 +320,7 @@ body.release-v1 { overflow: hidden; font-family: "Segoe UI Variable Text","Segoe
   background: transparent; color: var(--winui-text-primary);
 }
 .release-v1 .winui-titlebar-identity { min-width:0; display:flex; align-items:center; gap:8px; font-size:12px; line-height:16px; }
+.release-v1 .winui-app-icon { width:16px; height:16px; flex:0 0 16px; object-fit:contain; }
 .release-v1 .winui-window-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .release-v1 .winui-caption-buttons { align-self:stretch; display:flex; flex:0 0 auto; }
 .release-v1 .winui-caption-buttons button {
