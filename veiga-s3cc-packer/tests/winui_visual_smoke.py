@@ -139,6 +139,45 @@ def run():
                 assert theme_state["accent"].lower()==accent.lower(),(theme,width,theme_state)
                 assert theme_state["saved"]==theme,(theme,width,theme_state)
                 assert theme_state["selected"]==1 and theme_state["active"]==theme,(theme,width,theme_state)
+                legibility=page.evaluate("""() => {
+                  const root=getComputedStyle(document.documentElement);
+                  const base=root.getPropertyValue("--winui-mica-base").trim();
+                  function rgb(color) {
+                    if (color.startsWith("#")) {
+                      const hex=color.slice(1);
+                      if(hex.length===6) return [0,2,4].map(i=>parseInt(hex.slice(i,i+2),16));
+                    }
+                    return (color.match(/[\\d.]+/g)||[]).slice(0,3).map(Number);
+                  }
+                  function luminance(value) {
+                    const channels=rgb(value).map(v=>{
+                      const c=v/255;
+                      return c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4;
+                    });
+                    return .2126*channels[0]+.7152*channels[1]+.0722*channels[2];
+                  }
+                  function contrast(a,b) {
+                    const x=luminance(a),y=luminance(b);
+                    return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+                  }
+                  const selectors=[
+                    "#mode-standard-btn","#mode-library-btn","#mode-save-btn",
+                    "#lang-toggle-btn","#theme-button-label",
+                    "#packer-page .winui-social-footer .social-icons-list a"
+                  ];
+                  return selectors.map(selector=>{
+                    const el=document.querySelector(selector);
+                    const style=getComputedStyle(el);
+                    const svg=el.matches("a")?el.querySelector("svg"):null;
+                    return {selector,color:style.color,base,ratio:contrast(style.color,base),
+                      svgFill:svg?getComputedStyle(svg).fill:null};
+                  });
+                }""")
+                for sample in legibility:
+                    assert sample["ratio"]>=4.5,(width,theme,"text contrast failed",sample)
+                    if sample["svgFill"]:
+                        assert sample["svgFill"]==sample["color"],(width,theme,"social SVG ignores text color",sample)
+
                 contrast_state=page.evaluate("""() => {
                     const root=getComputedStyle(document.documentElement);
                     const right=document.querySelector("#packer-page .right-panel");
