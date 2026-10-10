@@ -1547,7 +1547,7 @@ function renderCcLinksRows() {
       const sourceItem = state.foundItems.find((candidate) => candidate.id === row.id);
       if (!sourceItem) return;
       try {
-        const result = await invoke("get_package_preview", { payload: { item: sourceItem } });
+        const result = await invoke("get_package_preview", { payload: { item: sourceItem, rootHint: preferredSims3RootHint() } });
         row._previewBase64 = result?.thumbBase64 || "";
         row._previewOpen = true;
         render();
