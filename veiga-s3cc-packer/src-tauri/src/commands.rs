@@ -23,6 +23,7 @@ use sims3_core::dbpf::{DBPFEntry, DBPF};
 use sims3_core::sims3pack_resolver::resolve_input;
 use sims3_pack::dbpf::{Package as WritablePackage, ResourceEntry as WritableEntry};
 use sims3_pack::ts3pack::{read_packaged_payload, read_sims3pack};
+use sims3_pack::manifest::parse_manifest;
 use tauri::{AppHandle, Emitter, Manager};
 use walkdir::WalkDir;
 use zip::write::FileOptions;
@@ -78,6 +79,10 @@ pub struct ScanPayload {
 
 fn default_scan_resource_type() -> String {
     "all".to_string()
+}
+
+fn default_manifest_language() -> String {
+    "en".to_string()
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -266,6 +271,8 @@ pub struct VerifyPayload {
     pub dccache_enabled: bool,
     #[serde(default)]
     pub organize_by_usage: bool,
+    #[serde(default = "default_manifest_language")]
+    pub language: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -6185,6 +6192,61 @@ fn preferred_package_output_file_name(
     logical_package_file_name(logical_stem)
 }
 
+fn meaningful_packaged_file_name(value: &str) -> Option<String> {
+    let stem = Path::new(value).file_stem()?.to_string_lossy().trim().to_string();
+    let compact = stem.trim_start_matches("0x").replace('-', "");
+    if stem.is_empty() || (compact.len() >= 16 && compact.chars().all(|c| c.is_ascii_hexdigit())) {
+        return None;
+    }
+    let clean = sanitize_file_name(&stem);
+    (clean != "resource").then_some(clean)
+}
+
+/// Only attach a manifest title when a single logical CC can be associated
+/// with it. DCCache may contain unrelated manifests, often with group zero.
+fn item_manifest_title(package: &DBPF<'_>, key: &str, language: &str) -> Option<String> {
+    let kind = ResourceType::XMLManifest.to_u32().unwrap();
+    let manifests = package.files.iter()
+        .filter(|entry| entry.resource_type == kind)
+        .collect::<Vec<_>>();
+    if manifests.is_empty() { return None; }
+    let logical = build_logical_items(package);
+    let chosen = if manifests.len() == 1 && logical.len() == 1 {
+        manifests[0]
+    } else {
+        let group = parse_key(first_compound_key(key)).ok()?.resource_group;
+        if group == 0 { return None; }
+        if logical.iter().filter(|item| {
+            parse_key(first_compound_key(&item.key)).ok()
+                .is_some_and(|parts| parts.resource_group == group)
+        }).count() != 1 {
+            return None;
+        }
+        let mut matching = manifests.iter().copied().filter(|m| m.resource_group == group);
+        let unique = matching.next()?;
+        if matching.next().is_some() { return None; }
+        unique
+    };
+    let xml = std::str::from_utf8(chosen.data()).ok()?;
+    parse_manifest(xml).ok()?.best_name(language)
+        .map(|v| sanitize_file_name(&v)).filter(|v| v != "resource")
+}
+
+fn apply_item_manifest_name(
+    package: &DBPF<'_>,
+    key: &str,
+    found: &mut FoundPackage,
+    language: &str,
+) -> bool {
+    if let Some(name) = item_manifest_title(package, key, language) {
+        found.output_file_name = logical_package_file_name(&name);
+        found.name = name;
+        true
+    } else {
+        false
+    }
+}
+
 fn build_found_item(
     source_path: &Path,
     source_type: &str,
@@ -6401,6 +6463,7 @@ fn scan_package_container(
     find_keys: &HashSet<String>,
     results: &mut Vec<DetectedCandidate>,
     mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    language: &str,
 ) {
     let path_str = path.to_string_lossy().to_string();
     let Ok(package_bytes) = read_dbpf_bytes(&path_str) else {
@@ -6420,7 +6483,7 @@ fn scan_package_container(
         if matches.is_empty() {
             return;
         }
-        if let Some(candidate) = build_found_file_candidate(
+        if let Some(mut candidate) = build_found_file_candidate(
             path,
             source_type,
             if force_clone { "clone" } else { "copy" },
@@ -6428,6 +6491,9 @@ fn scan_package_container(
             &package,
             &matches,
         ) {
+            if matches!(source_type, "dccache" | "dcbackup") && matches.len() == 1 {
+                apply_item_manifest_name(&package, &matches[0], &mut candidate, language);
+            }
             if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
                 candidates.push(SavedSimCandidate {
                     found: candidate,
@@ -6454,7 +6520,7 @@ fn scan_package_container(
     let clone_mode = force_clone || logical_total > 1 || matches.len() > 1;
 
     for item in matches {
-        let candidate = build_found_item(
+        let mut candidate = build_found_item(
             path,
             source_type,
             if clone_mode { "clone" } else { "copy" },
@@ -6463,6 +6529,9 @@ fn scan_package_container(
             &item,
             merge_manifest.as_ref(),
         );
+        if matches!(source_type, "dccache" | "dcbackup") && merge_manifest.is_none() {
+            apply_item_manifest_name(&package, &item.key, &mut candidate, language);
+        }
         let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
         if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
             candidates.push(SavedSimCandidate {
@@ -6486,6 +6555,7 @@ fn scan_downloads_container(
     find_keys: &HashSet<String>,
     results: &mut Vec<DetectedCandidate>,
     saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    language: &str,
 ) {
     let Ok(sims3pack) = read_sims3pack(path) else {
         return;
@@ -6505,6 +6575,7 @@ fn scan_downloads_container(
             .ok()
             .flatten()
             .filter(|manifest| manifest.validate_keys(&all_keys).is_ok());
+        let multi_file_pack = sims3pack.packaged_files.iter().filter(|f| f.length > 0).count() > 1;
         for item in matched_logical_items(&package, find_keys) {
             let mut candidate = build_found_item(
                 path,
@@ -6515,6 +6586,15 @@ fn scan_downloads_container(
                 &item,
                 merge_manifest.as_ref(),
             );
+            if multi_file_pack && merge_manifest.is_none() {
+                let from_manifest = apply_item_manifest_name(&package, &item.key, &mut candidate, language);
+                if !from_manifest && build_logical_items(&package).len() == 1 {
+                    if let Some(name) = meaningful_packaged_file_name(&packaged.name) {
+                        candidate.name = name.clone();
+                        candidate.output_file_name = logical_package_file_name(&name);
+                    }
+                }
+            }
             candidate.details = format!("{} | Sims3Pack: {}", item.details, packaged.name);
 
             let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
@@ -7143,6 +7223,7 @@ fn verify_non_sim_ccs_legacy(
                 &find_keys,
                 &mut results,
                 None,
+                            "en",
             );
         }
     }
@@ -7169,7 +7250,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None);
+                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, "en");
                 }
             }
         }
@@ -7206,6 +7287,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
+                                            "en",
                     );
                 }
             }
@@ -7243,6 +7325,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
+                                            "en",
                     );
                 }
             }
@@ -7312,6 +7395,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                 &find_keys,
                 &mut results,
                 Some(&mut saved_sim_candidates),
+                            "en",
             );
         }
     }
@@ -7344,6 +7428,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
+                                            "en",
                     );
                 }
             }
@@ -7381,6 +7466,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
+                                            "en",
                     );
                 }
             }
@@ -7418,6 +7504,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
+                                            "en",
                     );
                 }
             }
@@ -7470,6 +7557,7 @@ fn verify_ccs_by_usage(app: &AppHandle, payload: &VerifyPayload) -> Result<Verif
         dcbackup_enabled: payload.dcbackup_enabled,
         dccache_enabled: payload.dccache_enabled,
         organize_by_usage: false,
+        language: payload.language.clone(),
     };
 
     let found = verify_non_sim_ccs_legacy(app, &legacy)?;
@@ -8650,6 +8738,7 @@ mod tests {
             &HashSet::from([key.clone()]),
             &mut detected,
             None,
+                    "en",
         );
         assert_eq!(detected.len(), 1);
         let item = &detected[0].found;
@@ -8797,8 +8886,9 @@ mod tests {
             &find_keys,
             &mut detected,
             None,
+                    "en",
         );
-        scan_downloads_container(&sims3pack_path, false, &find_keys, &mut detected, None);
+        scan_downloads_container(&sims3pack_path, false, &find_keys, &mut detected, None, "en");
 
         assert_eq!(detected.len(), 2);
         let items = deduplicate_detected_candidates(detected);
@@ -8859,6 +8949,7 @@ mod tests {
             &HashSet::from([selected_key.clone()]),
             &mut detected,
             None,
+                    "en",
         );
 
         let items = deduplicate_detected_candidates(detected);
@@ -9175,6 +9266,7 @@ mod tests {
                 &find_keys,
                 &mut candidates,
                 None,
+                            "en",
             );
         }
 
@@ -9240,6 +9332,7 @@ mod tests {
                     &find_keys,
                     &mut candidates,
                     None,
+                                    "en",
                 );
             }
             deduplicate_detected_candidates(candidates)
@@ -9426,6 +9519,7 @@ mod tests {
                     &sim_keys,
                     &mut candidates,
                     None,
+                                    "en",
                 );
             }
             let items = deduplicate_detected_candidates(candidates);
@@ -9811,6 +9905,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+                    "en",
         );
         scan_package_container(
             &backup,
@@ -9821,6 +9916,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+                    "en",
         );
         scan_package_container(
             &cache,
@@ -9831,6 +9927,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+                    "en",
         );
         assert_eq!(candidates.len(), 3);
 
@@ -9863,6 +9960,7 @@ mod tests {
                 &find_keys,
                 &mut candidates,
                 None,
+                            "en",
             );
         }
 
@@ -9900,6 +9998,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+                    "en",
         );
         scan_package_container(
             &backup,
@@ -9910,6 +10009,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+                    "en",
         );
 
         let items = deduplicate_detected_candidates(candidates);
@@ -9977,6 +10077,7 @@ mod tests {
             dcbackup_enabled: false,
             dccache_enabled: true,
             organize_by_usage: false,
+            language: "en".to_string(),
         };
 
         assert!(source_is_enabled(&payload, "downloads"));
@@ -10069,6 +10170,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
+                    "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10138,6 +10240,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
+                    "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10201,6 +10304,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
+                    "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10303,6 +10407,7 @@ mod tests {
             dcbackup_enabled: false,
             dccache_enabled: false,
             organize_by_usage: false,
+            language: "en".to_string(),
         };
         assert_eq!(verify_route(&base), VerifyRoute::SavedSim);
 
