@@ -68,7 +68,10 @@ def run():
             page.evaluate(standalone_js("src/winui-keyboard.js"))
             assert page.locator(".winui-titlebar #theme-button").count()==0
             assert page.locator(".topbar #theme-button").count()==1
-            assert page.locator(".left-panel .winui-social-footer").count()==1
+            assert page.locator(".left-panel .winui-social-footer").count()==3
+            for page_id in ("packer","library","save"):
+                assert page.locator(f"#{page_id}-page .left-panel .winui-social-footer").count()==1
+                assert page.locator(f"#{page_id}-page .right-panel").count()==1
             for theme,expected in [
                 ("system","dark"),("veiga-light","light"),("veiga-dark","dark"),
                 ("mean-girls","light"),("ea-app","dark"),
@@ -102,6 +105,14 @@ def run():
                 }""",mode)
                 main=rect(page,"#"+("packer" if mode in ("standard","results") else mode)+"-page")
                 assert main and main["height"]>=height-120 and main["y"]+main["height"]<=height+2, (width,mode,main)
+                if mode in ("library","save"):
+                    sidebar=rect(page,f"#{mode}-page .left-panel")
+                    content=rect(page,f"#{mode}-page .right-panel")
+                    social=rect(page,f"#{mode}-page .winui-social-footer")
+                    assert sidebar and sidebar["width"] >= 185, (width,mode,sidebar)
+                    assert content and abs(content["x"] - (sidebar["x"]+sidebar["width"])) <= 2, (width,mode,content)
+                    assert social and social["y"] >= sidebar["y"] and social["y"]+social["height"] <= sidebar["y"]+sidebar["height"]+2, (width,mode,social)
+                    assert page.locator(f"#{mode}-page .library-toolbar").count() == 1
                 if mode=="results":
                     footer=rect(page,"#results-state > .footer-actions")
                     assert footer and footer["height"]>=32, (width,footer)
