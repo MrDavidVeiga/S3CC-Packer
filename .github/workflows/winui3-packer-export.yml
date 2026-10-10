@@ -1,5 +1,5 @@
 name: Export WinUI3 Packer
-run-name: Export portable Windows x64 and source on ${{ github.sha }}
+run-name: Verified WinUI3 Packer corrective build on ${{ github.sha }}
 
 on:
   push:
