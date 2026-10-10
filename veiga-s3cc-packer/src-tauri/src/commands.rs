@@ -7223,7 +7223,7 @@ fn verify_non_sim_ccs_legacy(
                 &find_keys,
                 &mut results,
                 None,
-                            "en",
+                &payload.language,
             );
         }
     }
@@ -7250,7 +7250,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, "en");
+                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, &payload.language);
                 }
             }
         }
@@ -7287,7 +7287,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
-                                            "en",
+                        &payload.language,
                     );
                 }
             }
@@ -7325,7 +7325,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
-                                            "en",
+                        &payload.language,
                     );
                 }
             }
@@ -7395,7 +7395,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                 &find_keys,
                 &mut results,
                 Some(&mut saved_sim_candidates),
-                            "en",
+                &payload.language,
             );
         }
     }
@@ -7428,7 +7428,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
-                                            "en",
+                        &payload.language,
                     );
                 }
             }
@@ -7466,7 +7466,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
-                                            "en",
+                        &payload.language,
                     );
                 }
             }
@@ -7504,7 +7504,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
-                                            "en",
+                        &payload.language,
                     );
                 }
             }
@@ -8738,7 +8738,7 @@ mod tests {
             &HashSet::from([key.clone()]),
             &mut detected,
             None,
-                    "en",
+            "en",
         );
         assert_eq!(detected.len(), 1);
         let item = &detected[0].found;
@@ -8886,7 +8886,7 @@ mod tests {
             &find_keys,
             &mut detected,
             None,
-                    "en",
+            "en",
         );
         scan_downloads_container(&sims3pack_path, false, &find_keys, &mut detected, None, "en");
 
@@ -8949,7 +8949,7 @@ mod tests {
             &HashSet::from([selected_key.clone()]),
             &mut detected,
             None,
-                    "en",
+            "en",
         );
 
         let items = deduplicate_detected_candidates(detected);
@@ -9266,7 +9266,7 @@ mod tests {
                 &find_keys,
                 &mut candidates,
                 None,
-                            "en",
+                "en",
             );
         }
 
@@ -9332,7 +9332,7 @@ mod tests {
                     &find_keys,
                     &mut candidates,
                     None,
-                                    "en",
+                    "en",
                 );
             }
             deduplicate_detected_candidates(candidates)
@@ -9519,7 +9519,7 @@ mod tests {
                     &sim_keys,
                     &mut candidates,
                     None,
-                                    "en",
+                    "en",
                 );
             }
             let items = deduplicate_detected_candidates(candidates);
@@ -9905,7 +9905,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
-                    "en",
+            "en",
         );
         scan_package_container(
             &backup,
@@ -9916,7 +9916,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
-                    "en",
+            "en",
         );
         scan_package_container(
             &cache,
@@ -9927,7 +9927,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
-                    "en",
+            "en",
         );
         assert_eq!(candidates.len(), 3);
 
@@ -9960,7 +9960,7 @@ mod tests {
                 &find_keys,
                 &mut candidates,
                 None,
-                            "en",
+                "en",
             );
         }
 
@@ -9998,7 +9998,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
-                    "en",
+            "en",
         );
         scan_package_container(
             &backup,
@@ -10009,7 +10009,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
-                    "en",
+            "en",
         );
 
         let items = deduplicate_detected_candidates(candidates);
@@ -10170,7 +10170,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
-                    "en",
+            "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10240,7 +10240,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
-                    "en",
+            "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10304,7 +10304,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
-                    "en",
+            "en",
         );
 
         let items = deduplicate_detected_candidates(results);
