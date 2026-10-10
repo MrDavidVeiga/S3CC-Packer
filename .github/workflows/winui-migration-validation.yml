@@ -70,3 +70,5 @@ jobs:
             . -> target
       - name: Validate Windows Rust commands and Cargo.lock
         run: cargo check --locked -p veiga-s3cc-packer
+      - name: Exercise Sims 3 profile discovery and OneDrive path tests
+        run: cargo test --locked -p veiga-s3cc-packer --lib game_paths::tests -- --nocapture
