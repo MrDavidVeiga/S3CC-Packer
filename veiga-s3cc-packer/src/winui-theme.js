@@ -161,6 +161,8 @@ function syncThemeLanguage() {
   };
   themeButton?.setAttribute("aria-label", label);
   themeButton?.setAttribute("title", label);
+  const themeText = document.getElementById("theme-button-label");
+  if (themeText) themeText.textContent = label;
   themeFlyout?.setAttribute("aria-label", label);
   const title = themeFlyout?.querySelector(".theme-flyout-title");
   if (title) title.textContent = label;
