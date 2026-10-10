@@ -252,3 +252,82 @@ body.release-v1 #app-modal[data-modal-variant="file-folder-choice"] .modal-actio
   text-align: center;
   justify-content: center;
 }
+
+/* Button parity audit: Standard results, auxiliary results, Library and Save.
+ * Shared action surfaces use one size rhythm; preserve existing Tauri handlers.
+ * When the preview column is narrow, selection controls get their own row
+ * rather than wrapping each Portuguese/Spanish label into 62px-tall buttons. */
+html[data-theme-choice] body.release-v1 #results-state .results-selection-controls > .secondary-btn,
+html[data-theme-choice] body.release-v1 #results-state > .footer-actions > :is(.primary-btn,.danger-btn),
+html[data-theme-choice] body.release-v1 .aux-footer-actions > .primary-btn,
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .secondary-btn,
+html[data-theme-choice] body.release-v1 :is(#library-refresh-btn,#save-refresh-btn,#library-analyze-btn,#save-analyze-btn) {
+  box-sizing:border-box;
+  min-height:36px;
+  height:36px;
+  padding:6px 10px;
+  font:600 var(--fluent-control-font-size,14px)/20px var(--fluent-body-font,"Segoe UI",sans-serif);
+  text-align:center;
+}
+body.release-v1 #results-state .results-selection-controls {
+  align-items:stretch;
+}
+body.release-v1 #results-state .results-selection-controls > .secondary-btn {
+  min-width:0;
+  white-space:nowrap;
+}
+body.release-v1 #results-state > .footer-actions,
+body.release-v1 .aux-footer-actions {
+  align-items:stretch;
+  gap:8px;
+}
+body.release-v1 .aux-footer-actions {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+body.release-v1 #results-state > .footer-actions > button,
+body.release-v1 .aux-footer-actions > button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-width:0;
+  width:100%;
+  white-space:nowrap;
+}
+/* The same PNG glyphs as the original action buttons, recolored by CSS.
+ * A mask responds to real :hover/:active/:disabled color changes. */
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) > .btn-icon {
+  display:inline-block;
+  box-sizing:border-box;
+  flex:0 0 18px;
+  width:18px;
+  height:18px;
+  background-color:currentColor;
+  -webkit-mask:var(--button-icon) center/contain no-repeat;
+  mask:var(--button-icon) center/contain no-repeat;
+  pointer-events:none;
+}
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn,.mini-btn) > i {
+  color:inherit;
+}
+@media (max-width:1260px) {
+  body.release-v1 #results-state > .results-actions {
+    grid-template-columns:minmax(0,1fr);
+    gap:8px;
+  }
+  body.release-v1 #results-state .results-selection-controls {
+    width:min(100%,360px);
+    justify-self:end;
+  }
+}
+@media (max-width:860px) {
+  body.release-v1 #results-state > .footer-actions {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media (max-width:540px) {
+  body.release-v1 .aux-footer-actions {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
