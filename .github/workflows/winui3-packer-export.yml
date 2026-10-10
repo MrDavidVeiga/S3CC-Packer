@@ -1,3 +1,4 @@
+# WinUI 3 v3.7.0: rebuild with UTF-8 manifest fixture compatibility fix.
 # Beta Windows x64 build requested on 2026-10-10 after WinUI migration validation #78.
 name: Export WinUI3 Packer
 run-name: WinUI3 Packer v3.7.0 Windows x64 test build on ${{ github.sha }}
