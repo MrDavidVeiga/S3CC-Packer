@@ -118,6 +118,30 @@ def run():
                     assert footer and footer["height"]>=32, (width,footer)
                     assert footer["y"]+footer["height"]<=height-1, (width,footer)
                 page.screenshot(path=str(images/("winui-"+str(width)+"-"+mode+".png")))
+                if mode in ("library","save"):
+                    page.evaluate("""mode => {
+                      const grid=document.getElementById(mode==="library"?"library-grid":"save-list");
+                      const preview=document.getElementById(mode==="library"?"library-preview":"save-detail");
+                      grid.innerHTML="";
+                      for (let i=0;i<18;i++){
+                        const card=document.createElement("button");
+                        card.className="library-thumb-card"+(i===0?" active":"");
+                        card.type="button";
+                        card.innerHTML='<div style="height:72px;border-radius:4px;background:var(--winui-control-stroke)"></div><b>Custom Content '+i+'</b><small>Example.package</small>';
+                        grid.appendChild(card);
+                      }
+                      preview.classList.remove("hidden");
+                      preview.querySelector(".library-preview-name").textContent="Custom Content";
+                    }""",mode)
+                    grid=rect(page,"#"+("library-grid" if mode=="library" else "save-list"))
+                    preview=rect(page,"#"+("library-preview" if mode=="library" else "save-detail"))
+                    assert grid and grid["height"] > 100,(width,mode,grid)
+                    assert preview and preview["height"] > 100,(width,mode,preview)
+                    assert preview["x"] >= grid["x"],(width,mode,grid,preview)
+                    assert preview["x"]+preview["width"] <= width+2,(width,mode,preview)
+                    page.screenshot(path=str(images/("winui-"+str(width)+"-"+mode+"-populated.png")))
+                    page.locator("#"+("library-preview" if mode=="library" else "save-detail")).evaluate("(el)=>el.classList.add('hidden')")
+                    page.locator("#"+("library-grid" if mode=="library" else "save-list")).evaluate("(el)=>el.innerHTML=''")
                 print("PASS", width, height, mode)
             assert not errors, errors
             page.close()
