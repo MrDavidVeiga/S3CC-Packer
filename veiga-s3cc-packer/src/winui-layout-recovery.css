@@ -364,3 +364,17 @@ body.release-v1 .app-shell {
   background: radial-gradient(900px 520px at 10% -8%, var(--accent-low), transparent 64%),
               var(--winui-mica-base);
 }
+
+/* Manager responsive sidebar parity across Standard, Library and Save.
+ * Keep one canonical sidebar width for all tabs and restored window sizes. */
+@media (max-width:900px) and (min-width:701px) {
+  body.release-v1 .app-shell { --sidebar-width:clamp(220px,19vw,276px); }
+}
+@media (max-width:700px) {
+  body.release-v1 .app-shell { --sidebar-width:max(180px,30vw); }
+}
+@media (max-width:840px) {
+  body.release-v1 :is(#library-page,#save-page) {
+    grid-template-columns:var(--sidebar-width) minmax(0,1fr);
+  }
+}
