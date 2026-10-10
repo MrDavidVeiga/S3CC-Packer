@@ -258,3 +258,36 @@ body.release-v1 input[type="radio"]:disabled {opacity:.45;cursor:default;}
 body.release-v1 input[type="radio"]:focus-visible {
   outline:2px solid var(--fluent-focus-outer);outline-offset:2px;
 }
+
+
+/* Preserve results action bar in every state (Standard and the analysis modal).
+ * The old fixed five-row grid collapses the footer whenever Missing Keys is
+ * hidden and .results-grid consumes height:100%. The actions must never clip. */
+body.release-v1 #results-state,
+body.release-v1 .analysis-results-body > #results-state {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  height:100%;
+  max-height:100%;
+  overflow:hidden;
+}
+body.release-v1 #results-state > :is(.results-header,.results-actions,.missing-keys-details) { flex:0 0 auto; }
+body.release-v1 #results-state > .results-grid,
+body.release-v1 .analysis-results-body > #results-state > .results-grid {
+  flex:1 1 0;
+  width:100%;
+  height:auto;
+  min-height:0;
+  overflow:hidden;
+}
+body.release-v1 #results-state > .footer-actions {
+  flex:0 0 auto;
+  min-height:var(--fluent-control-height,32px);
+  margin-top:10px;
+}
+body.release-v1 #results-state > .footer-actions > button {
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+body.release-v1 .winui-social-footer { margin-top:auto; }
