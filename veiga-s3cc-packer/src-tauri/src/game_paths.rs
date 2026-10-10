@@ -87,6 +87,14 @@ fn choose_root(candidates: &[PathBuf]) -> Option<PathBuf> {
 }
 
 pub fn resolve_root(app: &AppHandle, hint: Option<&str>) -> Result<PathBuf, String> {
+    // A manually chosen game profile or Mods directory is authoritative.
+    if let Some(chosen) = hint
+        .filter(|value| !value.trim().is_empty())
+        .and_then(|value| root_from_hint(Path::new(value)))
+        .filter(|root| score_root(root) > 0)
+    {
+        return Ok(chosen);
+    }
     let documents = app.path().document_dir().ok();
     let candidates = candidate_roots(documents, hint);
     choose_root(&candidates).ok_or_else(|| {
