@@ -68,3 +68,34 @@ test("Drag target has localized instructions and preserves native Tauri drop han
   assert.match(app,/appWindow\.onDragDropEvent\(/);
   assert.match(app,/validateAndSetInput\(filePath\)/);
 });
+
+test("Rust verification status messages remain localized in English, Portuguese and Spanish",()=>{
+  const rust=readFileSync(new URL("../src-tauri/src/commands.rs",import.meta.url),"utf8");
+  const expected=[
+    ["Reading the selected Sim or Lot...","progressReadSelection"],
+    ["Scanning Mods/Packages...","progressScanMods"],
+    ["Scanning Downloads...","progressScanDownloads"],
+    ["Scanning DCBackup...","progressScanDCBackup"],
+    ["Scanning DCCache...","progressScanDCCache"],
+    ["Reading SavedSim dependency group...","progressReadSavedSim"],
+    ["Collecting usage contexts...","progressCollectUsage"],
+    ["No compatible resources were found in the selected file.","progressNoCompatible"],
+    ["Done.","progressDone"],
+  ];
+  for(const [message,key] of expected){
+    assert.ok(rust.includes(JSON.stringify(message)),"Rust event missing: "+message);
+    assert.ok(app.includes(JSON.stringify(message)+": "+JSON.stringify(key)),"Unmapped Rust event: "+message);
+    for(const lang of ["en","pt","es"]){
+      assert.equal(typeof words[lang][key],"string",lang+" missing "+key);
+      assert.ok(words[lang][key].trim(),lang+" has empty "+key);
+    }
+    if(key!=="progressScanMods"&&key!=="progressScanDownloads"&&
+       key!=="progressScanDCBackup"&&key!=="progressScanDCCache"){
+      assert.notEqual(words.en[key],words.pt[key],"PT untranslated "+key);
+      assert.notEqual(words.en[key],words.es[key],"ES untranslated "+key);
+    }
+  }
+  assert.match(app,/function localizedVerifyProgressMessage\(message\)/);
+  assert.match(app,/state\.verifyMessage \? localizedVerifyProgressMessage\(state\.verifyMessage\)/);
+  assert.equal((app.match(/localizedVerifyProgressMessage\(state\.verifyMessage\)/g)||[]).length,2);
+});
