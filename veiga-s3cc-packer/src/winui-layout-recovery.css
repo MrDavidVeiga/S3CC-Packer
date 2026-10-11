@@ -649,11 +649,46 @@ body.release-v1 :is(#file-drop-zone,#package-drop-zone,#sims3pack-drop-zone,#sav
   .drag-zone,.drop-hint,.drop-hint-title,.drop-hint-formats,.drop-hint-icon) {
   user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
 }
-body.release-v1 :is(#library-preview,.library-preview-thumb-wrap,#save-preview-thumb,#preview-card) {
+/* Only the preview IMG is an affordance. The surrounding sidebar is inert. */
+html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source {
   cursor:pointer;
+  user-select:none;
+  -webkit-user-select:none;
+  -webkit-user-drag:none;
+  object-fit:contain;
+  outline:2px solid transparent;
+  outline-offset:-2px;
+  border-radius:var(--fluent-radius-control,4px);
+  transition:outline-color .14s ease,filter .14s ease,transform .14s ease;
 }
-body.release-v1 #save-preview-thumb:focus-visible {
-  outline:2px solid var(--accent);outline-offset:2px;
+html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:hover {
+  outline-color:var(--accent);
+  filter:brightness(1.1);
+  transform:scale(1.012);
+}
+html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:focus-visible {
+  outline:2px solid var(--fluent-focus-outer,var(--accent));
+  outline-offset:-2px;
+  filter:brightness(1.1);
+}
+html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:active {
+  transform:scale(.992);
+  filter:brightness(.96);
+}
+@media(prefers-reduced-motion:reduce) {
+  html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source {
+    transition:none;
+  }
+  html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:hover,
+  html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:active {
+    transform:none;
+  }
+}
+@media(forced-colors:active) {
+  html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:hover,
+  html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thumb,#save-preview-thumb).reveal-source:focus-visible {
+    outline-color:Highlight;
+  }
 }
 @media(max-width:1120px) {
   body.release-v1 #cc-links-page .cc-links-toolbar {grid-template-columns:minmax(0,1fr) minmax(0,.85fr);}
