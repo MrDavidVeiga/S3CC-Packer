@@ -2662,29 +2662,6 @@ async function setupZipProgressListener() {
   });
 }
 
-// GridView-like arrow navigation: delegate to the existing safe selection.
-function bindThumbnailCollectionKeyboard(collection) {
-  if (!collection) return;
-  collection.addEventListener("keydown", (event) => {
-    if (!event.target.closest(".winui-thumb-item")) return;
-    const cards = [...collection.querySelectorAll(".winui-thumb-item")];
-    const index = cards.indexOf(event.target);
-    if (index < 0) return;
-    const columns = Math.max(1, getComputedStyle(collection).gridTemplateColumns.trim().split(/\s+/).length);
-    let target = index;
-    if (event.key === "ArrowRight") target++;
-    else if (event.key === "ArrowLeft") target--;
-    else if (event.key === "ArrowDown") target += columns;
-    else if (event.key === "ArrowUp") target -= columns;
-    else if (event.key === "Home") target = 0;
-    else if (event.key === "End") target = cards.length - 1;
-    else return;
-    event.preventDefault();
-    cards[Math.max(0, Math.min(cards.length - 1, target))]?.click();
-    collection.querySelector(".winui-thumb-item.active")?.scrollIntoView({block:"nearest",inline:"nearest"});
-  });
-}
-
 function setupEvents() {
   el.langToggleBtn.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -2860,8 +2837,6 @@ function setupEvents() {
     if (event.key === "Escape" && analysisModalOpen) closeAnalysisResultsModal();
   });
 
-  bindThumbnailCollectionKeyboard(el.libraryGrid);
-  bindThumbnailCollectionKeyboard(el.saveList);
   bindDragAndDrop();
 }
 

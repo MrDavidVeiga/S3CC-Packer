@@ -5,6 +5,7 @@ const base=new URL(".",import.meta.url);
 const css=readFileSync(new URL("./ui/fluent/thumbnail-items.css",base),"utf8");
 const html=readFileSync(new URL("../index.html",base),"utf8");
 const app=readFileSync(new URL("./app.js",base),"utf8");
+const keyboard=readFileSync(new URL("./winui-keyboard.js",base),"utf8");
 test("Thumbnail UI imports WinUI ItemsView/GridView styling after legacy CSS",()=>{
   assert.match(html,/src\/ui\/fluent\/thumbnail-items\.css/);
   assert.match(css,/--winui-card-fill-alt/);
@@ -25,8 +26,9 @@ test("Library and Save use single-select listbox options without replacing click
   assert.match(app,/role", "option"/);
   assert.match(app,/aria-selected", String\(item\.id === state\.library\.selectedId\)/);
   assert.match(app,/aria-selected", String\(item\.id === state\.saves\.selectedId\)/);
-  assert.match(app,/bindThumbnailCollectionKeyboard\(el\.libraryGrid\)/);
-  assert.match(app,/bindThumbnailCollectionKeyboard\(el\.saveList\)/);
+  assert.doesNotMatch(app,/bindThumbnailCollectionKeyboard/);
+  assert.match(keyboard,/const chosen=cards\[next\]/);
+  assert.match(keyboard,/chosen\?\.click\(\)/);
   assert.match(app,/scrollTop = scrollTop/);
   assert.match(app,/focus\(\{ preventScroll: true \}\)/);
 });

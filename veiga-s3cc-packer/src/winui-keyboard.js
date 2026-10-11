@@ -142,8 +142,12 @@ for (const grid of [document.getElementById("library-grid"),document.getElementB
     }
     next=Math.max(0,Math.min(cards.length-1,next));
     event.preventDefault();
-    cards[next]?.focus();
-    cards[next]?.scrollIntoView({block:"nearest",inline:"nearest"});
+    // One controller: preserve keyboard focus and activate the same native
+    // button click path as mouse selection (Library/Save details stay in sync).
+    const chosen=cards[next];
+    chosen?.focus({preventScroll:true});
+    chosen?.click();
+    chosen?.scrollIntoView({block:"nearest",inline:"nearest"});
   });
 }
 
