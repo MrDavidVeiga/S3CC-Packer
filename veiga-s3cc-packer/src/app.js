@@ -1907,6 +1907,16 @@ function updateProgressUi(progress, message) {
   if (message) el.progressMessage.textContent = message;
 }
 
+async function revealSaveSelection() {
+  const item = state.saves.items.find((candidate) => candidate.id === state.saves.selectedId);
+  if (!item?.path) return;
+  try {
+    await revealItemInDir(item.path);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 async function revealLibrarySelection() {
   const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
   if (!item?.path) return;
@@ -2657,6 +2667,9 @@ function renderSaves() {
   if (!item) return;
 
   if (el.savePreviewThumb) {
+    el.savePreviewThumb.tabIndex = item.path ? 0 : -1;
+    el.savePreviewThumb.setAttribute("role", item.path ? "button" : "presentation");
+    el.savePreviewThumb.title = item.path || "";
     el.savePreviewThumb.src = item.thumbnailBase64
       ? `data:image/png;base64,${item.thumbnailBase64}`
       : noPreviewImage;
@@ -2858,6 +2871,22 @@ function setupEvents() {
     const visible = currentLibraryItems();
     if (!visible.some((item) => item.id === state.library.selectedId)) state.library.selectedId = visible[0]?.id || "";
     renderLibrary();
+  });
+  el.libraryPreview?.addEventListener("click", (event) => {
+    if (event.target.closest("button, a, input")) return;
+    void revealLibrarySelection();
+  });
+  el.libraryPreview?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (!state.library.selectedId) return;
+    event.preventDefault();
+    void revealLibrarySelection();
+  });
+  el.savePreviewThumb?.addEventListener("click", () => void revealSaveSelection());
+  el.savePreviewThumb?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    void revealSaveSelection();
   });
   el.libraryRefreshBtn?.addEventListener("click", scanLibrary);
   el.libraryAnalyzeBtn?.addEventListener("click", analyzeLibrarySelection);
