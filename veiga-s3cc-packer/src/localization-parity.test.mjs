@@ -29,7 +29,7 @@ test("PT, EN, ES provide exactly the same translation keys",()=>{
 test("Common captions, Packer terms and selected-count grammar are localized",()=>{
   assert.equal(words.en.clear,"Clear List");
   assert.equal(words.pt.clear,"Limpar Lista");
-  assert.equal(words.es.clear,"Limpiar lista");
+  assert.equal(words.es.clear,"Limpiar Lista");
   assert.equal(words.pt.preview,"Pré-visualização");
   assert.equal(words.pt.ccLinksPreview,"Pré-visualização");
   assert.ok(!/\b(?:thumb|collab|Missing CC Links)\b/i.test(words.pt.previewEmpty+" "+words.pt.ccLinksMarkCollab+" "+words.pt.ccLinksMissingGenerated));
