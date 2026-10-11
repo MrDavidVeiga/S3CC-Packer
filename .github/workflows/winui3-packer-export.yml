@@ -1,3 +1,4 @@
+# Rebuild Windows x64 portable after PT/ES progress localization audit (2026-10-10).
 # Manual Windows x64 WinUI3 rebuild requested 2026-10-10 (latest feature branch).
 # WinUI3 Packer v3.7.0: restore theme-aware Fluent drag-and-drop hint beneath Manager-sized sidebar button.
 # WinUI 3 v3.7.0: corrected native-accent visual test to use public visibilitychange event.
