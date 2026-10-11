@@ -102,6 +102,15 @@ const I18N = {
     rightHint: "The list appears here after verification.",
     dropHint: "Drag your files here",
     scanning: "Scanning packages and matching compatible resources...",
+    progressReadSelection: "Reading the selected Sim or Lot...",
+    progressScanMods: "Scanning Mods/Packages...",
+    progressScanDownloads: "Scanning Downloads...",
+    progressScanDCBackup: "Scanning DCBackup...",
+    progressScanDCCache: "Scanning DCCache...",
+    progressReadSavedSim: "Reading SavedSim dependency group...",
+    progressCollectUsage: "Collecting usage contexts...",
+    progressNoCompatible: "No compatible resources were found in the selected file.",
+    progressDone: "Done.",
     zipPreparing: "Preparing files...",
     selectAll: "Select all",
     selectNone: "Select none",
@@ -255,6 +264,15 @@ const I18N = {
     rightHint: "La lista aparece aquí después de la verificación.",
     dropHint: "Arrastra tus archivos aquí",
     scanning: "Analizando packages y cruzando recursos compatibles...",
+    progressReadSelection: "Leyendo el Sim o solar seleccionado...",
+    progressScanMods: "Analizando Mods/Packages...",
+    progressScanDownloads: "Analizando Downloads...",
+    progressScanDCBackup: "Analizando DCBackup...",
+    progressScanDCCache: "Analizando DCCache...",
+    progressReadSavedSim: "Leyendo las dependencias del Sim guardado...",
+    progressCollectUsage: "Recopilando los contextos de uso...",
+    progressNoCompatible: "No se encontraron recursos compatibles en el archivo seleccionado.",
+    progressDone: "Completado.",
     zipPreparing: "Preparando archivos...",
     selectAll: "Seleccionar todo",
     selectNone: "Seleccionar ninguno",
@@ -408,6 +426,15 @@ const I18N = {
     rightHint: "A lista aparece aqui depois da verificação.",
     dropHint: "Arraste seus arquivos aqui",
     scanning: "Analisando packages e cruzando recursos compatíveis...",
+    progressReadSelection: "Lendo o Sim ou lote selecionado...",
+    progressScanMods: "Analisando Mods/Packages...",
+    progressScanDownloads: "Analisando Downloads...",
+    progressScanDCBackup: "Analisando DCBackup...",
+    progressScanDCCache: "Analisando DCCache...",
+    progressReadSavedSim: "Lendo as dependências do Sim salvo...",
+    progressCollectUsage: "Identificando os contextos de uso...",
+    progressNoCompatible: "Nenhum recurso compatível foi encontrado no arquivo selecionado.",
+    progressDone: "Concluído.",
     zipPreparing: "Preparando arquivos...",
     selectAll: "Selecionar todos",
     selectNone: "Selecionar nenhum",
@@ -765,6 +792,24 @@ const el = {
   ccLinksExportSummary: document.querySelector("#cc-links-export-summary"),
 };
 
+const VERIFY_PROGRESS_KEYS = Object.freeze({
+  "Reading the selected Sim or Lot...": "progressReadSelection",
+  "Scanning Mods/Packages...": "progressScanMods",
+  "Scanning Downloads...": "progressScanDownloads",
+  "Scanning DCBackup...": "progressScanDCBackup",
+  "Scanning DCCache...": "progressScanDCCache",
+  "Reading SavedSim dependency group...": "progressReadSavedSim",
+  "Collecting usage contexts...": "progressCollectUsage",
+  "No compatible resources were found in the selected file.": "progressNoCompatible",
+  "Done.": "progressDone",
+});
+
+function localizedVerifyProgressMessage(message) {
+  const rawMessage = String(message ?? "").trim();
+  const key = VERIFY_PROGRESS_KEYS[rawMessage];
+  return key ? t(key) : rawMessage;
+}
+
 function t(key) {
   return I18N[state.lang][key] ?? key;
 }
@@ -982,7 +1027,7 @@ function render() {
   el.progressTitle.textContent = state.isZipping ? t("zip") : t("verify");
   el.progressMessage.textContent = state.isZipping
     ? (state.zipMessage || t("zipPreparing"))
-    : (state.verifyMessage || t("scanning"));
+    : (state.verifyMessage ? localizedVerifyProgressMessage(state.verifyMessage) : t("scanning"));
   el.resultsTitle.textContent = t("verified");
   el.previewTitle.textContent = t("preview");
   el.previewEmpty.textContent = t("previewEmpty");
@@ -2650,7 +2695,7 @@ async function setupProgressListener() {
   await listen("verify-progress", (event) => {
     state.verifyProgress = Number(event.payload.progress || 0);
     if (event.payload.message) state.verifyMessage = event.payload.message;
-    updateProgressUi(state.verifyProgress, state.verifyMessage || t("scanning"));
+    updateProgressUi(state.verifyProgress, state.verifyMessage ? localizedVerifyProgressMessage(state.verifyMessage) : t("scanning"));
   });
 }
 
