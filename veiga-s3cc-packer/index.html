@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="./src/ui/fluent/tooltips.css" />
     <link rel="stylesheet" href="./src/ui/fluent/button-geometry.css" />
     <link rel="stylesheet" href="./src/winui-layout-recovery.css" />
+      <link rel="stylesheet" href="./src/ui/fluent/thumbnail-items.css" />
   </head>
   <body class="release-v1">
     <div class="app-shell">
@@ -270,7 +271,7 @@
         </section>
         <section class="right-panel card library-main-panel">
           <div class="library-content">
-            <div id="library-grid" class="library-grid" aria-live="polite"></div>
+            <div id="library-grid" class="library-grid winui-thumb-collection" role="listbox" aria-live="polite"></div>
             <aside id="library-preview" class="library-preview hidden">
               <div class="library-preview-thumb-wrap">
                 <img id="library-preview-thumb" class="library-preview-thumb" alt="" />
@@ -328,7 +329,7 @@
         </section>
         <section class="right-panel card save-main-panel">
           <div class="library-content">
-            <div id="save-list" class="library-grid" aria-live="polite"></div>
+            <div id="save-list" class="library-grid winui-thumb-collection" role="listbox" aria-live="polite"></div>
             <aside id="save-detail" class="library-preview hidden">
               <div class="library-preview-thumb-wrap">
                 <img id="save-preview-thumb" class="library-preview-thumb" alt="" />

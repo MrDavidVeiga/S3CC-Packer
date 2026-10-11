@@ -2485,7 +2485,9 @@ function renderLibrary() {
   }
   for (const item of items) {
     const button = document.createElement("button");
-    button.className = "library-thumb-card" + (item.id === state.library.selectedId ? " active" : "");
+    button.className = "library-thumb-card winui-thumb-item" + (item.id === state.library.selectedId ? " active" : "");
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(item.id === state.library.selectedId));
     button.type = "button";
     button.title = item.path;
     const image = item.thumbnailBase64
@@ -2574,7 +2576,9 @@ function renderSaves() {
   for (const item of items) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "library-thumb-card" + (item.id === state.saves.selectedId ? " active" : "");
+    button.className = "library-thumb-card winui-thumb-item" + (item.id === state.saves.selectedId ? " active" : "");
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(item.id === state.saves.selectedId));
     button.title = item.path;
     const image = item.thumbnailBase64
       ? `<img src="data:image/png;base64,${item.thumbnailBase64}" alt="" />`
