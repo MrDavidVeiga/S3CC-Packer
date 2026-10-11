@@ -1,9 +1,5 @@
 /* ItemsView/GridView fidelity — visual states in the Tauri/WebView UI.
  * Do not treat informational thumbnails as selectable controls. */
-html[data-theme-choice] body.release-v1 .winui-thumb-collection {
-  scrollbar-color:var(--fluent-scrollbar-thumb) transparent;
-  scrollbar-width:thin;
-}
 html[data-theme-choice] body.release-v1 .winui-thumb-item {
   box-sizing:border-box;position:relative;isolation:isolate;min-width:0;
   background:var(--winui-card-fill-alt);color:var(--winui-text-primary);
