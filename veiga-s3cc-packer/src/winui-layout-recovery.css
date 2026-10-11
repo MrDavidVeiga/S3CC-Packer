@@ -585,3 +585,96 @@ body.release-v1 #preview-card.clickable #preview-thumb {
   user-select:none;
   -webkit-user-select:none;
 }
+
+/* CC Links is one non-scrolling workspace; only its CC rows scroll.
+   Keep the toolbar and export actions visible at restored window sizes. */
+body.release-v1 #cc-links-page {
+  box-sizing:border-box;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden;
+}
+body.release-v1 #cc-links-page > .cc-links-card {
+  box-sizing:border-box;display:flex;flex-direction:column;gap:clamp(7px,1vh,12px);
+  height:100%;min-height:0;max-height:100%;overflow:hidden;
+  padding:clamp(10px,1.2vw,18px);
+}
+body.release-v1 #cc-links-page .cc-links-topbar,
+body.release-v1 #cc-links-page .cc-links-toolbar,
+body.release-v1 #cc-links-page .cc-links-export-bar {
+  flex:0 0 auto;min-width:0;max-width:100%;margin:0;
+}
+body.release-v1 #cc-links-page .cc-links-toolbar {
+  grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px;align-items:stretch;
+}
+body.release-v1 #cc-links-page .cc-links-master-block,
+body.release-v1 #cc-links-page .cc-links-export-bar {
+  box-sizing:border-box;min-width:0;padding:clamp(8px,1vw,13px);
+  border-radius:var(--fluent-radius-overlay,8px);
+}
+body.release-v1 #cc-links-page .cc-links-master-row {
+  grid-template-columns:minmax(115px,1fr) minmax(70px,.8fr) minmax(120px,.8fr);
+  gap:8px;
+}
+body.release-v1 #cc-links-page .cc-links-summary-grid {min-width:0;gap:8px;}
+body.release-v1 #cc-links-page .cc-links-stat {min-height:68px;}
+body.release-v1 #cc-links-page .cc-links-empty,
+body.release-v1 #cc-links-page .cc-links-loading {min-height:0;flex:1 1 auto;margin:0;}
+body.release-v1 #cc-links-page .cc-links-results {
+  display:flex;flex-direction:column;flex:1 1 0;
+  min-height:0;min-width:0;max-height:none;margin:0;overflow:hidden;
+}
+body.release-v1 #cc-links-page .cc-links-list-header {flex:0 0 auto;}
+body.release-v1 #cc-links-page .cc-links-list {
+  box-sizing:border-box;flex:1 1 0;min-height:0;max-height:none;height:auto;
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+}
+body.release-v1 #cc-links-page .cc-links-export-bar {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;gap:10px;
+}
+body.release-v1 #cc-links-page .cc-links-export-actions {
+  min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:7px;
+}
+html[data-theme-choice] body.release-v1 #cc-links-page .cc-links-export-actions > .cc-export-btn,
+html[data-theme-choice] body.release-v1 #cc-links-page .cc-links-export-actions > .cc-export-btn.cc-export-secondary,
+html[data-theme-choice] body.release-v1 #cc-links-page .cc-links-export-actions > .cc-export-btn:disabled {
+  opacity:1;color:var(--fluent-text-primary);background:var(--fluent-control-fill);
+  border-color:var(--fluent-control-stroke);
+}
+html[data-theme-choice] body.release-v1 #cc-links-page .cc-links-export-actions > .cc-export-btn:not(:disabled):hover {
+  background:var(--fluent-control-hover);
+}
+body.release-v1 #cc-links-page .cc-links-export-actions > .cc-export-btn:disabled {
+  cursor:not-allowed;
+}
+body.release-v1 :is(#file-drop-zone,#package-drop-zone,#sims3pack-drop-zone,#save-drop-zone,
+  .drag-zone,.drop-hint,.drop-hint-title,.drop-hint-formats,.drop-hint-icon) {
+  user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
+}
+body.release-v1 :is(#library-preview,.library-preview-thumb-wrap,#save-preview-thumb,#preview-card) {
+  cursor:pointer;
+}
+body.release-v1 #save-preview-thumb:focus-visible {
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+@media(max-width:1120px) {
+  body.release-v1 #cc-links-page .cc-links-toolbar {grid-template-columns:minmax(0,1fr) minmax(0,.85fr);}
+  body.release-v1 #cc-links-page .cc-links-master-row {
+    grid-template-columns:minmax(125px,1fr) minmax(70px,.8fr);
+  }
+  body.release-v1 #cc-links-page #cc-links-save-master-btn {grid-column:1 / -1;}
+  body.release-v1 #cc-links-page .cc-links-export-bar {grid-template-columns:minmax(0,1fr);}
+  body.release-v1 #cc-links-page .cc-links-export-options {justify-content:flex-start;}
+}
+@media(max-width:760px) {
+  body.release-v1 #cc-links-page .cc-links-toolbar {grid-template-columns:minmax(0,1fr);}
+  body.release-v1 #cc-links-page .cc-links-topbar {grid-template-columns:minmax(0,1fr);gap:6px;}
+  body.release-v1 #cc-links-page .cc-links-summary-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
+  body.release-v1 #cc-links-page .cc-links-stat {min-height:48px;}
+}
+@media(max-height:760px) {
+  body.release-v1 #cc-links-page > .cc-links-card {gap:6px;padding:9px;}
+  body.release-v1 #cc-links-page .cc-links-master-block,
+  body.release-v1 #cc-links-page .cc-links-export-bar {padding:8px;}
+  body.release-v1 #cc-links-page .cc-links-toolbar {gap:8px;}
+  body.release-v1 #cc-links-page .cc-links-stat {min-height:48px;}
+  body.release-v1 #cc-links-page .cc-links-hint {margin-top:5px;}
+}
