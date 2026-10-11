@@ -32,3 +32,16 @@ test("Library and Save use single-select listbox options without replacing click
   assert.match(app,/scrollTop = scrollTop/);
   assert.match(app,/focus\(\{ preventScroll: true \}\)/);
 });
+
+test("Only preview images reveal source files in Standard, Library and Save",()=>{
+  const style=readFileSync(new URL("./winui-layout-recovery.css",base),"utf8");
+  assert.doesNotMatch(app,/el\.previewCard\.addEventListener\("click"/);
+  assert.doesNotMatch(app,/el\.libraryPreview\?\.addEventListener\("click"/);
+  for(const name of ["previewThumb","libraryPreviewThumb","savePreviewThumb"]){
+    assert.match(app,new RegExp("el\\."+name+"\\??\\.addEventListener\\(\\\"click\\\""));
+  }
+  assert.match(style,/\/\* Only the preview IMG is an affordance\./);
+  assert.match(style,/\.reveal-source:hover/);
+  assert.match(app,/el\.previewCard\?\.classList\.remove\("clickable"\)/);
+  assert.match(app,/el\.libraryPreview\.classList\.remove\("clickable"\)/);
+});
