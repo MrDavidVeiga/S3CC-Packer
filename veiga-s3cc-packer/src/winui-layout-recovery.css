@@ -512,3 +512,59 @@ html[data-theme-choice] body.release-v1 :is(.lang-menu-item.active,.lang-menu-it
     background:Canvas;color:CanvasText;border-color:ButtonText;
   }
 }
+
+/* CC Links: only the rows scroll; export formats have uniform visual contrast. */
+html[data-theme-choice] body.release-v1 #cc-links-page {
+  min-width:0;min-height:0;height:100%;overflow:hidden;
+}
+html[data-theme-choice] body.release-v1 #cc-links-page > .cc-links-card {
+  box-sizing:border-box;
+  display:grid;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr) auto;
+  align-content:stretch;gap:12px;
+  width:100%;height:100%;min-height:0;max-height:100%;
+  overflow:hidden;overscroll-behavior:contain;
+  padding:clamp(10px,1.2vw,20px);
+}
+html[data-theme-choice] body.release-v1 .cc-links-topbar,
+html[data-theme-choice] body.release-v1 .cc-links-toolbar,
+html[data-theme-choice] body.release-v1 .cc-links-export-bar {
+  min-height:0;min-width:0;margin:0;
+}
+html[data-theme-choice] body.release-v1 #cc-links-results {
+  box-sizing:border-box;display:grid;
+  grid-template-rows:auto minmax(0,1fr);
+  min-height:0;min-width:0;margin:0;overflow:hidden;
+}
+html[data-theme-choice] body.release-v1 #cc-links-results.hidden {display:none!important;}
+html[data-theme-choice] body.release-v1 #cc-links-list {
+  min-height:0;height:100%;max-height:none;min-width:0;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+}
+html[data-theme-choice] body.release-v1 :is(#cc-links-empty,#cc-links-loading) {
+  box-sizing:border-box;min-height:0;margin:0;overflow:hidden;
+}
+html[data-theme-choice] body.release-v1 .cc-links-export-bar {
+  align-self:end;max-width:100%;
+}
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-btn,
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-btn.cc-export-secondary,
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-btn.cc-export-platform,
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-btn:disabled {
+  opacity:1;color:var(--winui-text-primary);
+  background:var(--winui-control-fill);
+  border-color:var(--winui-control-stroke);
+}
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-btn:not(:disabled):hover {
+  background:var(--winui-control-fill-hover);
+}
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-btn:not(:disabled):active {
+  background:var(--winui-control-fill-pressed);
+}
+@media (max-width:700px) {
+  html[data-theme-choice] body.release-v1 .cc-links-summary-grid {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+  html[data-theme-choice] body.release-v1 .cc-links-stat {min-height:64px;}
+  html[data-theme-choice] body.release-v1 #cc-links-page > .cc-links-card {gap:7px;padding:8px;}
+}
