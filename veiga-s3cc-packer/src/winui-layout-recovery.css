@@ -713,3 +713,18 @@ html[data-theme-choice] body.release-v1 :is(#preview-thumb,#library-preview-thum
   body.release-v1 #cc-links-page .cc-links-stat {min-height:48px;}
   body.release-v1 #cc-links-page .cc-links-hint {margin-top:5px;}
 }
+
+/* Mean Girls titlebar parity with Veiga's S3CC Manager (original #5F1B3F). */
+html[data-theme-choice="mean-girls"] body.release-v1 .winui-titlebar {
+  background:#5F1B3F;
+  color:#FFFFFF;
+}
+html[data-theme-choice="mean-girls"] body.release-v1 .winui-caption-buttons button {
+  color:#FFFFFF;
+}
+html[data-theme-choice="mean-girls"] body.release-v1 .winui-caption-buttons button:hover {
+  background:rgba(255,255,255,.10);
+}
+html[data-theme-choice="mean-girls"] body.release-v1 .winui-caption-buttons button:active {
+  background:rgba(255,255,255,.06);
+}
