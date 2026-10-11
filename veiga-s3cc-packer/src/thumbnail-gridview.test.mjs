@@ -21,7 +21,7 @@ test("Selection glyph is exclusive to truly selectable thumbnails",()=>{
   assert.match(css,/forced-colors:active/);
 });
 test("Library and Save use single-select listbox options without replacing click behavior",()=>{
-  assert.equal((html.match(/role="listbox"/g)||[]).length,2);
+  assert.equal((html.match(/class="library-grid winui-thumb-collection" role="listbox"/g)||[]).length,2);
   assert.match(app,/role", "option"/);
   assert.match(app,/aria-selected", String\(item\.id === state\.library\.selectedId\)/);
   assert.match(app,/aria-selected", String\(item\.id === state\.saves\.selectedId\)/);
