@@ -99,3 +99,12 @@ test("Rust verification status messages remain localized in English, Portuguese 
   assert.match(app,/state\.verifyMessage \? localizedVerifyProgressMessage\(state\.verifyMessage\)/);
   assert.equal((app.match(/localizedVerifyProgressMessage\(state\.verifyMessage\)/g)||[]).length,2);
 });
+
+test("Missing Sims 3 root tooltip uses the active UI language",()=>{
+  const rust=readFileSync(new URL("../src-tauri/src/game_paths.rs",import.meta.url),"utf8");
+  assert.match(rust,/SIMS3_ROOT_NOT_FOUND:/);
+  assert.match(app,/function localizedSims3SourceHint\(message\)/);
+  assert.match(app,/raw\.startsWith\("SIMS3_ROOT_NOT_FOUND:"\)/);
+  assert.match(app,/el\.pickSims3PackBtn\.title = localizedSims3SourceHint\(state\.sims3Sources\.message\)/);
+  for(const lang of ["en","pt","es"])assert.ok(words[lang].chooseGameFolderPrompt);
+});
