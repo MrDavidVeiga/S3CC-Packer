@@ -2475,6 +2475,7 @@ function renderLibrary() {
   el.librarySearch.placeholder = t("librarySearch");
   if (document.activeElement !== el.librarySearch) el.librarySearch.value = state.library.search;
   el.libraryGrid.setAttribute("aria-busy", String(state.library.loading));
+  el.libraryGrid.setAttribute("aria-label", t("modeLibrary"));
   el.libraryGrid.innerHTML = "";
   const items = currentLibraryItems();
   if (!items.length) {
@@ -2488,6 +2489,7 @@ function renderLibrary() {
     button.className = "library-thumb-card winui-thumb-item" + (item.id === state.library.selectedId ? " active" : "");
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(item.id === state.library.selectedId));
+    button.tabIndex = item.id === state.library.selectedId ? 0 : -1;
     button.type = "button";
     button.title = item.path;
     const image = item.thumbnailBase64
@@ -2501,6 +2503,7 @@ function renderLibrary() {
       state.library.selectedId = item.id;
       render();
       el.libraryGrid.scrollTop = scrollTop;
+      el.libraryGrid.querySelector(".winui-thumb-item.active")?.focus({ preventScroll: true });
     });
     el.libraryGrid.appendChild(button);
   }
@@ -2564,6 +2567,7 @@ function renderSaves() {
   }
 
   el.saveList.setAttribute("aria-busy", String(state.saves.loading));
+  el.saveList.setAttribute("aria-label", t("modeSave"));
   el.saveList.innerHTML = "";
   const items = currentSaveItems();
   if (!items.length) {
@@ -2579,6 +2583,7 @@ function renderSaves() {
     button.className = "library-thumb-card winui-thumb-item" + (item.id === state.saves.selectedId ? " active" : "");
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(item.id === state.saves.selectedId));
+    button.tabIndex = item.id === state.saves.selectedId ? 0 : -1;
     button.title = item.path;
     const image = item.thumbnailBase64
       ? `<img src="data:image/png;base64,${item.thumbnailBase64}" alt="" />`
@@ -2587,8 +2592,11 @@ function renderSaves() {
     button.querySelector("b").textContent = item.name;
     button.querySelector("small").textContent = item.path.split(/[\\/]/).pop() || item.path;
     button.addEventListener("click", () => {
+      const scrollTop = el.saveList.scrollTop;
       state.saves.selectedId = item.id;
       render();
+      el.saveList.scrollTop = scrollTop;
+      el.saveList.querySelector(".winui-thumb-item.active")?.focus({ preventScroll: true });
     });
     el.saveList.appendChild(button);
   }
@@ -2651,6 +2659,29 @@ async function setupZipProgressListener() {
     state.zipProgress = Number(event.payload.progress || 0);
     state.zipMessage = event.payload.message || "";
     updateProgressUi(state.zipProgress, state.zipMessage || t("zipPreparing"));
+  });
+}
+
+// GridView-like arrow navigation: delegate to the existing safe selection.
+function bindThumbnailCollectionKeyboard(collection) {
+  if (!collection) return;
+  collection.addEventListener("keydown", (event) => {
+    if (!event.target.closest(".winui-thumb-item")) return;
+    const cards = [...collection.querySelectorAll(".winui-thumb-item")];
+    const index = cards.indexOf(event.target);
+    if (index < 0) return;
+    const columns = Math.max(1, getComputedStyle(collection).gridTemplateColumns.trim().split(/\s+/).length);
+    let target = index;
+    if (event.key === "ArrowRight") target++;
+    else if (event.key === "ArrowLeft") target--;
+    else if (event.key === "ArrowDown") target += columns;
+    else if (event.key === "ArrowUp") target -= columns;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = cards.length - 1;
+    else return;
+    event.preventDefault();
+    cards[Math.max(0, Math.min(cards.length - 1, target))]?.click();
+    collection.querySelector(".winui-thumb-item.active")?.scrollIntoView({block:"nearest",inline:"nearest"});
   });
 }
 
@@ -2750,7 +2781,7 @@ function setupEvents() {
       ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 150);
     }
     render();
-  });
+  });
   el.ccLinksFilterButtons.forEach((button) => {
     button.addEventListener("click", () => {
       state.ccLinks.filter = button.dataset.ccFilter || "matched";
@@ -2829,6 +2860,8 @@ function setupEvents() {
     if (event.key === "Escape" && analysisModalOpen) closeAnalysisResultsModal();
   });
 
+  bindThumbnailCollectionKeyboard(el.libraryGrid);
+  bindThumbnailCollectionKeyboard(el.saveList);
   bindDragAndDrop();
 }
 
