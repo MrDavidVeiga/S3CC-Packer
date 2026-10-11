@@ -2833,6 +2833,16 @@ function setupEvents() {
     button.addEventListener("click", () => exportCcLinks(button.dataset.format));
   });
 
+  // The thumbnail itself reveals the physical file with Explorer selection.
+  // The enclosing preview card retains its existing keyboard/click action.
+  if (el.previewThumb) {
+    el.previewThumb.draggable = false;
+    el.previewThumb.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void revealPreviewItem();
+    });
+  }
+
   if (el.previewCard) {
     el.previewCard.addEventListener("click", revealPreviewItem);
     el.previewCard.addEventListener("keydown", (event) => {

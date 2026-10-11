@@ -568,3 +568,20 @@ html[data-theme-choice] body.release-v1 .cc-links-export-actions > .cc-export-bt
   html[data-theme-choice] body.release-v1 .cc-links-stat {min-height:64px;}
   html[data-theme-choice] body.release-v1 #cc-links-page > .cc-links-card {gap:7px;padding:8px;}
 }
+
+/* Drop targets are labels, not selectable copy. Keep real buttons/paths unaffected. */
+body.release-v1 #file-drop-zone > .drop-hint,
+body.release-v1 #file-drop-zone > .drop-hint * {
+  user-select:none;
+  -webkit-user-select:none;
+}
+body.release-v1 #file-drop-zone > .drop-hint svg,
+body.release-v1 #file-drop-zone > .drop-hint svg * {
+  -webkit-user-drag:none;
+}
+body.release-v1 #preview-card.clickable #preview-thumb {
+  cursor:pointer;
+  -webkit-user-drag:none;
+  user-select:none;
+  -webkit-user-select:none;
+}
