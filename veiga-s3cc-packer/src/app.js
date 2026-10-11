@@ -1186,13 +1186,18 @@ function renderList() {
 function renderPreview() {
   const canRevealPreview = !!state.previewItem?.path;
 
-  el.previewCard?.classList.toggle("clickable", canRevealPreview);
-  if (el.previewCard) {
-    el.previewCard.tabIndex = canRevealPreview ? 0 : -1;
-    el.previewCard.setAttribute("role", canRevealPreview ? "button" : "presentation");
-    el.previewCard.setAttribute("aria-disabled", String(!canRevealPreview));
-    el.previewCard.title = canRevealPreview ? state.previewItem.path : "";
-  }
+  // Keep the details panel inert: the image alone reveals the source file.
+  el.previewCard?.classList.remove("clickable");
+  el.previewCard?.removeAttribute("tabindex");
+  el.previewCard?.removeAttribute("role");
+  el.previewCard?.removeAttribute("aria-disabled");
+  el.previewCard?.removeAttribute("title");
+  el.previewThumb.classList.toggle("reveal-source", canRevealPreview);
+  el.previewThumb.draggable = false;
+  el.previewThumb.tabIndex = canRevealPreview ? 0 : -1;
+  el.previewThumb.setAttribute("role", canRevealPreview ? "button" : "img");
+  el.previewThumb.setAttribute("aria-label", canRevealPreview ? state.previewItem.path : "");
+  el.previewThumb.title = canRevealPreview ? state.previewItem.path : "";
 
   if (!state.previewItem) {
     el.previewThumb.src = noPreviewImage;
@@ -2571,11 +2576,17 @@ function renderLibrary() {
 
   const item = state.library.items.find((candidate) => candidate.id === state.library.selectedId);
   el.libraryPreview.classList.toggle("hidden", !item);
-  el.libraryPreview.classList.toggle("clickable", !!item?.path);
-  el.libraryPreview.tabIndex = item?.path ? 0 : -1;
-  el.libraryPreview.setAttribute("role", item?.path ? "button" : "presentation");
-  el.libraryPreview.setAttribute("aria-disabled", String(!item?.path));
-  el.libraryPreview.title = item?.path || "";
+  el.libraryPreview.classList.remove("clickable");
+  el.libraryPreview.removeAttribute("tabindex");
+  el.libraryPreview.removeAttribute("role");
+  el.libraryPreview.removeAttribute("aria-disabled");
+  el.libraryPreview.removeAttribute("title");
+  el.libraryPreviewThumb.classList.toggle("reveal-source", !!item?.path);
+  el.libraryPreviewThumb.draggable = false;
+  el.libraryPreviewThumb.tabIndex = item?.path ? 0 : -1;
+  el.libraryPreviewThumb.setAttribute("role", item?.path ? "button" : "img");
+  el.libraryPreviewThumb.setAttribute("aria-label", item?.path || "");
+  el.libraryPreviewThumb.title = item?.path || "";
   if (!item) return;
   el.libraryPreviewThumb.src = item.thumbnailBase64 ? `data:image/png;base64,${item.thumbnailBase64}` : noPreviewImage;
   el.libraryPreviewKind.textContent = item.kind === "householdLot" ? t("libraryHouseholdLot")
@@ -2664,12 +2675,17 @@ function renderSaves() {
 
   const item = state.saves.items.find((candidate) => candidate.id === state.saves.selectedId);
   el.saveDetail.classList.toggle("hidden", !item);
+  if (el.savePreviewThumb) {
+    el.savePreviewThumb.classList.toggle("reveal-source", !!item?.path);
+    el.savePreviewThumb.draggable = false;
+    el.savePreviewThumb.tabIndex = item?.path ? 0 : -1;
+    el.savePreviewThumb.setAttribute("role", item?.path ? "button" : "img");
+    el.savePreviewThumb.setAttribute("aria-label", item?.path || "");
+    el.savePreviewThumb.title = item?.path || "";
+  }
   if (!item) return;
 
   if (el.savePreviewThumb) {
-    el.savePreviewThumb.tabIndex = item.path ? 0 : -1;
-    el.savePreviewThumb.setAttribute("role", item.path ? "button" : "presentation");
-    el.savePreviewThumb.title = item.path || "";
     el.savePreviewThumb.src = item.thumbnailBase64
       ? `data:image/png;base64,${item.thumbnailBase64}`
       : noPreviewImage;
@@ -2837,18 +2853,13 @@ function setupEvents() {
   // The enclosing preview card retains its existing keyboard/click action.
   if (el.previewThumb) {
     el.previewThumb.draggable = false;
-    el.previewThumb.addEventListener("click", (event) => {
-      event.stopPropagation();
-      void revealPreviewItem();
+    el.previewThumb.addEventListener("click", () => {
+      if (state.previewItem?.path) void revealPreviewItem();
     });
-  }
-
-  if (el.previewCard) {
-    el.previewCard.addEventListener("click", revealPreviewItem);
-    el.previewCard.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+    el.previewThumb.addEventListener("keydown", (event) => {
+      if (!state.previewItem?.path || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
-      revealPreviewItem();
+      void revealPreviewItem();
     });
   }
 
@@ -2882,13 +2893,10 @@ function setupEvents() {
     if (!visible.some((item) => item.id === state.library.selectedId)) state.library.selectedId = visible[0]?.id || "";
     renderLibrary();
   });
-  el.libraryPreview?.addEventListener("click", (event) => {
-    if (event.target.closest("button, a, input")) return;
-    void revealLibrarySelection();
-  });
-  el.libraryPreview?.addEventListener("keydown", (event) => {
+  el.libraryPreviewThumb?.addEventListener("click", () => void revealLibrarySelection());
+  el.libraryPreviewThumb?.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
-    if (!state.library.selectedId) return;
+    if (!state.library.items.some((item) => item.id === state.library.selectedId && item.path)) return;
     event.preventDefault();
     void revealLibrarySelection();
   });
