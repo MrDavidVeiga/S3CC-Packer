@@ -804,6 +804,12 @@ const VERIFY_PROGRESS_KEYS = Object.freeze({
   "Done.": "progressDone",
 });
 
+function localizedSims3SourceHint(message) {
+  const raw = String(message ?? "").trim();
+  if (raw.startsWith("SIMS3_ROOT_NOT_FOUND:")) return t("chooseGameFolderPrompt");
+  return raw || t("sims3PackTip");
+}
+
 function localizedVerifyProgressMessage(message) {
   const rawMessage = String(message ?? "").trim();
   const key = VERIFY_PROGRESS_KEYS[rawMessage];
@@ -1001,7 +1007,7 @@ function render() {
   el.pickModsBtn.textContent = t("modsFolder");
   el.pickModsBtn.title = t("modsFolderTip");
   el.sims3PackLabel.textContent = t("sims3Pack");
-  el.pickSims3PackBtn.title = state.sims3Sources.message || t("sims3PackTip");
+  el.pickSims3PackBtn.title = localizedSims3SourceHint(state.sims3Sources.message);
   el.sourceDownloadsLabel.textContent = t("downloads");
   el.sourceDCBackupLabel.textContent = t("dcbackup");
   el.sourceDCCacheLabel.textContent = t("dccache");
