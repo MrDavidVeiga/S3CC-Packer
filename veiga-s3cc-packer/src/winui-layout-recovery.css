@@ -277,20 +277,18 @@ body.release-v1 .topbar.winui-navview {
   isolation: isolate;
 }
 body.release-v1 .topbar .theme-control { position: relative; z-index: 2; }
+/* Keep the Packer's theme selector identical to the Manager: 32px icon-only. */
 body.release-v1 .topbar .theme-button {
-  width: auto;
+  width: 32px;
   min-width: 32px;
   height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 0 9px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  gap: 0;
 }
 body.release-v1 .topbar #theme-button-label {
-  color: var(--winui-text-primary);
-  font: 600 12px/18px "Segoe UI Variable Text", "Segoe UI", sans-serif;
-  white-space: nowrap;
+  display: none;
 }
 body.release-v1 .topbar .theme-flyout {
   z-index: 300;
