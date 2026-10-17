@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.2.0 — large-package optimization test] - Unreleased
+
+- Backported the Splitter's safe NMAP parser and checked DBPF index/resource bounds.
+- Added per-package TGI and instance indexes for resource names, dependencies, and thumbnails.
+- Reduced redundant CC container loading by using memory mapping and single-pass parsing in the matching and preview paths.
+- Memoized filtered CC result sets and batched result-list DOM updates while preserving selection and scroll.
+- No functionality or theme changes intended. Compilation, end-to-end CC detection/export tests, large-package benchmarks, and Windows UI validation remain pending.
+- Kept the historical release branch and main unchanged.
+
 ## [3.2.0] - Unreleased
 
 ### Features
