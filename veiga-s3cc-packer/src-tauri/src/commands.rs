@@ -2695,8 +2695,10 @@ fn thumbnail_from_cache_package(path: &Path, instance: u64) -> Option<String> {
     if !path.is_file() {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    let package = DBPF::new(&bytes).ok()?;
+    // Thumbnail caches can also be very large; avoid copying them per preview.
+    let file = File::open(path).ok()?;
+    let mmap = unsafe { Mmap::map(&file).ok()? };
+    let package = DBPF::new(&mmap).ok()?;
     encode_best_preview(
         package.entries_for_instance(instance).iter()
             .filter_map(|&index| package.files.get(index))
@@ -6442,11 +6444,12 @@ fn scan_package_container(
     mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
     language: &str,
 ) {
+    // Map each container once instead of allocating a full copy and parsing it twice.
     let path_str = path.to_string_lossy().to_string();
-    let Ok(package_bytes) = read_dbpf_bytes(&path_str) else {
+    let Ok(mmap) = open_package(&path_str) else {
         return;
     };
-    let Ok(package) = DBPF::new(&package_bytes) else {
+    let Ok(package) = parse_package(&mmap) else {
         return;
     };
     let all_keys = collect_all_package_keys(&package);
@@ -7700,8 +7703,9 @@ fn get_package_preview_inner_with_thumbnail_cache(
         }
         best
     } else {
-        let bytes = read_dbpf_bytes(&item.container_path)?;
-        let package = DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF container: {e:?}"))?;
+        // Shared with the Splitter's large-package strategy: map and parse once.
+        let mmap = open_package(&item.container_path)?;
+        let package = parse_package(&mmap)?;
         preview_from_package_with_thumbnail_cache(&package, preview_key, thumbnails_dir)
     };
     Ok(FoundPreviewResult {
