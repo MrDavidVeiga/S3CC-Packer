@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.7.0 — large-package optimization test] - Unreleased
+
+- Backported the Splitter's safe NMAP parser and checked DBPF index/resource bounds.
+- Added per-package TGI and instance indexes for resource names, dependencies, and thumbnails.
+- Reduced redundant CC container loading by using memory mapping and single-pass parsing in the matching and preview paths.
+- Memoized filtered CC result sets and batched result-list DOM updates while preserving selection and scroll.
+- No functionality or theme changes intended. Compilation, end-to-end CC detection/export tests, large-package benchmarks, and Windows UI validation remain pending.
+- Kept the historical release branch and main unchanged.
+
 ## [3.7.0] - WinUI 3 integration test (unreleased)
 
 - Synced WinUI 3 frontend and native application version metadata to 3.7.0 without modifying the main branch.
