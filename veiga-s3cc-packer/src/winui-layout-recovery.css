@@ -183,20 +183,19 @@ body.release-v1 .topbar.winui-navview {
   isolation: isolate;
 }
 body.release-v1 .topbar .theme-control { position: relative; z-index: 2; }
+/* Manager theme button parity: fixed-size icon-only 32px selector.
+ * Keep the translated theme name in aria-label and title for accessibility. */
 body.release-v1 .topbar .theme-button {
-  width: auto;
+  width: 32px;
   min-width: 32px;
   height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 0 9px;
+  display: grid;
+  place-items: center;
+  gap: 0;
+  padding: 0;
 }
 body.release-v1 .topbar #theme-button-label {
-  color: var(--winui-text-primary);
-  font: 600 12px/18px "Segoe UI Variable Text", "Segoe UI", sans-serif;
-  white-space: nowrap;
+  display: none;
 }
 body.release-v1 .topbar .theme-flyout {
   z-index: 300;
@@ -208,7 +207,6 @@ body.release-v1 .topbar .theme-option[aria-checked="true"] {
   background: var(--accent-low);
 }
 @media (max-width: 620px) {
-  body.release-v1 .topbar #theme-button-label { display: none; }
   body.release-v1 .topbar .theme-button { width: 32px; padding: 0; }
 }
 
