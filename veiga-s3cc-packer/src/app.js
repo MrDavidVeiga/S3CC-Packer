@@ -873,9 +873,20 @@ function itemMatchesSearch(item, query) {
   );
 }
 
+let cachedFoundItems = { source: null, filter: null, query: null, items: [] };
 function getVisibleFoundItems() {
-  return visibleItemsForFilter(state.foundItems, state.activeContentFilter)
-    .filter((item) => itemMatchesSearch(item, state.search));
+  const source = state.foundItems;
+  const filter = state.activeContentFilter;
+  const query = state.search;
+  if (cachedFoundItems.source === source &&
+      cachedFoundItems.filter === filter &&
+      cachedFoundItems.query === query) {
+    return cachedFoundItems.items;
+  }
+  const items = visibleItemsForFilter(source, filter)
+    .filter((item) => itemMatchesSearch(item, query));
+  cachedFoundItems = { source, filter, query, items };
+  return items;
 }
 
 function renderContentFilter() {
@@ -1147,8 +1158,10 @@ function setStatusLabel(node, value) {
 }
 
 function renderList() {
-  el.packageList.innerHTML = "";
   const visible = getVisibleFoundItems();
+  const selectedIds = new Set(state.selectedItems);
+  const previousScrollTop = el.packageList.scrollTop;
+  const fragment = document.createDocumentFragment();
 
   for (const item of visible) {
     const row = document.createElement("div");
@@ -1160,7 +1173,7 @@ function renderList() {
 
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.checked = state.selectedItems.includes(item.id);
+    checkbox.checked = selectedIds.has(item.id);
     checkbox.addEventListener("click", (event) => handleSelectionClick(item.id, event));
     checkboxWrap.appendChild(checkbox);
 
@@ -1179,8 +1192,10 @@ function renderList() {
     button.addEventListener("click", () => loadPreview(item));
 
     row.append(checkboxWrap, button);
-    el.packageList.appendChild(row);
+    fragment.appendChild(row);
   }
+  el.packageList.replaceChildren(fragment);
+  el.packageList.scrollTop = previousScrollTop;
 }
 
 function renderPreview() {
