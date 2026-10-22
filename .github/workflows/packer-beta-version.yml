@@ -1,0 +1,29 @@
+name: Packer v3.1.0 beta identity and frontend
+on:
+  push:
+    branches:
+      - "beta/v3.1.0-beta1"
+      - "beta/v3.1.0-beta2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version-and-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify beta number, window title, Rust/npm/Tauri and release metadata
+        run: node --test veiga-s3cc-packer/src/packer-beta-identity.test.mjs
+      - name: Install dependencies
+        working-directory: veiga-s3cc-packer
+        run: npm ci
+      - name: Build frontend
+        working-directory: veiga-s3cc-packer
+        run: npm run build
