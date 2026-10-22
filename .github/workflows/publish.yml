@@ -58,8 +58,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: .
-          tagName: app-v__VERSION__
-          releaseName: "Veiga's S3CC Packer v__VERSION__"
+          tagName: app-v__VERSION__-beta1
+          releaseName: "Veiga's S3CC Packer v__VERSION__ | Beta 1"
           releaseBody: "See the assets to download this version."
           releaseDraft: true
           prerelease: false
