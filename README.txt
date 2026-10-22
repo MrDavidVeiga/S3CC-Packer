@@ -1,4 +1,8 @@
-What's new in v3.2.0
+What's new in v3.1.0 | Beta 2
+Official development branch: `beta/v3.1.0-beta2`.
+Previous historical branch: `release/v3.2.0`.
+Version metadata: `3.1.0`. The Beta 2 build is distinct from the other beta.
+See `BETAS_ATUAIS.md` for the current naming and `CHANGELOG.md` for the changes and known limitations.
 
 - Standard, Library, Save Game and CC Links are consolidated in the current application.
 - Library reads supported SavedSims/Library content with thumbnails, structured Sim/Lot metadata, localized Store names, search and CC analysis.
