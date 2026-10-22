@@ -39,7 +39,7 @@ test("Packer v3.1.0 metadata and top-level app title are consistent", () => {
 
 test("Both betas are separately identified for builds and manual releases", () => {
   const beta = currentBeta();
-  assert.match(portable, new RegExp("v3\\\\.1\\\\.0-Beta" + beta));
+  assert.ok(portable.includes("v3.1.0-Beta" + beta));
   assert.equal((portable.match(/artifact_name: S3CC-Packer-v3\.1\.0-Beta[12]-/g) || []).length, 8);
   assert.ok(publish.includes("tagName: app-v__VERSION__-beta" + beta));
   assert.ok(publish.includes("Beta " + beta));
