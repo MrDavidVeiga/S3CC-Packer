@@ -2951,19 +2951,33 @@ fn textual_key_refs_from_text(
     text: &str,
     allowed: &[u32],
 ) -> Vec<ResourceKeyParts> {
-    let re = Regex::new(r"(?i)key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})").unwrap();
+    // Both the TS3 KEY:TYPE:GROUP:INSTANCE notation and the human-facing
+    // 0xTYPE-0xGROUP-0xINSTANCE notation appear in real mod manifests.
+    // Only include references that actually exist in the source DBPF.
+    let re = Regex::new(
+        r"(?i)(?:key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})|0x([0-9a-f]{8})-0x([0-9a-f]{8})-0x([0-9a-f]{16}))",
+    ).unwrap();
     let mut found = HashSet::new();
 
     for captures in re.captures_iter(text) {
-        let resource_type = match u32::from_str_radix(&captures[1], 16) {
+        let Some(resource_type_hex) = captures.get(1).or_else(|| captures.get(4)) else {
+            continue;
+        };
+        let Some(resource_group_hex) = captures.get(2).or_else(|| captures.get(5)) else {
+            continue;
+        };
+        let Some(instance_hex) = captures.get(3).or_else(|| captures.get(6)) else {
+            continue;
+        };
+        let resource_type = match u32::from_str_radix(resource_type_hex.as_str(), 16) {
             Ok(value) if allowed.contains(&value) => value,
             _ => continue,
         };
-        let resource_group = match u32::from_str_radix(&captures[2], 16) {
+        let resource_group = match u32::from_str_radix(resource_group_hex.as_str(), 16) {
             Ok(value) => value,
             Err(_) => continue,
         };
-        let instance = match u64::from_str_radix(&captures[3], 16) {
+        let instance = match u64::from_str_radix(instance_hex.as_str(), 16) {
             Ok(value) => value,
             Err(_) => continue,
         };
@@ -6905,6 +6919,25 @@ fn apply_usage_contexts_to_found_items(
             expanded.push(unresolved);
             continue;
         }
+        // One physical .package must not be copied repeatedly merely because
+        // multiple Sims/lots share it. Clones with distinct dependency sets
+        // still need separate context-specific outputs.
+        if contexts.len() > 1 && (item.output_mode != "clone" || item.preserve_selected_keys) {
+            let mut labels: Vec<String> = contexts.iter()
+                .map(|(context, _)| usage_context_label(context))
+                .collect();
+            labels.sort();
+            labels.dedup();
+            let combined_label = labels.join(" · ");
+            let mut shared = item.clone();
+            shared.id = format!("{}|usage|shared", item.id);
+            let unresolved = usage_relative_dir(&UsageContext::Unresolved, &item.output_rel_dir);
+            shared.output_rel_dir = unresolved.replacen("Packages/Unresolved", "Packages/Shared CC", 1);
+            shared.details = format!("{} | Usage: {}", item.details, combined_label);
+            shared.usage_label = Some(combined_label);
+            expanded.push(shared);
+            continue;
+        }
         for (context, context_keys) in contexts {
             let mut scoped = item.clone();
             let usage_label = usage_context_label(&context);
@@ -8008,6 +8041,7 @@ mod tests {
             .filter_map(|item| item.usage_label.clone())
             .collect::<HashSet<_>>();
         assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
         assert_eq!(labels.len(), 1);
 
         let usage_label = scoped[0].usage_label.as_deref().unwrap_or_default();
@@ -8188,7 +8222,7 @@ mod tests {
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].selected_keys.len(), 2);
         assert!(scoped[0].selected_keys.contains(&dependency));
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Test Sim");
         assert_eq!(scoped[0].usage_label.as_deref(), Some("Sim: Test Sim"));
     }
 
@@ -8239,7 +8273,7 @@ mod tests {
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
 
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Sim: Sim [AAA1]"));
         assert!(label.contains("Sim: Sim [BBB2]"));
@@ -8276,7 +8310,7 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Sunset Valley CCs");
         assert!(scoped[0]
             .usage_label
             .as_deref()
@@ -8410,7 +8444,7 @@ mod tests {
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
 
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Household Veiga/Joshua Bachelor");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Household: Veiga"));
         assert!(label.contains("Sim: Joshua Bachelor"));
@@ -8450,7 +8484,7 @@ mod tests {
 
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Sim: Joshua Bachelor"));
         assert!(label.contains("Sim: Michael Bachelor"));
@@ -8512,7 +8546,7 @@ mod tests {
         );
         let sim_scoped = apply_usage_contexts_to_found_items(vec![sim_item], &usage);
         assert_eq!(sim_scoped.len(), 1);
-        assert_eq!(sim_scoped[0].output_rel_dir, "Packages");
+        assert_eq!(sim_scoped[0].output_rel_dir, "Packages/Household Veiga/Joshua Bachelor");
         let sim_usage = sim_scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(sim_usage.contains("Household: Veiga"));
         assert!(sim_usage.contains("Sim: Joshua Bachelor"));
@@ -8525,7 +8559,7 @@ mod tests {
         );
         let object_scoped = apply_usage_contexts_to_found_items(vec![object_item], &usage);
         assert_eq!(object_scoped.len(), 1);
-        assert_eq!(object_scoped[0].output_rel_dir, "Packages");
+        assert_eq!(object_scoped[0].output_rel_dir, "Packages/Household Veiga/Household Objects");
         assert!(object_scoped[0]
             .usage_label
             .as_deref()
@@ -8569,7 +8603,7 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Household Goth/Household Objects");
         assert!(scoped[0]
             .usage_label
             .as_deref()
