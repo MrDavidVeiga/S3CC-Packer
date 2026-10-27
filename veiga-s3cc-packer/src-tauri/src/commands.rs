@@ -10361,7 +10361,7 @@ mod tests {
     }
 
 #[test]
-    fn save_usage_keeps_two_sims_separate_and_duplicates_shared_cc_by_context() {
+    fn save_usage_consolidates_two_sims_without_copying_shared_cc_twice() {
         let temp = temporary_test_dir("save_usage_two_sims");
         let save = temp.join("Sunset Valley.sims3");
         create_dir_all(&save).unwrap();
@@ -10409,9 +10409,11 @@ mod tests {
             .iter()
             .map(|item| item.output_rel_dir.clone())
             .collect::<HashSet<_>>();
-        assert_eq!(scoped.len(), 2);
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [AAA1]")));
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [BBB2]")));
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(dirs, HashSet::from(["Packages/Shared CC".to_string()]));
+        let label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(label.contains("Sim: Sim [AAA1]"));
+        assert!(label.contains("Sim: Sim [BBB2]"));
         std::fs::remove_dir_all(temp).unwrap();
     }
 
