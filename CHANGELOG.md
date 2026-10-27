@@ -8,7 +8,7 @@
 - A distribuição portátil continua abrangendo oito targets (Windows x64/x86/ARM64; Linux x64/x86/ARM64; macOS Intel/ARM64). Publicação depende de CI e QA; **não houve release publicada durante esta promoção**.
 - Preservadas as correções e recursos da linha completa, incluindo leitura de dependências, organização por uso, localização, previews, manifestos e exportações. A política de branches foi atualizada em `BETAS_ATUAIS.md`.
 
-## Renumeração oficial do Packer (2026-10-22)
+## Histórico da numeração anterior (2026-10-22; substituído em 2026-10-27)
 
 - Esta branch agora é **v3.1.0 | Beta 2** (versão interna `3.1.0`), mantendo integralmente as funcionalidades anteriores e distinguindo cada beta no título da janela.
 - Branch ativa: `beta/v3.1.0-beta2`. Origem histórica preservada: `release/v3.2.0`.
