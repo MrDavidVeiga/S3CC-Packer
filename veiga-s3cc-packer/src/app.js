@@ -934,6 +934,14 @@ function render() {
   el.modeStandardBtn.textContent = t("modeStandard");
   el.modeLibraryBtn.textContent = t("modeLibrary");
   el.modeSaveBtn.textContent = t("modeSave");
+  // Beta 1 exposes only the Standard workspace. Keep the elements for
+  // compatibility with the shared event handlers, but never show or tab to them.
+  el.modeLibraryBtn.hidden = !RELEASE_FEATURES.library;
+  el.modeSaveBtn.hidden = !RELEASE_FEATURES.saveGame;
+  el.modeLibraryBtn.setAttribute("aria-hidden", String(!RELEASE_FEATURES.library));
+  el.modeSaveBtn.setAttribute("aria-hidden", String(!RELEASE_FEATURES.saveGame));
+  el.modeLibraryBtn.tabIndex = RELEASE_FEATURES.library ? 0 : -1;
+  el.modeSaveBtn.tabIndex = RELEASE_FEATURES.saveGame ? 0 : -1;
   el.modeStandardBtn.classList.toggle("active", state.mainTab === "standard");
   el.modeLibraryBtn.classList.toggle("active", state.mainTab === "library");
   el.modeSaveBtn.classList.toggle("active", state.mainTab === "save");
