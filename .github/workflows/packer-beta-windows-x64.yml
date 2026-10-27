@@ -17,10 +17,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout exact beta commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -79,7 +79,7 @@ jobs:
           "artifact_name=$artifactName" >> $env:GITHUB_OUTPUT
 
       - name: Upload beta Windows x64 build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: export/
