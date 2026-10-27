@@ -285,3 +285,19 @@ body :is(input[type="search"], input[type="text"], .text-input, select):focus {
     forced-color-adjust: auto;
   }
 }
+
+/* Beta 1 Standard-only shell: preserve both outer container corners.
+   The generic NavigationView rule deliberately joins the sidebar at 0px;
+   Beta 1 instead renders two independent outlined panels. */
+body.beta1-standard-only .topbar-mode-switcher {
+  grid-template-columns: minmax(0, 1fr);
+  width: clamp(152px, 20vw, 220px);
+  flex: 0 1 220px;
+}
+body.beta1-standard-only :is(#mode-library-btn, #mode-save-btn) {
+  display: none !important;
+}
+body.beta1-standard-only .layout > :is(.left-panel.card, .right-panel.card) {
+  border-radius: var(--veiga-winui-overlay-radius) !important;
+  overflow: hidden;
+}
