@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.1.0 Beta 1] — 2026-10-27
+
+### Interface Standard
+- Library e Save Game foram ocultados da navegação da Beta 1: somente **Standard** permanece visível e acessível.
+- O outer wrap dos painéis Standard recebeu bordas externas coerentes, com cantos de 8 px e recorte do conteúdo interno, conforme a geometria Fluent/WinUI 3.
+- Botões indisponíveis saíram também da ordem de tabulação e da árvore de acessibilidade.
+
+### Correções e estabilidade
+- Corrigida a leitura de referências TGI textuais (KEY:TYPE:GROUP:INSTANCE e 0xTYPE-0xGROUP-0xINSTANCE) para preservar dependências de FACE/BGEO/FBLN e cadeias OBJK/VPXY/MODL/MLOD/GEOM/TXTC durante a extração de packages mesclados.
+- Corrigido o agrupamento de conteúdos compartilhados por vários Sims para evitar cópias físicas desnecessárias, preservando os rótulos dos usuários e subpastas por contexto.
+- Corrigida a tradução de “criador desconhecido” no relatório HTML de CC Links (recurso não exposto pela interface Beta 1).
+- Reconciliados os testes Rust de dependências e organização por uso; a suíte voltou a ser obrigatória no workflow de compilação.
+- Atualizados os Actions de checkout, Node.js e upload de artefatos para versões compatíveis com o runtime Node.js 24.
+
+### Recursos da Beta 1
+- Verificação e pesquisa de CC, filtros por categoria, seleção individual/coletiva, prévia, extração e exportação em .package/ZIP no modo Standard.
+- Melhorias na interpretação de CASP, FACE/sliders, SkinTone/TONE, objetos, Patterns e recursos em arquivos mesclados, com nomes de recursos e Veiga Merge Manifest quando disponíveis.
+- Os módulos Library, Save Game e CC Links avançado são reservados à Beta 2; não foram adicionados à Beta 1.
+
+### Distribuição portátil — oito targets
+- Windows x64, x86 e ARM64; Linux x64, x86 e ARM64; macOS Intel (x86_64) e Apple Silicon (ARM64).
+- Cada artefato é específico da arquitetura, com checksum SHA-256.
+- Publicação marcada como **pré-lançamento**; os builds cruzados devem ser validados em hardware real antes de serem considerados compatibilidade plenamente comprovada.
+
 ## Renumeração oficial do Packer (2026-10-22)
 
 - Esta branch agora é **v3.1.0 | Beta 1** (versão interna `3.1.0`), mantendo integralmente as funcionalidades anteriores e distinguindo cada beta no título da janela.
