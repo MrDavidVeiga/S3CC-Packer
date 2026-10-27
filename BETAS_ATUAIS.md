@@ -1,30 +1,38 @@
-# Veiga's S3CC Packer — convenção de betas v3.1.0
+# Veiga's S3CC Packer — Beta 1 oficial (implementação completa)
 
-**Decisão de nomenclatura:** 22 de outubro de 2026.
+**Atualizado em 27 de outubro de 2026.**
 
-As duas linhas de desenvolvimento do Packer passam a usar a mesma versão-base **v3.1.0**, diferenciadas por **Beta 1** e **Beta 2**. Elas são **implementações separadas** e não foram mescladas nesta alteração.
+## Decisão de versionamento
 
-| Nome exibido no aplicativo | Branch de trabalho | Branch histórica preservada |
-| --- | --- | --- |
-| `Veiga's S3CC Packer v3.1.0 | Beta 1` | `beta/v3.1.0-beta1` | `release/v3.2.0-beta.1` |
-| `Veiga's S3CC Packer v3.1.0 | Beta 2` | `beta/v3.1.0-beta2` | `release/v3.2.0` |
+A antiga **v3.1.0 Beta 2** torna-se a **v3.1.0 Beta 1 oficial** por reunir o conjunto completo de recursos. A implementação Standard-only que anteriormente tinha o nome Beta 1 fica arquivada como histórico e não deve ser usada para a distribuição atual.
 
-## Funcionalidades distintas
+| Referência | Situação |
+| --- | --- |
+| `beta/v3.1.0-beta1` | Beta 1 oficial, baseada na implementação completa da antiga Beta 2 |
+| `beta/v3.1.0-beta2` | Cópia histórica intacta da implementação completa, antes da promoção |
+| `archive/v3.1.0-beta1-standard-20261027` | Cópia histórica da antiga Beta 1 Standard |
+| `release/v3.2.0` | Histórico de origem da implementação completa |
+| `release/v3.2.0-beta.1` | Histórico da implementação Standard |
 
-- **Beta 1:** núcleo do modo Standard do Packer — verificação, filtros, busca, seleção, extração de conteúdos CC e exportação; melhorias em CASP, FACE, objetos, SkinTone, Pattern e conteúdos mesclados.
-- **Beta 2:** mantém o núcleo e acrescenta a interface unificada **Standard, Library, Save Game e CC Links**, leitura de Sims/lotes/saves, fontes auxiliares de CC, thumbnails, relatórios, catálogos de criadores e formatos adicionais de exportação.
+## Recursos incluídos na Beta 1 oficial
 
-## Versionamento e builds
+- **Standard:** verificação, filtros, busca, seleção, previews, extração/ZIP e leitura de CASP, FACE, objetos, SkinTone/TONE, Patterns e packages mesclados.
+- **Library:** Sims, famílias, lotes, miniaturas, metadados e análise de CC.
+- **Save Game:** leitura de saves, Sims e lotes, fontes de CC e identificação de recursos utilizados.
+- **CC Links:** associação de catálogos, formatos de exportação Standard/Compact e relatórios de links faltantes.
+- Interface Fluent/WinUI 3 adaptada ao Tauri/WebView; não é uma aplicação WinUI nativa.
 
-- `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `Cargo.lock` e `src-tauri/tauri.conf.json` apontam para **3.1.0** em ambas as branches.
-- O texto da janela diferencia **Beta 1 / Beta 2**. Os nomes dos oito artefatos portáteis incluem o sufixo `-v3.1.0-Beta1` ou `-v3.1.0-Beta2`.
-- A publicação manual usa tags separadas: `app-v3.1.0-beta1` e `app-v3.1.0-beta2` para impedir colisões entre betas que compartilham a versão interna.
-- **A versão interna e o identificador de instalação são compartilhados.** Testar instalações/bundles lado a lado exige cuidado, pois uma versão pode substituir a outra.
-- **Não criar uma release pública automaticamente** por apenas alterar a versão; a publicação é manual.
-- As branches antigas `release/v3.2.0-beta.1` e `release/v3.2.0` permanecem como histórico e não foram apagadas.
-- As branches `release/v3.3.0` a `release/v3.7.0` **não foram renumeradas nem integradas** nesta mudança.
-- Cada branch mantém seu próprio `CHANGELOG.md` e a camada de paridade `WINUI3_PARITY.md`.
+**Library e Save Game devem permanecer visíveis**, ao contrário da antiga Beta 1 Standard. Não importar o gate `RELEASE_FEATURES` da implementação Standard arquivada.
 
-## Política de continuidade
+## Build e publicação
 
-Trabalhar em `beta/v3.1.0-beta1` e `beta/v3.1.0-beta2` conforme o alvo desejado. Manter os recursos distintos até uma decisão explícita de integração, validando builds, regressões e o funcionamento com arquivos reais. Não utilizar a antiga numeração v3.2.0 como identificação da beta nova.
+- Versão interna: `3.1.0`. Nome da janela: `Veiga's S3CC Packer v3.1.0 | Beta 1`.
+- Tag pretendida: `app-v3.1.0-beta1`; não reutilizar a tag anterior Beta 2.
+- O workflow portátil mantém oito targets: Windows x64/x86/ARM64; Linux x64/x86/ARM64; macOS Intel/Apple Silicon.
+- **Não publicar automaticamente por renomeação.** Exigir CI completa, artefatos gerados e checagem de integridade. O target Linux x86 falhou na matriz da antiga Beta 1 Standard e ainda precisa de validação própria nesta implementação.
+- Os binários de ambas as versões compartilham o identificador do aplicativo: instalações lado a lado podem substituir uma à outra.
+- A inspeção visual real no Windows e os testes com packages/saves reais são pendências de QA antes de declarar a versão completamente validada.
+
+## Continuidade
+
+A implementação completa é a linha principal da **Beta 1 oficial**. Futuras Betas devem ser numeradas a partir dela, preservando os branches históricos e rastreando as diferenças de recursos e correções no `CHANGELOG.md`.
