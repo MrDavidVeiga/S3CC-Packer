@@ -17,10 +17,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout exact beta commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -44,7 +44,6 @@ jobs:
 
       - name: Run Rust tests
         id: rust_tests
-        continue-on-error: true
         run: cargo test --workspace
 
       - name: Build portable Windows x64 executable
@@ -62,7 +61,6 @@ jobs:
             default { throw "Unexpected branch: $env:GITHUB_REF_NAME" }
           }
           $artifactName = "S3CC-Packer-v3.1.0-$beta-Windows-x64"
-          if ("${{ steps.rust_tests.outcome }}" -ne "success") { $artifactName += "-QA-UNVERIFIED" }
           $exe = Get-ChildItem -Path target -Filter "Veiga's S3CC Packer.exe" -Recurse -File |
             Where-Object { $_.FullName -match '\\release\\' -and $_.FullName -notmatch '\\bundle\\' } |
             Select-Object -First 1
@@ -78,23 +76,17 @@ jobs:
             "Frontend tests: passed"
             "Rust tests: ${{ steps.rust_tests.outcome }}"
             "Tauri build: completed"
-            "QA ONLY if Rust tests failed; not approved for official release."
+            "Automated tests passed; manual Windows functional QA remains required."
           ) | Set-Content -LiteralPath export/BUILD_INFO.txt -Encoding UTF8
           $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
           "$hash  $artifactName.exe" | Set-Content -LiteralPath export/SHA256SUMS.txt -Encoding ascii
           "artifact_name=$artifactName" >> $env:GITHUB_OUTPUT
 
       - name: Upload beta Windows x64 build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: export/
           if-no-files-found: error
           retention-days: 30
 
-      - name: Gate official release on passing Rust tests
-        if: steps.rust_tests.outcome != 'success'
-        shell: pwsh
-        run: |
-          Write-Error "Rust regressions detected. The uploaded binary is QA-only; release is blocked until all Rust tests pass."
-          exit 1
