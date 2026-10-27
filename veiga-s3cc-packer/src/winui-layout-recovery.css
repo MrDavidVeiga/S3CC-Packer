@@ -1,0 +1,380 @@
+/* Corrective Packer layout: Library and Save Game share the Manager's
+ * NavigationView sidebar/main-pane geometry without replacing app logic. */
+body.release-v1 #library-page,
+body.release-v1 #save-page {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+  width:100%; height:100%; min-height:0; min-width:0; gap:0; overflow:hidden;
+}
+body.release-v1 #library-page.hidden,
+body.release-v1 #save-page.hidden { display:none !important; }
+body.release-v1 .library-sidebar,body.release-v1 .save-sidebar {
+  display:flex; flex-direction:column; gap:14px;
+  min-width:0; min-height:0; padding:20px 12px 14px;
+  overflow-x:hidden; overflow-y:auto; background:transparent;
+  border:0; border-radius:0; box-shadow:none;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) .library-toolbar {
+  display:flex; flex-direction:column; align-items:stretch;
+  justify-content:flex-start; min-width:0; flex:0 0 auto; gap:14px;
+}
+body.release-v1 .library-sidebar .library-subtabs {
+  display:flex; flex-direction:column; gap:4px; grid-template-columns:none;
+  width:100%; min-width:0;
+}
+body.release-v1 .library-sidebar .library-tab {
+  width:100%; min-width:0; min-height:36px;
+  padding:7px 12px; text-align:left; justify-content:flex-start;
+  border-radius:var(--fluent-radius-control,4px);
+  white-space:normal; overflow-wrap:anywhere; font-weight:400;
+}
+body.release-v1 .library-sidebar .library-tab.active {
+  background:var(--fluent-control-hover);
+  color:var(--fluent-text-primary);
+  border-color:var(--winui-control-stroke);
+  box-shadow:inset 3px 0 0 var(--accent);
+  font-weight:600;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) .library-tools {
+  display:flex; flex-direction:column; align-items:stretch;
+  gap:10px; width:100%; min-width:0;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) :is(.library-search,#save-search,#library-search,.fluent-search-box) {
+  width:100%; min-width:0; max-width:100%;
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) :is(#library-refresh-btn,#save-refresh-btn) {
+  width:100%; min-height:36px;
+}
+body.release-v1 .save-sidebar .save-toolbar-title {
+  margin:0; font:600 15px/22px "Segoe UI Variable Text","Segoe UI",sans-serif;
+  color:var(--winui-text-primary);
+}
+body.release-v1 :is(.library-sidebar,.save-sidebar) .winui-social-footer {
+  margin-top:auto; position:relative; flex-shrink:0;
+}
+body.release-v1 .library-main-panel,body.release-v1 .save-main-panel {
+  display:flex; flex-direction:column;
+  min-width:0; min-height:0; height:100%; padding:clamp(18px,1.5vw,26px);
+  background:var(--winui-layer-fill);
+  border:1px solid var(--winui-control-stroke);
+  border-right:0; border-bottom:0;
+  border-radius:var(--winui-overlay-radius,8px) 0 0 0;
+  overflow:hidden;
+}
+body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(230px,min(32%,310px));
+  width:100%; height:100%; min-height:0; min-width:0; flex:1 1 auto; gap:14px;
+}
+body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content:has(> .library-preview.hidden) {
+  grid-template-columns:minmax(0,1fr);
+}
+body.release-v1 :is(.library-main-panel,.save-main-panel) .library-grid {
+  width:100%; min-width:0; min-height:0; height:100%;
+  align-content:start;
+}
+body.release-v1 .library-grid > .library-empty {
+  display:grid; place-items:center; grid-column:1/-1;
+  min-height:min(40vh,260px); padding:28px; text-align:center;
+  color:var(--winui-text-secondary);
+  font:400 14px/22px "Segoe UI Variable Text","Segoe UI",sans-serif;
+}
+body.release-v1 .library-grid[aria-busy="true"] > .library-empty::before {
+  content:""; display:block; width:24px; height:24px; margin:0 auto 16px;
+  border:3px solid var(--winui-control-stroke-strong);
+  border-top-color:var(--accent); border-radius:50%;
+  animation:packer-winui-working 900ms linear infinite;
+}
+@keyframes packer-winui-working {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce) {
+  body.release-v1 .library-grid[aria-busy="true"] > .library-empty::before {
+    animation:none; border-style:dotted;
+  }
+}
+@media(max-width:840px) {
+  body.release-v1 #library-page,body.release-v1 #save-page {
+    grid-template-columns:clamp(190px,26vw,240px) minmax(0,1fr);
+  }
+  body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content {
+    grid-template-columns:minmax(0,1fr) minmax(180px,36%); gap:9px;
+  }
+}
+@media(max-width:600px) {
+  body.release-v1 :is(.library-main-panel,.save-main-panel) .library-content {
+    grid-template-columns:minmax(0,1fr);
+  }
+  body.release-v1 :is(.library-main-panel,.save-main-panel) .library-preview:not(.hidden) {
+    position:absolute; inset:auto 12px 12px auto; width:min(300px,55vw);
+    max-height:70%; z-index:3; box-shadow:0 8px 26px var(--winui-shadow);
+  }
+}
+
+/* Standard only: make the File and Mods Folder picker buttons equally narrow.
+ * Their parent surfaces differ in padding, so size both relative to sidebar.
+ * Preserve text, native pickers, actions and Fluent theme/hover states. */
+body.release-v1 #packer-page :is(#pick-file-btn, #pick-mods-btn) {
+  display: block;
+  box-sizing: border-box;
+  width: min(180px, calc(var(--sidebar-width) - 48px));
+  max-width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  margin-inline: auto;
+  padding: 6px 10px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Manager parity: social footer actions retain the Manager's lift animation,
+ * theme-derived accent hover/focus and Fluent pressed surface. Keep all 5
+ * existing links/icons and their full-width footer distribution unchanged. */
+:root { --theme-icon-hover: var(--accent-light-1, var(--accent)); }
+html[data-resolved-mode="light"] { --theme-icon-hover: var(--accent-dark-2, var(--accent)); }
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a {
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--winui-control-radius, 4px);
+  color: var(--winui-text-secondary);
+  background: transparent;
+  transform: translateY(0);
+  transition: background-color .18s ease, border-color .18s ease,
+              color .18s ease, transform .18s ease;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:hover,
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:focus-visible {
+  color: var(--theme-icon-hover);
+  background: var(--accent-low);
+  border-color: var(--accent-outline);
+  transform: translateY(-2px);
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:active {
+  background: var(--winui-control-fill-pressed);
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a {
+    transition: none;
+  }
+  html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:hover,
+  html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:focus-visible,
+  html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:active {
+    transform: none;
+  }
+}
+@media (forced-colors: active) {
+  html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:hover,
+  html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:focus-visible {
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
+}
+
+/* Keep theme and language flyouts above the application's content surfaces,
+ * including the Library/Save panes backed by WebView2 layers. */
+body.release-v1 .topbar.winui-navview {
+  position: relative;
+  z-index: 210;
+  overflow: visible;
+  isolation: isolate;
+}
+body.release-v1 .topbar .theme-control { position: relative; z-index: 2; }
+body.release-v1 .topbar .theme-button {
+  width: auto;
+  min-width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 9px;
+}
+body.release-v1 .topbar #theme-button-label {
+  color: var(--winui-text-primary);
+  font: 600 12px/18px "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  white-space: nowrap;
+}
+body.release-v1 .topbar .theme-flyout {
+  z-index: 300;
+  overflow: auto;
+  max-height: min(390px, calc(100dvh - 105px));
+  overscroll-behavior: contain;
+}
+body.release-v1 .topbar .theme-option[aria-checked="true"] {
+  background: var(--accent-low);
+}
+@media (max-width: 620px) {
+  body.release-v1 .topbar #theme-button-label { display: none; }
+  body.release-v1 .topbar .theme-button { width: 32px; padding: 0; }
+}
+
+/* Audit 1: source photographs from Chromium showed white-on-white text in
+ * Veiga Light/WinUI Light and white-on-pink navigation in Mean Girls.
+ * Explicitly use theme tokens at the final cascade level; leave hover,
+ * accent buttons and dark/light theme palettes under their own tokens. */
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .mode-btn,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .mode-btn.active,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-toggle-btn,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-current-code,
+html[data-theme-choice] body.release-v1 .topbar.winui-navview #lang-label {
+  color: var(--winui-text-primary) !important;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:not(:hover):not(:focus-visible) {
+  color: var(--winui-text-primary) !important;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a svg,
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a svg use {
+  fill: currentColor !important;
+}
+
+/* Audit 3: the request is for the Standard File/Folder selection POPUP.
+ * Do not change the sizes or actions of other confirmation dialogs. */
+body.release-v1 #app-modal[data-modal-variant="file-folder-choice"] .modal-actions {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+body.release-v1 #app-modal[data-modal-variant="file-folder-choice"] .modal-actions > :is(.primary-btn,.secondary-btn) {
+  box-sizing: border-box;
+  flex: 0 1 180px;
+  width: min(180px, calc((100% - 12px)/2));
+  max-width: 180px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  text-align: center;
+  justify-content: center;
+}
+
+/* Button parity audit: Standard results, auxiliary results, Library and Save.
+ * Shared action surfaces use one size rhythm; preserve existing Tauri handlers.
+ * When the preview column is narrow, selection controls get their own row
+ * rather than wrapping each Portuguese/Spanish label into 62px-tall buttons. */
+html[data-theme-choice] body.release-v1 #results-state .results-selection-controls > .secondary-btn,
+html[data-theme-choice] body.release-v1 #results-state > .footer-actions > :is(.primary-btn,.danger-btn),
+html[data-theme-choice] body.release-v1 .aux-footer-actions > .primary-btn,
+html[data-theme-choice] body.release-v1 .cc-links-export-actions > .secondary-btn,
+html[data-theme-choice] body.release-v1 :is(#library-refresh-btn,#save-refresh-btn,#library-analyze-btn,#save-analyze-btn) {
+  box-sizing:border-box;
+  min-height:36px;
+  height:36px;
+  padding:6px 10px;
+  font:600 var(--fluent-control-font-size,14px)/20px var(--fluent-body-font,"Segoe UI",sans-serif);
+  text-align:center;
+}
+body.release-v1 #results-state .results-selection-controls {
+  align-items:stretch;
+}
+body.release-v1 #results-state .results-selection-controls > .secondary-btn {
+  min-width:0;
+  white-space:nowrap;
+}
+body.release-v1 #results-state > .footer-actions,
+body.release-v1 .aux-footer-actions {
+  align-items:stretch;
+  gap:8px;
+}
+body.release-v1 .aux-footer-actions {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+body.release-v1 #results-state > .footer-actions > button,
+body.release-v1 .aux-footer-actions > button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-width:0;
+  width:100%;
+  white-space:nowrap;
+}
+/* The same PNG glyphs as the original action buttons, recolored by CSS.
+ * A mask responds to real :hover/:active/:disabled color changes. */
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) > .btn-icon {
+  display:inline-block;
+  box-sizing:border-box;
+  flex:0 0 18px;
+  width:18px;
+  height:18px;
+  background-color:currentColor;
+  -webkit-mask:var(--button-icon) center/contain no-repeat;
+  mask:var(--button-icon) center/contain no-repeat;
+  pointer-events:none;
+}
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn,.mini-btn) > i {
+  color:inherit;
+}
+@media (max-width:1260px) {
+  body.release-v1 #results-state > .results-actions {
+    grid-template-columns:minmax(0,1fr);
+    gap:8px;
+  }
+  body.release-v1 #results-state .results-selection-controls {
+    width:min(100%,360px);
+    justify-self:end;
+  }
+}
+@media (max-width:860px) {
+  body.release-v1 #results-state > .footer-actions {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media (max-width:540px) {
+  body.release-v1 .aux-footer-actions {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+/* Manager chrome parity — override the legacy global .card surfaces.
+ * html[data-theme-choice] :is(.card,...) has greater specificity than the
+ * earlier .release-v1 .left-panel reset, otherwise sidebars appear opaque. */
+html[data-theme-choice] body.release-v1 :is(
+  #packer-page > .left-panel,
+  #library-page > .library-sidebar,
+  #save-page > .save-sidebar
+) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: var(--winui-text-primary);
+}
+html[data-theme-choice] body.release-v1 :is(
+  #packer-page > .right-panel,
+  #library-page > .library-main-panel,
+  #save-page > .save-main-panel
+) {
+  background: var(--winui-layer-fill);
+  color: var(--winui-text-primary);
+  border-color: var(--winui-control-stroke);
+  border-radius: var(--winui-overlay-radius) 0 0 0;
+}
+/* The Manager's outer Mica radial surface is the canonical normal-theme
+ * backdrop; themed promotional skins intentionally retain their own bases. */
+html[data-theme-choice]:not([data-theme-choice="mean-girls"]):not([data-theme-choice="ea-app"])
+body.release-v1 .app-shell {
+  background: radial-gradient(900px 520px at 10% -8%, var(--accent-low), transparent 64%),
+              var(--winui-mica-base);
+}
+
+/* Manager responsive sidebar parity across Standard, Library and Save.
+ * Keep one canonical sidebar width for all tabs and restored window sizes. */
+@media (max-width:900px) and (min-width:701px) {
+  body.release-v1 .app-shell { --sidebar-width:clamp(220px,19vw,276px); }
+}
+@media (max-width:700px) {
+  body.release-v1 .app-shell { --sidebar-width:max(180px,30vw); }
+}
+@media (max-width:840px) {
+  body.release-v1 :is(#library-page,#save-page) {
+    grid-template-columns:var(--sidebar-width) minmax(0,1fr);
+  }
+}

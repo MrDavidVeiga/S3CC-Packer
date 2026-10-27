@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import vm from "node:vm";
+
+const app=readFileSync(new URL("./app.js",import.meta.url),"utf8");
+const page=readFileSync(new URL("../index.html",import.meta.url),"utf8");
+const theme=readFileSync(new URL("./winui-theme.js",import.meta.url),"utf8");
+const begin=app.indexOf("const I18N = {");
+const end=app.indexOf("const FILTER_LABELS = {",begin);
+assert.ok(begin>=0&&end>begin,"Packer locale dictionary not found");
+const literal=app.slice(begin,end).replace(/^const I18N = /,"").trim().replace(/;\s*$/,"");
+const words=vm.runInNewContext("("+literal+")");
+
+test("PT, EN, ES provide exactly the same translation keys",()=>{
+  const english=Object.keys(words.en).sort();
+  for(const lang of ["pt","es"]){
+    assert.deepEqual(Object.keys(words[lang]).sort(),english,lang);
+  }
+  for(const lang of ["en","pt","es"]){
+    for(const [key,value] of Object.entries(words[lang])){
+      if(key==="languageName")continue;
+      assert.equal(typeof value,"string",lang+":"+key);
+      assert.ok(value.trim().length>0,lang+":"+key+" is empty");
+    }
+  }
+});
+
+test("Common captions, Packer terms and selected-count grammar are localized",()=>{
+  assert.equal(words.en.clear,"Clear List");
+  assert.equal(words.pt.clear,"Limpar Lista");
+  assert.equal(words.es.clear,"Limpiar lista");
+  assert.equal(words.pt.preview,"Pré-visualização");
+  assert.equal(words.pt.ccLinksPreview,"Pré-visualização");
+  assert.ok(!/\b(?:thumb|collab|Missing CC Links)\b/i.test(words.pt.previewEmpty+" "+words.pt.ccLinksMarkCollab+" "+words.pt.ccLinksMissingGenerated));
+  assert.ok(!/\b(?:thumb|collab|Missing CC Links)\b/i.test(words.es.previewEmpty+" "+words.es.ccLinksMarkCollab+" "+words.es.ccLinksMissingGenerated));
+  assert.match(app,/state\.selectedItems\.length === 1 \? "selectedOne" : "selected"/);
+  for(const lang of ["en","pt","es"])assert.ok(words[lang].selectedOne);
+});
+
+test("Custom WinUI titlebar matches Manager's 16px app-icon treatment",()=>{
+  assert.match(page,/<img class="winui-app-icon" src="\.\/src-tauri\/icons\/icon\.png"/);
+  assert.ok(existsSync(new URL("../src-tauri/icons/icon.png",import.meta.url)));
+  assert.match(theme,/const captionLabels = \{/);
+  for(const lang of ["en","pt","es"])assert.match(theme,new RegExp("^  "+lang+": \\{minimize:","m"));
+  assert.match(theme,/document\.documentElement\.lang=lang/);
+});

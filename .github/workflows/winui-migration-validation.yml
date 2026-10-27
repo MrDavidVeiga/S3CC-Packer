@@ -1,0 +1,78 @@
+name: WinUI Manager migration validation
+on:
+  push:
+    branches:
+      - feature/winui3-manager-migration
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'veiga-s3cc-packer/**'
+      - '.github/workflows/winui-migration-validation.yml'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  frontend:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: veiga-s3cc-packer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: 'veiga-s3cc-packer/package-lock.json'
+      - name: Install
+        run: npm ci
+      - name: Check migrated JS modules
+        run: |
+          node --check src/winui-theme.js
+          node --check src/winui-keyboard.js
+      - name: Test frontend interaction logic
+        run: node --test
+      - name: Compile Vite frontend
+        run: npm run build
+
+  winui-visual-smoke:
+    name: WinUI browser layout and themes
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Chromium screenshot test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Check Packer pages, action bar, captions and seven themes
+        run: python veiga-s3cc-packer/tests/winui_visual_smoke.py
+      - name: Upload browser previews for visual review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Packer-WinUI3-Layout-Previews
+          path: veiga-s3cc-packer/winui-smoke-previews/
+          if-no-files-found: warn
+          retention-days: 14
+  rust-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+      - name: Validate Windows Rust commands and Cargo.lock
+        run: cargo check --locked -p veiga-s3cc-packer
+      - name: Exercise Sims 3 profile discovery and OneDrive path tests
+        run: cargo test --locked -p veiga-s3cc-packer --lib game_paths::tests -- --nocapture
+      - name: Audit stable .sim Library save metadata and DBPF readers
+        run: cargo test --locked -p veiga-s3cc-packer --lib library::tests -- --nocapture
+      - name: Audit entire stable Rust workspace before shipping WinUI changes
+        run: cargo test --locked --workspace

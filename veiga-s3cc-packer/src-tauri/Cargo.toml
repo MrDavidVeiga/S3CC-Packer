@@ -1,6 +1,6 @@
 [package]
 name = "veiga-s3cc-packer"
-version = "3.2.0"
+version = "3.1.0"
 edition = "2021"
 
 [lib]
@@ -32,3 +32,6 @@ umya-spreadsheet = "2"
 strsim = "0.11"
 sims3-core = { path = "../../sims3-core" }
 sims3-pack = { path = "../../sims3-pack" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.61.3", features = ["UI", "UI_ViewManagement"] }

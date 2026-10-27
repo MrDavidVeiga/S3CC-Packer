@@ -23,6 +23,7 @@ use sims3_core::dbpf::{DBPFEntry, DBPF};
 use sims3_core::sims3pack_resolver::resolve_input;
 use sims3_pack::dbpf::{Package as WritablePackage, ResourceEntry as WritableEntry};
 use sims3_pack::ts3pack::{read_packaged_payload, read_sims3pack};
+use sims3_pack::manifest::parse_manifest;
 use tauri::{AppHandle, Emitter, Manager};
 use walkdir::WalkDir;
 use zip::write::FileOptions;
@@ -78,6 +79,10 @@ pub struct ScanPayload {
 
 fn default_scan_resource_type() -> String {
     "all".to_string()
+}
+
+fn default_manifest_language() -> String {
+    "en".to_string()
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -266,6 +271,8 @@ pub struct VerifyPayload {
     pub dccache_enabled: bool,
     #[serde(default)]
     pub organize_by_usage: bool,
+    #[serde(default = "default_manifest_language")]
+    pub language: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -282,6 +289,8 @@ pub struct ExportPayload {
 #[serde(rename_all = "camelCase")]
 pub struct FoundPreviewPayload {
     pub item: FoundPackage,
+    #[serde(default)]
+    pub root_hint: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2684,13 +2693,15 @@ fn find_preview_base64(package: &DBPF<'_>, key: ResourceKeyParts) -> Option<Stri
     )
 }
 
-fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
-    let documents = app.path().document_dir().ok()?;
-    let path = documents
-        .join("Electronic Arts")
-        .join("The Sims 3")
+fn sims3_thumbnails_dir_for_hint(app: &AppHandle, root_hint: Option<&str>) -> Option<PathBuf> {
+    let path = crate::game_paths::resolve_root(app, root_hint)
+        .ok()?
         .join("Thumbnails");
     path.is_dir().then_some(path)
+}
+
+fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
+    sims3_thumbnails_dir_for_hint(app, None)
 }
 
 fn thumbnail_cache_file_order(resource_type: u32) -> [&'static str; 3] {
@@ -2951,19 +2962,33 @@ fn textual_key_refs_from_text(
     text: &str,
     allowed: &[u32],
 ) -> Vec<ResourceKeyParts> {
-    let re = Regex::new(r"(?i)key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})").unwrap();
+    // Both the TS3 KEY:TYPE:GROUP:INSTANCE notation and the human-facing
+    // 0xTYPE-0xGROUP-0xINSTANCE notation appear in real mod manifests.
+    // Only include references that actually exist in the source DBPF.
+    let re = Regex::new(
+        r"(?i)(?:key:([0-9a-f]{8}):([0-9a-f]{8}):([0-9a-f]{16})|0x([0-9a-f]{8})-0x([0-9a-f]{8})-0x([0-9a-f]{16}))",
+    ).unwrap();
     let mut found = HashSet::new();
 
     for captures in re.captures_iter(text) {
-        let resource_type = match u32::from_str_radix(&captures[1], 16) {
+        let Some(resource_type_hex) = captures.get(1).or_else(|| captures.get(4)) else {
+            continue;
+        };
+        let Some(resource_group_hex) = captures.get(2).or_else(|| captures.get(5)) else {
+            continue;
+        };
+        let Some(instance_hex) = captures.get(3).or_else(|| captures.get(6)) else {
+            continue;
+        };
+        let resource_type = match u32::from_str_radix(resource_type_hex.as_str(), 16) {
             Ok(value) if allowed.contains(&value) => value,
             _ => continue,
         };
-        let resource_group = match u32::from_str_radix(&captures[2], 16) {
+        let resource_group = match u32::from_str_radix(resource_group_hex.as_str(), 16) {
             Ok(value) => value,
             Err(_) => continue,
         };
-        let instance = match u64::from_str_radix(&captures[3], 16) {
+        let instance = match u64::from_str_radix(instance_hex.as_str(), 16) {
             Ok(value) => value,
             Err(_) => continue,
         };
@@ -4493,26 +4518,25 @@ fn suppress_saved_sim_merged_candidates(
         .collect()
 }
 
-fn detect_sims3_sources_inner(app: &AppHandle) -> Sims3SourcesResult {
-    let Ok(documents) = app.path().document_dir() else {
-        return Sims3SourcesResult {
-            root_folder: None,
-            downloads_folder: None,
-            dcbackup_folder: None,
-            dccache_folder: None,
-            downloads_available: false,
-            dcbackup_available: false,
-            dccache_available: false,
-            message: Some("Could not resolve the Windows Documents folder.".to_string()),
-        };
+fn detect_sims3_sources_inner(app: &AppHandle, root_hint: Option<&str>) -> Sims3SourcesResult {
+    let root = match crate::game_paths::resolve_root(app, root_hint) {
+        Ok(root) => root,
+        Err(message) => {
+            return Sims3SourcesResult {
+                root_folder: None,
+                downloads_folder: None,
+                dcbackup_folder: None,
+                dccache_folder: None,
+                downloads_available: false,
+                dcbackup_available: false,
+                dccache_available: false,
+                message: Some(message),
+            };
+        }
     };
-
-    let root = documents.join("Electronic Arts").join("The Sims 3");
     let downloads = root.join("Downloads");
     let dcbackup = root.join("DCBackup");
     let dccache = root.join("DCCache");
-    let root_exists = root.is_dir();
-
     Sims3SourcesResult {
         root_folder: Some(root.display().to_string()),
         downloads_folder: Some(downloads.display().to_string()),
@@ -4521,14 +4545,7 @@ fn detect_sims3_sources_inner(app: &AppHandle) -> Sims3SourcesResult {
         downloads_available: downloads.is_dir(),
         dcbackup_available: dcbackup.is_dir(),
         dccache_available: dccache.is_dir(),
-        message: if root_exists {
-            None
-        } else {
-            Some(format!(
-                "The Sims 3 folder was not found at {}.",
-                root.display()
-            ))
-        },
+        message: None,
     }
 }
 
@@ -6175,6 +6192,85 @@ fn preferred_package_output_file_name(
     logical_package_file_name(logical_stem)
 }
 
+fn meaningful_packaged_file_name(value: &str) -> Option<String> {
+    let stem = Path::new(value).file_stem()?.to_string_lossy().trim().to_string();
+    let compact = stem.trim_start_matches("0x").replace('-', "");
+    if stem.is_empty() || (compact.len() >= 16 && compact.chars().all(|c| c.is_ascii_hexdigit())) {
+        return None;
+    }
+    let clean = sanitize_file_name(&stem);
+    (clean != "resource").then_some(clean)
+}
+
+/// Resolve manifest names once per DBPF, not once for every CC in DCCache.
+/// Never attach an ambiguous collection title to unrelated resources.
+fn container_manifest_titles(package: &DBPF<'_>, language: &str) -> HashMap<String, String> {
+    let kind = ResourceType::XMLManifest.to_u32().unwrap();
+    let manifests = package.files.iter()
+        .filter(|entry| entry.resource_type == kind)
+        .collect::<Vec<_>>();
+    if manifests.is_empty() {
+        return HashMap::new();
+    }
+
+    let logical = build_logical_items(package);
+    let mut names = HashMap::new();
+    let title_of = |entry: &DBPFEntry<'_>| {
+        std::str::from_utf8(entry.data()).ok()
+            .and_then(|xml| parse_manifest(xml).ok())
+            .and_then(|manifest| manifest.best_name(language))
+            .map(|value| sanitize_file_name(&value))
+            .filter(|value| value != "resource")
+    };
+    if manifests.len() == 1 && logical.len() == 1 {
+        if let Some(name) = title_of(manifests[0]) {
+            names.insert(logical[0].key.clone(), name);
+        }
+        return names;
+    }
+
+    // Only trust a nonzero group when exactly one logical CC and one manifest
+    // share that group. Group 0 is commonly shared by unrelated resources.
+    let mut logical_group_counts = HashMap::<u32, usize>::new();
+    let mut manifest_group_counts = HashMap::<u32, usize>::new();
+    for item in &logical {
+        if let Ok(parts) = parse_key(first_compound_key(&item.key)) {
+            *logical_group_counts.entry(parts.resource_group).or_default() += 1;
+        }
+    }
+    for entry in &manifests {
+        *manifest_group_counts.entry(entry.resource_group).or_default() += 1;
+    }
+    for item in &logical {
+        let Ok(parts) = parse_key(first_compound_key(&item.key)) else { continue };
+        let group = parts.resource_group;
+        if group == 0 || logical_group_counts.get(&group) != Some(&1)
+            || manifest_group_counts.get(&group) != Some(&1) {
+            continue;
+        }
+        if let Some(entry) = manifests.iter().find(|entry| entry.resource_group == group) {
+            if let Some(name) = title_of(entry) {
+                names.insert(item.key.clone(), name);
+            }
+        }
+    }
+    names
+}
+
+fn apply_item_manifest_name(
+    names: &HashMap<String, String>,
+    key: &str,
+    found: &mut FoundPackage,
+) -> bool {
+    if let Some(name) = names.get(key) {
+        found.output_file_name = logical_package_file_name(name);
+        found.name = name.clone();
+        true
+    } else {
+        false
+    }
+}
+
 fn build_found_item(
     source_path: &Path,
     source_type: &str,
@@ -6391,6 +6487,7 @@ fn scan_package_container(
     find_keys: &HashSet<String>,
     results: &mut Vec<DetectedCandidate>,
     mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    language: &str,
 ) {
     let path_str = path.to_string_lossy().to_string();
     let Ok(package_bytes) = read_dbpf_bytes(&path_str) else {
@@ -6410,7 +6507,12 @@ fn scan_package_container(
         if matches.is_empty() {
             return;
         }
-        if let Some(candidate) = build_found_file_candidate(
+        let manifest_titles = if matches!(source_type, "dccache" | "dcbackup") {
+            container_manifest_titles(&package, language)
+        } else {
+            HashMap::new()
+        };
+        if let Some(mut candidate) = build_found_file_candidate(
             path,
             source_type,
             if force_clone { "clone" } else { "copy" },
@@ -6418,6 +6520,9 @@ fn scan_package_container(
             &package,
             &matches,
         ) {
+            if matches!(source_type, "dccache" | "dcbackup") && matches.len() == 1 {
+                apply_item_manifest_name(&manifest_titles, &matches[0], &mut candidate);
+            }
             if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
                 candidates.push(SavedSimCandidate {
                     found: candidate,
@@ -6442,9 +6547,14 @@ fn scan_package_container(
 
     let logical_total = build_logical_items(&package).len();
     let clone_mode = force_clone || logical_total > 1 || matches.len() > 1;
+    let manifest_titles = if matches!(source_type, "dccache" | "dcbackup") && merge_manifest.is_none() {
+        container_manifest_titles(&package, language)
+    } else {
+        HashMap::new()
+    };
 
     for item in matches {
-        let candidate = build_found_item(
+        let mut candidate = build_found_item(
             path,
             source_type,
             if clone_mode { "clone" } else { "copy" },
@@ -6453,6 +6563,9 @@ fn scan_package_container(
             &item,
             merge_manifest.as_ref(),
         );
+        if matches!(source_type, "dccache" | "dcbackup") && merge_manifest.is_none() {
+            apply_item_manifest_name(&manifest_titles, &item.key, &mut candidate);
+        }
         let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
         if let Some(candidates) = saved_sim_candidates.as_deref_mut() {
             candidates.push(SavedSimCandidate {
@@ -6470,17 +6583,32 @@ fn scan_package_container(
     }
 }
 
+/// Count actual embedded DBPF packages rather than thumbnails/PNG attachments.
+fn sims3pack_dbpf_count(path: &Path, pack: &sims3_pack::ts3pack::Sims3Pack) -> usize {
+    let Ok(mut file) = File::open(path) else { return 0 };
+    pack.packaged_files.iter().filter(|item| {
+        if item.length < 4 { return false; }
+        let Some(offset) = pack.xml_offset.checked_add(item.offset) else { return false };
+        let mut signature = [0u8; 4];
+        file.seek(SeekFrom::Start(offset)).is_ok()
+            && file.read_exact(&mut signature).is_ok()
+            && &signature == b"DBPF"
+    }).count()
+}
+
 fn scan_downloads_container(
     path: &Path,
     _aggregate_by_file: bool,
     find_keys: &HashSet<String>,
     results: &mut Vec<DetectedCandidate>,
     saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    language: &str,
 ) {
     let Ok(sims3pack) = read_sims3pack(path) else {
         return;
     };
     let mut saved_sim_candidates = saved_sim_candidates;
+    let multi_file_pack = sims3pack_dbpf_count(path, &sims3pack) > 1;
 
     for packaged in sims3pack.packaged_files.iter().filter(|pf| pf.length > 0) {
         let Ok(payload) = read_packaged_payload(path, &sims3pack, packaged) else {
@@ -6495,6 +6623,12 @@ fn scan_downloads_container(
             .ok()
             .flatten()
             .filter(|manifest| manifest.validate_keys(&all_keys).is_ok());
+        let manifest_titles = if multi_file_pack && merge_manifest.is_none() {
+            container_manifest_titles(&package, language)
+        } else {
+            HashMap::new()
+        };
+        let embedded_logical_count = if multi_file_pack { build_logical_items(&package).len() } else { 0 };
         for item in matched_logical_items(&package, find_keys) {
             let mut candidate = build_found_item(
                 path,
@@ -6505,6 +6639,20 @@ fn scan_downloads_container(
                 &item,
                 merge_manifest.as_ref(),
             );
+            if multi_file_pack && merge_manifest.is_none() {
+                let from_manifest = apply_item_manifest_name(&manifest_titles, &item.key, &mut candidate);
+                if !from_manifest && embedded_logical_count == 1
+                    && reliable_logical_package_file_name(
+                        &selection_output_stem(&package, &item.key),
+                        &item.key,
+                    ).is_none()
+                {
+                    if let Some(name) = meaningful_packaged_file_name(&packaged.name) {
+                        candidate.name = name.clone();
+                        candidate.output_file_name = logical_package_file_name(&name);
+                    }
+                }
+            }
             candidate.details = format!("{} | Sims3Pack: {}", item.details, packaged.name);
 
             let matched_keys = expand_compound_keys(&HashSet::from([item.key.clone()]));
@@ -6905,6 +7053,25 @@ fn apply_usage_contexts_to_found_items(
             expanded.push(unresolved);
             continue;
         }
+        // One physical .package must not be copied repeatedly merely because
+        // multiple Sims/lots share it. Clones with distinct dependency sets
+        // still need separate context-specific outputs.
+        if contexts.len() > 1 && (item.output_mode != "clone" || item.preserve_selected_keys) {
+            let mut labels: Vec<String> = contexts.iter()
+                .map(|(context, _)| usage_context_label(context))
+                .collect();
+            labels.sort();
+            labels.dedup();
+            let combined_label = labels.join(" · ");
+            let mut shared = item.clone();
+            shared.id = format!("{}|usage|shared", item.id);
+            let unresolved = usage_relative_dir(&UsageContext::Unresolved, &item.output_rel_dir);
+            shared.output_rel_dir = unresolved.replacen("Packages/Unresolved", "Packages/Shared CC", 1);
+            shared.details = format!("{} | Usage: {}", item.details, combined_label);
+            shared.usage_label = Some(combined_label);
+            expanded.push(shared);
+            continue;
+        }
         for (context, context_keys) in contexts {
             let mut scoped = item.clone();
             let usage_label = usage_context_label(&context);
@@ -7054,8 +7221,11 @@ fn preview_from_package_with_thumbnail_cache(
 }
 
 #[tauri::command]
-pub fn detect_sims3_sources(app: AppHandle) -> Result<Sims3SourcesResult, String> {
-    Ok(detect_sims3_sources_inner(&app))
+pub fn detect_sims3_sources(
+    app: AppHandle,
+    root_hint: Option<String>,
+) -> Result<Sims3SourcesResult, String> {
+    Ok(detect_sims3_sources_inner(&app, root_hint.as_deref()))
 }
 
 #[tauri::command]
@@ -7111,6 +7281,7 @@ fn verify_non_sim_ccs_legacy(
                 &find_keys,
                 &mut results,
                 None,
+                &payload.language,
             );
         }
     }
@@ -7137,7 +7308,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None);
+                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, &payload.language);
                 }
             }
         }
@@ -7174,6 +7345,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
+                        &payload.language,
                     );
                 }
             }
@@ -7211,6 +7383,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
+                        &payload.language,
                     );
                 }
             }
@@ -7280,6 +7453,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                 &find_keys,
                 &mut results,
                 Some(&mut saved_sim_candidates),
+                &payload.language,
             );
         }
     }
@@ -7312,6 +7486,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
+                        &payload.language,
                     );
                 }
             }
@@ -7349,6 +7524,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
+                        &payload.language,
                     );
                 }
             }
@@ -7386,6 +7562,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
+                        &payload.language,
                     );
                 }
             }
@@ -7438,6 +7615,7 @@ fn verify_ccs_by_usage(app: &AppHandle, payload: &VerifyPayload) -> Result<Verif
         dcbackup_enabled: payload.dcbackup_enabled,
         dccache_enabled: payload.dccache_enabled,
         organize_by_usage: false,
+        language: payload.language.clone(),
     };
 
     let found = verify_non_sim_ccs_legacy(app, &legacy)?;
@@ -7533,7 +7711,7 @@ pub async fn get_package_preview(
     app: AppHandle,
     payload: FoundPreviewPayload,
 ) -> Result<FoundPreviewResult, String> {
-    let thumbnails_dir = sims3_thumbnails_dir(&app);
+    let thumbnails_dir = sims3_thumbnails_dir_for_hint(&app, payload.root_hint.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
         get_package_preview_inner_with_thumbnail_cache(payload, thumbnails_dir.as_deref())
     })
@@ -7807,6 +7985,123 @@ mod tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
 
+
+    #[test]
+    fn multi_file_sims3pack_uses_each_embedded_manifest_name() {
+        let temp = temporary_test_dir("multi_manifest_names");
+        let a = temp.join("a.package");
+        let b = temp.join("b.package");
+        let manifest_a = br#"<Manifest><PackageTitle>Chair A</PackageTitle><LocalizedNames><LocalizedName Language="pt-BR">Cadeira A</LocalizedName></LocalizedNames></Manifest>"#;
+        let manifest_b = br#"<Manifest><PackageTitle>Table B</PackageTitle></Manifest>"#;
+        let a_inst = 0xAA01u64;
+        let b_inst = 0xBB02u64;
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&a, &[(TYPE_OBJD, a_inst, b"object a"), (manifest_kind, 111, manifest_a)]);
+        write_test_package(&b, &[(TYPE_OBJD, b_inst, b"object b"), (manifest_kind, 222, manifest_b)]);
+        let pack = temp.join("Whole Set.sims3pack");
+        write_test_sims3pack(&pack, &[
+            ("0x00000000000000001.package", std::fs::read(&a).unwrap()),
+            ("0x00000000000000002.package", std::fs::read(&b).unwrap()),
+        ]);
+        let selected = HashSet::from([
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: a_inst}),
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: b_inst}),
+        ]);
+        let mut found = Vec::new();
+        scan_downloads_container(&pack, false, &selected, &mut found, None, "pt");
+        assert_eq!(found.len(), 2);
+        let file_names = found.iter().map(|item| item.found.output_file_name.clone()).collect::<HashSet<_>>();
+        assert!(file_names.contains("Cadeira A.package"), "{file_names:?}");
+        assert!(file_names.contains("Table B.package"), "{file_names:?}");
+        assert!(!file_names.contains("Whole Set.package"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn sims3pack_thumbnail_attachment_does_not_count_as_second_dbpf() {
+        let temp = temporary_test_dir("sims3pack_with_png");
+        let package = temp.join("embedded.package");
+        let manifest = b"<Manifest><PackageTitle>Do Not Apply</PackageTitle></Manifest>";
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&package, &[
+            (TYPE_OBJD, 0xDEAD, &b"object"[..]),
+            (manifest_kind, 10, &manifest[..]),
+        ]);
+        let sims3pack_path = temp.join("Single CC with Preview.sims3pack");
+        write_test_sims3pack(&sims3pack_path, &[
+            ("content.package", std::fs::read(&package).unwrap()),
+            ("thumbnail.png", vec![0x89, b'P', b'N', b'G', 0, 0, 0, 0]),
+        ]);
+        let pack = read_sims3pack(&sims3pack_path).unwrap();
+        assert_eq!(sims3pack_dbpf_count(&sims3pack_path, &pack), 1);
+        let key = key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD, resource_group: 0, instance: 0xDEAD
+        });
+        let mut found = Vec::new();
+        scan_downloads_container(&sims3pack_path, false, &HashSet::from([key]), &mut found, None, "en");
+        assert_eq!(found.len(), 1);
+        assert_ne!(found[0].found.output_file_name, "Do Not Apply.package");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn single_file_sims3pack_keeps_legacy_naming() {
+        let temp = temporary_test_dir("single_unchanged_manifest_names");
+        let source = temp.join("embedded.package");
+        let manifest = b"<Manifest><PackageTitle>Do Not Apply</PackageTitle></Manifest>";
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&source, &[(TYPE_OBJD, 0x10, b"obj"), (manifest_kind, 2, manifest)]);
+        let pack = temp.join("One Package.sims3pack");
+        write_test_sims3pack(&pack, &[("embedded.package", std::fs::read(&source).unwrap())]);
+        let key = key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: 0x10});
+        let mut found = Vec::new();
+        scan_downloads_container(&pack, false, &HashSet::from([key]), &mut found, None, "en");
+        assert_eq!(found.len(), 1);
+        assert_ne!(found[0].found.output_file_name, "Do Not Apply.package");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn dccache_and_dcbackup_recover_unambiguous_cc_manifest_names() {
+        let temp = temporary_test_dir("dccache_dcbackup_manifest_names");
+        let manifest = r#"<Manifest><PackageTitle>Desk Original</PackageTitle><LocalizedNames><LocalizedName Language="pt-BR">Mesa de Escritório</LocalizedName></LocalizedNames></Manifest>"#.as_bytes();
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        let instance = 0xCAFEu64;
+        let key = key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance});
+        for (source, filename) in [("dccache", "dcdb0.dbc"), ("dcbackup", "random.package")] {
+            let path = temp.join(filename);
+            write_test_package(&path, &[(TYPE_OBJD, instance, b"desk"), (manifest_kind, 3, manifest)]);
+            let mut found = Vec::new();
+            scan_package_container(&path, source, "Packages", false, false,
+                &HashSet::from([key.clone()]), &mut found, None, "pt");
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].found.output_file_name, "Mesa de Escritório.package");
+        }
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn merged_dccache_never_assigns_whole_set_title_to_unrelated_ccs() {
+        let temp = temporary_test_dir("dccache_mixed_manifest");
+        let file = temp.join("dcdb0.dbc");
+        let manifest = b"<Manifest><PackageTitle>Whole Set</PackageTitle></Manifest>";
+        let manifest_kind = ResourceType::XMLManifest.to_u32().unwrap();
+        write_test_package(&file, &[
+            (TYPE_OBJD, 0x111, b"object a"),
+            (TYPE_OBJD, 0x222, b"object b"),
+            (manifest_kind, 1, manifest)
+        ]);
+        let keys = HashSet::from([
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: 0x111}),
+            key_string_from_parts(ResourceKeyParts {resource_type: TYPE_OBJD, resource_group: 0, instance: 0x222}),
+        ]);
+        let mut found = Vec::new();
+        scan_package_container(&file, "dccache", "Packages", true, false, &keys, &mut found, None, "en");
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|item| item.found.output_file_name != "Whole Set.package"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn logical_export_file_names_follow_display_names() {
         assert_eq!(
@@ -8008,6 +8303,7 @@ mod tests {
             .filter_map(|item| item.usage_label.clone())
             .collect::<HashSet<_>>();
         assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
         assert_eq!(labels.len(), 1);
 
         let usage_label = scoped[0].usage_label.as_deref().unwrap_or_default();
@@ -8188,7 +8484,7 @@ mod tests {
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].selected_keys.len(), 2);
         assert!(scoped[0].selected_keys.contains(&dependency));
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Test Sim");
         assert_eq!(scoped[0].usage_label.as_deref(), Some("Sim: Test Sim"));
     }
 
@@ -8239,7 +8535,7 @@ mod tests {
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
 
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Sim: Sim [AAA1]"));
         assert!(label.contains("Sim: Sim [BBB2]"));
@@ -8276,7 +8572,7 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Sunset Valley CCs");
         assert!(scoped[0]
             .usage_label
             .as_deref()
@@ -8410,7 +8706,7 @@ mod tests {
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
 
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Household Veiga/Joshua Bachelor");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Household: Veiga"));
         assert!(label.contains("Sim: Joshua Bachelor"));
@@ -8450,7 +8746,7 @@ mod tests {
 
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
         let label = scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(label.contains("Sim: Joshua Bachelor"));
         assert!(label.contains("Sim: Michael Bachelor"));
@@ -8512,7 +8808,7 @@ mod tests {
         );
         let sim_scoped = apply_usage_contexts_to_found_items(vec![sim_item], &usage);
         assert_eq!(sim_scoped.len(), 1);
-        assert_eq!(sim_scoped[0].output_rel_dir, "Packages");
+        assert_eq!(sim_scoped[0].output_rel_dir, "Packages/Household Veiga/Joshua Bachelor");
         let sim_usage = sim_scoped[0].usage_label.as_deref().unwrap_or_default();
         assert!(sim_usage.contains("Household: Veiga"));
         assert!(sim_usage.contains("Sim: Joshua Bachelor"));
@@ -8525,7 +8821,7 @@ mod tests {
         );
         let object_scoped = apply_usage_contexts_to_found_items(vec![object_item], &usage);
         assert_eq!(object_scoped.len(), 1);
-        assert_eq!(object_scoped[0].output_rel_dir, "Packages");
+        assert_eq!(object_scoped[0].output_rel_dir, "Packages/Household Veiga/Household Objects");
         assert!(object_scoped[0]
             .usage_label
             .as_deref()
@@ -8569,7 +8865,7 @@ mod tests {
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
         assert_eq!(scoped.len(), 1);
-        assert_eq!(scoped[0].output_rel_dir, "Packages");
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Household Goth/Household Objects");
         assert!(scoped[0]
             .usage_label
             .as_deref()
@@ -8617,6 +8913,7 @@ mod tests {
             &HashSet::from([key.clone()]),
             &mut detected,
             None,
+            "en",
         );
         assert_eq!(detected.len(), 1);
         let item = &detected[0].found;
@@ -8764,8 +9061,9 @@ mod tests {
             &find_keys,
             &mut detected,
             None,
+            "en",
         );
-        scan_downloads_container(&sims3pack_path, false, &find_keys, &mut detected, None);
+        scan_downloads_container(&sims3pack_path, false, &find_keys, &mut detected, None, "en");
 
         assert_eq!(detected.len(), 2);
         let items = deduplicate_detected_candidates(detected);
@@ -8826,6 +9124,7 @@ mod tests {
             &HashSet::from([selected_key.clone()]),
             &mut detected,
             None,
+            "en",
         );
 
         let items = deduplicate_detected_candidates(detected);
@@ -9142,6 +9441,7 @@ mod tests {
                 &find_keys,
                 &mut candidates,
                 None,
+                "en",
             );
         }
 
@@ -9207,6 +9507,7 @@ mod tests {
                     &find_keys,
                     &mut candidates,
                     None,
+                    "en",
                 );
             }
             deduplicate_detected_candidates(candidates)
@@ -9393,6 +9694,7 @@ mod tests {
                     &sim_keys,
                     &mut candidates,
                     None,
+                    "en",
                 );
             }
             let items = deduplicate_detected_candidates(candidates);
@@ -9778,6 +10080,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+            "en",
         );
         scan_package_container(
             &backup,
@@ -9788,6 +10091,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+            "en",
         );
         scan_package_container(
             &cache,
@@ -9798,6 +10102,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+            "en",
         );
         assert_eq!(candidates.len(), 3);
 
@@ -9830,6 +10135,7 @@ mod tests {
                 &find_keys,
                 &mut candidates,
                 None,
+                "en",
             );
         }
 
@@ -9867,6 +10173,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+            "en",
         );
         scan_package_container(
             &backup,
@@ -9877,6 +10184,7 @@ mod tests {
             &find_keys,
             &mut candidates,
             None,
+            "en",
         );
 
         let items = deduplicate_detected_candidates(candidates);
@@ -9944,6 +10252,7 @@ mod tests {
             dcbackup_enabled: false,
             dccache_enabled: true,
             organize_by_usage: false,
+            language: "en".to_string(),
         };
 
         assert!(source_is_enabled(&payload, "downloads"));
@@ -10036,6 +10345,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
+            "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10105,6 +10415,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
+            "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10168,6 +10479,7 @@ mod tests {
             &HashSet::from([selected_key]),
             &mut results,
             None,
+            "en",
         );
 
         let items = deduplicate_detected_candidates(results);
@@ -10270,6 +10582,7 @@ mod tests {
             dcbackup_enabled: false,
             dccache_enabled: false,
             organize_by_usage: false,
+            language: "en".to_string(),
         };
         assert_eq!(verify_route(&base), VerifyRoute::SavedSim);
 
@@ -10327,7 +10640,7 @@ mod tests {
     }
 
 #[test]
-    fn save_usage_keeps_two_sims_separate_and_duplicates_shared_cc_by_context() {
+    fn save_usage_preserves_two_sim_references_without_duplicating_shared_cc() {
         let temp = temporary_test_dir("save_usage_two_sims");
         let save = temp.join("Sunset Valley.sims3");
         create_dir_all(&save).unwrap();
@@ -10371,13 +10684,13 @@ mod tests {
             vec![&key_string_from_parts(shared_hair)],
         );
         let scoped = apply_usage_contexts_to_found_items(vec![item], &usage);
-        let dirs = scoped
-            .iter()
-            .map(|item| item.output_rel_dir.clone())
-            .collect::<HashSet<_>>();
-        assert_eq!(scoped.len(), 2);
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [AAA1]")));
-        assert!(dirs.iter().any(|dir| dir.contains("Sim [BBB2]")));
+        // One physical package can belong to two Sims. Export it only once,
+        // preserve both usage contexts, and keep the item in the shared folder.
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].output_rel_dir, "Packages/Shared CC");
+        let usage_label = scoped[0].usage_label.as_deref().unwrap_or_default();
+        assert!(usage_label.contains("Sim: Sim [AAA1]"));
+        assert!(usage_label.contains("Sim: Sim [BBB2]"));
         std::fs::remove_dir_all(temp).unwrap();
     }
 

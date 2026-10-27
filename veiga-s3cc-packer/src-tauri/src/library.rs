@@ -79,12 +79,8 @@ fn unix_seconds(value: Result<SystemTime, std::io::Error>) -> Option<u64> {
         .map(|duration| duration.as_secs())
 }
 
-fn sims3_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let documents = app
-        .path()
-        .document_dir()
-        .map_err(|e| format!("Could not resolve Documents folder: {e}"))?;
-    Ok(documents.join("Electronic Arts").join("The Sims 3"))
+fn sims3_root(app: &AppHandle, root_hint: Option<&str>) -> Result<PathBuf, String> {
+    crate::game_paths::resolve_root(app, root_hint)
 }
 
 fn is_png(data: &[u8]) -> bool {
@@ -574,8 +570,12 @@ fn scan_dir_files(
     forced_sim: bool,
     ui_lang: &str,
     out: &mut Vec<LibraryItem>,
-) {
-    let Ok(read_dir) = fs::read_dir(dir) else { return; };
+) -> Result<(), String> {
+    let read_dir = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Cannot read {}: {error}", dir.display())),
+    };
     for entry in read_dir.flatten() {
         let path = entry.path();
         if !path.is_file() {
@@ -593,16 +593,27 @@ fn scan_dir_files(
             out.push(item);
         }
     }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn scan_library(app: AppHandle, lang: String) -> Result<LibraryScanResult, String> {
-    let root = sims3_root(&app)?;
-    let mut items = Vec::new();
-    scan_dir_files(&root.join("SavedSims"), "sim", true, &lang, &mut items);
-    scan_dir_files(&root.join("Library"), "package", false, &lang, &mut items);
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(LibraryScanResult { items })
+pub async fn scan_library(
+    app: AppHandle,
+    lang: String,
+    root_hint: Option<String>,
+) -> Result<LibraryScanResult, String> {
+    let root = sims3_root(&app, root_hint.as_deref())?;
+    // Reading and decompressing multiple large TS3 packages must not block
+    // Tauri's main thread while the Library spinner is displayed.
+    tauri::async_runtime::spawn_blocking(move || -> Result<LibraryScanResult, String> {
+        let mut items = Vec::new();
+        scan_dir_files(&root.join("SavedSims"), "sim", true, &lang, &mut items)?;
+        scan_dir_files(&root.join("Library"), "package", false, &lang, &mut items)?;
+        items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(LibraryScanResult { items })
+    })
+    .await
+    .map_err(|e| format!("Library scan failed: {e}"))?
 }
 
 fn parse_save_meta_data(data: &[u8]) -> Option<(String, String, u64)> {
@@ -699,23 +710,37 @@ fn read_save_game(path: &Path) -> Option<SaveGameItem> {
 }
 
 #[tauri::command]
-pub fn scan_save_games(app: AppHandle) -> Result<SaveGameScanResult, String> {
-    let saves = sims3_root(&app)?.join("Saves");
-    let mut items = Vec::new();
-    if let Ok(read_dir) = fs::read_dir(saves) {
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            let lower = path.file_name().map(|v| v.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if !(lower.ends_with(".sims3") || lower.ends_with(".sims3.backup")) {
-                continue;
-            }
-            if let Some(item) = read_save_game(&path) {
-                items.push(item);
+pub async fn scan_save_games(
+    app: AppHandle,
+    root_hint: Option<String>,
+) -> Result<SaveGameScanResult, String> {
+    let saves = sims3_root(&app, root_hint.as_deref())?.join("Saves");
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut items = Vec::new();
+        let read_dir = match fs::read_dir(&saves) {
+            Ok(entries) => Some(entries),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("Cannot read {}: {error}", saves.display())),
+        };
+        if let Some(read_dir) = read_dir {
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                let lower = path.file_name()
+                    .map(|v| v.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if !(lower.ends_with(".sims3") || lower.ends_with(".sims3.backup")) {
+                    continue;
+                }
+                if let Some(item) = read_save_game(&path) {
+                    items.push(item);
+                }
             }
         }
-    }
-    items.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.name.cmp(&b.name)));
-    Ok(SaveGameScanResult { items })
+        items.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.name.cmp(&b.name)));
+        Ok::<SaveGameScanResult, String>(SaveGameScanResult { items })
+    })
+    .await
+    .map_err(|e| format!("Save Game scan failed: {e}"))?
 }
 
 #[tauri::command]

@@ -96,6 +96,7 @@ export function createModalManager({ adapter, getLanguage = () => "en" }) {
       closeText: options.closeText || labels.close,
       dangerous: Boolean(options.dangerous),
       isConfirm,
+      variant: options.variant === "file-folder-choice" ? "file-folder-choice" : "",
       initialFocus: isConfirm ? "cancel" : "confirm",
     };
 
@@ -146,6 +147,7 @@ export function createDomModalAdapter(rootDocument = document) {
     open(config, handlers) {
       previousFocus = rootDocument.activeElement;
       dialog.dataset.modalType = config.type;
+      dialog.dataset.modalVariant = config.variant;
       title.textContent = config.title;
       message.textContent = config.message;
       closeButton.setAttribute("aria-label", config.closeText);
@@ -210,6 +212,7 @@ export function createDomModalAdapter(rootDocument = document) {
       closeHandler = null;
       overlay.classList.add("hidden");
       overlay.setAttribute("aria-hidden", "true");
+      delete dialog.dataset.modalVariant;
       actions.innerHTML = "";
       const focusTarget = previousFocus;
       previousFocus = null;

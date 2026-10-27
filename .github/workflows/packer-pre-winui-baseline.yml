@@ -1,0 +1,43 @@
+name: Packer pre-WinUI baseline diagnostics
+on:
+  push:
+    branches:
+      - feature/winui3-manager-migration
+    paths:
+      - '.github/workflows/packer-pre-winui-baseline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare-main:
+    runs-on: windows-2022
+    name: Independently test stable main
+    steps:
+      - name: Checkout original main (not feature branch)
+        uses: actions/checkout@v4
+        with:
+          ref: ab5c944fdcc8ecc99f59e8676289092b2598b61b
+      - name: Confirm checked-out revision
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          Write-Host "Stable main SHA: $head"
+          if ($head -ne 'ab5c944fdcc8ecc99f59e8676289092b2598b61b') { throw 'Wrong baseline revision' }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+      - name: Run full Packer Rust library tests from original main
+        shell: pwsh
+        run: |
+          cargo test --locked -p veiga-s3cc-packer --lib -- --test-threads=1 2>&1 | Tee-Object -FilePath baseline-test-output.txt
+          if ($LASTEXITCODE -ne 0) { throw "Baseline itself has failing tests: see baseline-test-output.txt" }
+      - name: Preserve baseline failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Packer-main-baseline-test-output
+          path: baseline-test-output.txt
+          if-no-files-found: warn
+          retention-days: 14

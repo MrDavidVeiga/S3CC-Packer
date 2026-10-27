@@ -1,0 +1,95 @@
+# Beta Windows x64 build requested on 2026-10-10 after WinUI migration validation #78.
+name: Export WinUI3 Packer
+run-name: WinUI3 Packer layout recovery Windows x64 build on ${{ github.sha }}
+
+on:
+  push:
+    branches:
+      - feature/winui3-manager-migration
+    paths:
+      - .github/workflows/winui3-packer-export.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export-source:
+    name: Export GitHub source ZIP
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+      - name: Create snapshot and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p export
+          git archive --format=zip --output=export/Veigas_S3CC_Packer_WinUI3_Source.zip HEAD
+          printf 'Veiga\047s S3CC Packer — WinUI 3 source export\nGit commit: %s\nBranch: %s\nSource checkout: original repository at this commit\n' "${GITHUB_SHA}" "${GITHUB_REF_NAME}" > export/BUILD_INFO.txt
+          cd export
+          sha256sum Veigas_S3CC_Packer_WinUI3_Source.zip > SHA256SUMS.txt
+      - name: Upload source
+        uses: actions/upload-artifact@v4
+        with:
+          name: Veigas_S3CC_Packer_WinUI3_Source
+          path: export/
+          retention-days: 30
+          if-no-files-found: error
+
+  windows-x64:
+    name: Export Windows x64 portable EXE
+    runs-on: windows-2022
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: veiga-s3cc-packer/package-lock.json
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+      - name: Install frontend dependencies
+        working-directory: veiga-s3cc-packer
+        run: npm ci
+      - name: Run frontend tests
+        working-directory: veiga-s3cc-packer
+        run: npm test
+      - name: Build native Windows x64 portable
+        working-directory: veiga-s3cc-packer
+        run: npm run tauri build -- --no-bundle
+      - name: Prepare export with checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = Get-ChildItem -Path "target" -Filter "*.exe" -Recurse -File |
+            Where-Object { $_.Name -eq "Veiga's S3CC Packer.exe" } |
+            Where-Object { $_.FullName -match '\\release\\' -and $_.FullName -notmatch '\\bundle\\' } |
+            Select-Object -First 1
+          if (!$bin) { throw "Portable Windows x64 executable not found" }
+          New-Item -ItemType Directory -Force export | Out-Null
+          Copy-Item -LiteralPath $bin.FullName -Destination "export/Veigas_S3CC_Packer_WinUI3_Windows_x64.exe"
+          $info = @(
+            "Veiga's S3CC Packer - WinUI 3 Windows x64 portable"
+            "Commit: $env:GITHUB_SHA"
+            "Branch: $env:GITHUB_REF_NAME"
+            "This is a beta/test build from a feature branch, not a published release."
+            "Run Veigas_S3CC_Packer_WinUI3_Windows_x64.exe on Windows 64-bit."
+          )
+          $info | Set-Content -LiteralPath "export/BUILD_INFO.txt" -Encoding UTF8
+          Get-FileHash "export/Veigas_S3CC_Packer_WinUI3_Windows_x64.exe" -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  Veigas_S3CC_Packer_WinUI3_Windows_x64.exe" } |
+            Set-Content -LiteralPath "export/SHA256SUMS.txt" -Encoding Ascii
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Veigas_S3CC_Packer_WinUI3_Windows_x64
+          path: export/
+          retention-days: 30
+          if-no-files-found: error

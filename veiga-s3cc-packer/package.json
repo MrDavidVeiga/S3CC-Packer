@@ -1,13 +1,13 @@
 {
   "name": "veiga-s3cc-packer",
   "private": true,
-  "version": "3.2.0",
+  "version": "3.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 1421",
-    "test": "node --test src/selection-logic.test.mjs src/modal.test.mjs src/cc-links-export.test.mjs",
+    "test": "node --test src/*.test.mjs",
     "tauri": "tauri"
   },
   "devDependencies": {

@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.1.0 Beta 1] — promoção oficial da implementação completa (2026-10-27)
+
+- A antiga **3.1.0 Beta 2** passou a ser a **Beta 1 oficial**, porque inclui o Standard completo, Library, Save Game e CC Links. Nenhum módulo da implementação completa foi removido.
+- A antiga Beta 1 Standard foi preservada em `archive/v3.1.0-beta1-standard-20261027`; a antiga Beta 2 permanece em `beta/v3.1.0-beta2` como origem intacta.
+- Renomeados os títulos do aplicativo, metadados de lançamento, notas e artefatos portáteis de `Beta2` para `Beta1`, mantendo a versão interna `3.1.0`.
+- A distribuição portátil continua abrangendo oito targets (Windows x64/x86/ARM64; Linux x64/x86/ARM64; macOS Intel/ARM64). Publicação depende de CI e QA; **não houve release publicada durante esta promoção**.
+- Preservadas as correções e recursos da linha completa, incluindo leitura de dependências, organização por uso, localização, previews, manifestos e exportações. A política de branches foi atualizada em `BETAS_ATUAIS.md`.
+
+## Histórico da numeração anterior (2026-10-22; substituído em 2026-10-27)
+
+- Esta branch agora é **v3.1.0 | Beta 2** (versão interna `3.1.0`), mantendo integralmente as funcionalidades anteriores e distinguindo cada beta no título da janela.
+- Branch ativa: `beta/v3.1.0-beta2`. Origem histórica preservada: `release/v3.2.0`.
+- O changelog abaixo foi preservado, mas seu cabeçalho de versão foi atualizado. Datas históricas indicam o estado anterior e **não** uma publicação nova em 2026-10-22.
+- Metadados npm/Tauri/Rust e `Cargo.lock` atualizados; artefatos portáteis e tag de publicação manual identificam Beta 2 para evitar colisões com a outra beta.
+- Esta é apenas uma renumeração e organização das betas. **Não modifica** processamento de arquivos nem integra o código da Beta 1 com o da Beta 2.
+- Mapeamento completo e regras de desenvolvimento em `BETAS_ATUAIS.md`.
+
 ## WinUI 3 — padronização de geometria e controles (2026-10-22)
 
 - Aplicada a camada compartilhada `src/winui3-strict.css` por último, seguindo a [geometria Microsoft Windows 11](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/geometry): **4 px** em controles/listas, **8 px** em overlays/dialogs, **0 px** em faces encaixadas.
@@ -9,10 +26,10 @@
 - **Status:** aplicação e checagem estática; aprovação visual integral depende de inspeção em execução/Windows, DPI, acessibilidade, responsividade e testes de funções. Não representa migração para WinUI 3 nativo nem correção de bugs funcionais.
 
 
-## [3.2.0] - Unreleased
+## Histórico da implementação completa — anteriormente 3.1.0 Beta 2 (v3.2.0)
 
 ### Features
-- Consolidated Standard, Library, Save Game, and CC Links into the current v3.2.0 application line.
+- Consolidated Standard, Library, Save Game, and CC Links into the current v3.1.0 Beta 1 official application line.
 - Added Library browsing for Sim, Household, Household + Lot, and Lot content with thumbnails, readable metadata, search, and CC analysis.
 - Added Save Game browsing with search, thumbnails, world/household metadata, and CC analysis using the same verified-results interface as Standard.
 - Added automatic CC source handling for supported Mods, Downloads, DCBackup, and DCCache content.

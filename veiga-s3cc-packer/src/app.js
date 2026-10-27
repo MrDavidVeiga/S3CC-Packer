@@ -33,6 +33,8 @@ const I18N = {
     chooseInputPrompt: "What do you want to select?",
     chooseInputFile: "File",
     chooseInputFolder: "Folder",
+    chooseGameFolder: "Choose The Sims 3 folder",
+    chooseGameFolderPrompt: "The Sims 3 user-data folder was not found. Select the The Sims 3 folder under Documents (or OneDrive/Documents) to load your Library and Save Games?",
     modeStandard: "Standard",
     modeLibrary: "Library",
     modeSave: "Save Game",
@@ -94,9 +96,9 @@ const I18N = {
     verify: "Verify CCs",
     export: "Copy CCs",
     zip: "Pack CCs",
-    clear: "Clear",
+    clear: "Clear List",
     verified: "Verified CCs ✔",
-    none: "No CC verified yet.",
+    none: "No CCs verified yet.",
     rightHint: "The list appears here after verification.",
     dropHint: "Select or drag here (.sim, .sims3pack, .package, .sims3 or .sims3.backup)",
     scanning: "Scanning packages and matching compatible resources...",
@@ -111,8 +113,9 @@ const I18N = {
     instanceLabel: "Instance",
     tgiLabel: "TGI",
     selected: "selected",
+    selectedOne: "selected",
     preview: "Preview",
-    previewEmpty: "Select a package from the list to preview its thumb.",
+    previewEmpty: "Select a package in the list to view its thumbnail.",
     found: "found:",
     references: "references",
     notFound: "not found",
@@ -165,7 +168,7 @@ const I18N = {
     ccLinksMissingGenerated: "Missing CC Links report",
     ccLinksNoMissing: "No missing CC Links.",
     ccLinksSharedUrlWarning: "This URL is linked to more than one creator.",
-    ccLinksMarkCollab: "Mark as collab",
+    ccLinksMarkCollab: "Mark as collaboration",
     ccLinksCollabAllowed: "Shared URL accepted as a collaboration.",
     ccLinksAutosave: "Autosave",
     ccLinksSaveRow: "Save this CC",
@@ -183,6 +186,8 @@ const I18N = {
     chooseInputPrompt: "¿Qué quieres seleccionar?",
     chooseInputFile: "Archivo",
     chooseInputFolder: "Carpeta",
+    chooseGameFolder: "Elegir carpeta de Los Sims 3",
+    chooseGameFolderPrompt: "No se encontró la carpeta de datos de Los Sims 3. ¿Quieres seleccionar The Sims 3 dentro de Documentos (o OneDrive/Documentos) para cargar la biblioteca y las partidas?",
     modeStandard: "Estándar",
     modeLibrary: "Biblioteca",
     modeSave: "Partida guardada",
@@ -244,7 +249,7 @@ const I18N = {
     verify: "Verificar CCs",
     export: "Copiar CCs",
     zip: "Empaquetar CCs",
-    clear: "Limpiar",
+    clear: "Limpiar lista",
     verified: "CCs Verificados ✔",
     none: "Ningún CC verificado aún.",
     rightHint: "La lista aparece aquí después de la verificación.",
@@ -261,8 +266,9 @@ const I18N = {
     instanceLabel: "Instance",
     tgiLabel: "TGI",
     selected: "seleccionados",
+    selectedOne: "seleccionado",
     preview: "Vista previa",
-    previewEmpty: "Seleccione un package de la lista para ver el thumb.",
+    previewEmpty: "Selecciona un archivo .package de la lista para ver su miniatura.",
     found: "encontrados:",
     references: "referencias",
     notFound: "no encontradas",
@@ -294,7 +300,7 @@ const I18N = {
     ccLinksCreator: "Creador / Convertidor",
     ccLinksItem: "Elemento",
     ccLinksUrl: "URL",
-    ccLinksUsedBy: "Usado por",
+    ccLinksUsedBy: "Utilizado por",
     ccLinksTumblrHandle: "Tumblr @",
     ccLinksType: "Tipo",
     ccLinksEmpty: "Elige un catálogo maestro para relacionar los CC seleccionados.",
@@ -312,10 +318,10 @@ const I18N = {
     ccLinksPendingForExport: "CCs pendientes",
     ccLinksExportSuccess: "CC Links exportados.",
     ccLinksExportedValid: "CCs con enlaces válidos exportados",
-    ccLinksMissingGenerated: "Informe Missing CC Links",
+    ccLinksMissingGenerated: "Informe de CC sin enlaces",
     ccLinksNoMissing: "No hay CC Links pendientes.",
     ccLinksSharedUrlWarning: "Esta URL está asociada a más de un creador.",
-    ccLinksMarkCollab: "Marcar como collab",
+    ccLinksMarkCollab: "Marcar como colaboración",
     ccLinksCollabAllowed: "URL compartida aceptada como colaboración.",
     ccLinksAutosave: "Guardado automático",
     ccLinksSaveRow: "Guardar este CC",
@@ -333,6 +339,8 @@ const I18N = {
     chooseInputPrompt: "O que você deseja selecionar?",
     chooseInputFile: "Arquivo",
     chooseInputFolder: "Pasta",
+    chooseGameFolder: "Selecionar pasta The Sims 3",
+    chooseGameFolderPrompt: "A pasta de dados do The Sims 3 não foi encontrada. Deseja selecionar a pasta The Sims 3 em Documentos (ou OneDrive/Documentos) para carregar a Biblioteca e os Save Games?",
     modeStandard: "Padrão",
     modeLibrary: "Biblioteca",
     modeSave: "Save Game",
@@ -375,7 +383,7 @@ const I18N = {
     noLibraryItems: "Nenhum item encontrado.",
     noSaves: "Nenhum Save Game encontrado.",
     oneFileOnly: "Só é possível ler um arquivo por vez. Selecione um arquivo ou uma pasta de Save .sims3/.sims3.backup válida.",
-    chooseSave: "Escolher Save Game",
+    chooseSave: "Selecionar Save Game",
     chooseSaveTip: "Selecione uma pasta de save do The Sims 3 (.sims3 ou .sims3.backup)",
     organizeByUsage: "Organizar por Uso",
     dropSaveHint: "Selecione ou arraste aqui uma pasta .sims3 ou .sims3.backup",
@@ -394,7 +402,7 @@ const I18N = {
     verify: "Verificar CCs",
     export: "Copiar CCs",
     zip: "Empacotar CCs",
-    clear: "Limpar",
+    clear: "Limpar Lista",
     verified: "CCs Verificados ✔",
     none: "Nenhum CC verificado ainda.",
     rightHint: "A lista aparece aqui depois da verificação.",
@@ -411,8 +419,9 @@ const I18N = {
     instanceLabel: "Instance",
     tgiLabel: "TGI",
     selected: "selecionados",
-    preview: "Preview",
-    previewEmpty: "Selecione um package da lista para visualizar o thumb.",
+    selectedOne: "selecionado",
+    preview: "Pré-visualização",
+    previewEmpty: "Selecione um package da lista para visualizar a miniatura.",
     found: "encontrados:",
     references: "referências",
     notFound: "não encontradas",
@@ -462,14 +471,14 @@ const I18N = {
     ccLinksPendingForExport: "CCs pendentes",
     ccLinksExportSuccess: "CC Links exportados.",
     ccLinksExportedValid: "CCs com links válidos exportados",
-    ccLinksMissingGenerated: "Relatório Missing CC Links",
+    ccLinksMissingGenerated: "Relatório de CCs sem links",
     ccLinksNoMissing: "Nenhum CC Link pendente.",
     ccLinksSharedUrlWarning: "Esta URL está associada a mais de um criador.",
-    ccLinksMarkCollab: "Marcar como collab",
+    ccLinksMarkCollab: "Marcar como colaboração",
     ccLinksCollabAllowed: "URL compartilhada aceita como colaboração.",
     ccLinksAutosave: "Salvar automaticamente",
     ccLinksSaveRow: "Salvar este CC",
-    ccLinksPreview: "Preview",
+    ccLinksPreview: "Pré-visualização",
     languageName: {
       en: "English",
       es: "Español",
@@ -521,6 +530,7 @@ const STORAGE_KEYS = Object.freeze({
   modsFolder: "veigaS3ccPacker.lastModsFolder",
   exportFolder: "veigaS3ccPacker.lastExportFolder",
   ccLinksExportFolder: "veigaS3ccPacker.lastCcLinksExportFolder",
+  gameRoot: "veigaS3ccPacker.lastSims3Root",
 });
 
 const state = {
@@ -534,11 +544,14 @@ const state = {
     selectedId: "",
     search: "",
     loading: false,
+    loaded: false,
   },
   saves: {
     items: [],
     selectedId: "",
+    search: "",
     loading: false,
+    loaded: false,
   },
   analysisOwner: "standard",
   libraryResultsModalOpen: false,
@@ -948,10 +961,14 @@ function render() {
   el.sourceDCBackupLabel.textContent = t("dcbackup");
   el.sourceDCCacheLabel.textContent = t("dccache");
   el.verifyBtn.textContent = t("verify");
-  el.exportBtn.innerHTML = `<img src="${exportIcon}" alt="" class="btn-icon" /><span>${t("export")}</span>`;
-  el.zipBtn.innerHTML = `<img src="${zipIcon}" alt="" class="btn-icon" /><span>${t("zip")}</span>`;
-  el.ccLinksBtn.innerHTML = `<img src="${linkIcon}" alt="" class="btn-icon" /><span>${t("ccLinks")}</span>`;
-  el.clearBtn.innerHTML = `<img src="${clearIcon}" alt="" class="btn-icon" /><span>${t("clear")}</span>`;
+  // The icon must always match its button's computed text color in every theme
+  // and interaction state, including pressed, destructive hover and disabled.
+  // PNG assets provide alpha masks; CSS supplies the live `currentColor` fill.
+  const actionIcon = (source) => `<span class="btn-icon" aria-hidden="true" style="--button-icon:url('${source}')"></span>`;
+  el.exportBtn.innerHTML = `${actionIcon(exportIcon)}<span>${t("export")}</span>`;
+  el.zipBtn.innerHTML = `${actionIcon(zipIcon)}<span>${t("zip")}</span>`;
+  el.ccLinksBtn.innerHTML = `${actionIcon(linkIcon)}<span>${t("ccLinks")}</span>`;
+  el.clearBtn.innerHTML = `${actionIcon(clearIcon)}<span>${t("clear")}</span>`;
 
   if (el.selectAllBtn) el.selectAllBtn.textContent = t("selectAll");
   if (el.selectNoneBtn) el.selectNoneBtn.textContent = t("selectNone");
@@ -971,7 +988,7 @@ function render() {
   el.previewEmpty.textContent = t("previewEmpty");
 
   if (el.selectedCount) {
-    el.selectedCount.textContent = `${state.selectedItems.length} ${t("selected")}`;
+    el.selectedCount.textContent = `${state.selectedItems.length} ${t(state.selectedItems.length === 1 ? "selectedOne" : "selected")}`;
   }
 
   const langNames = t("languageName") || {};
@@ -1537,7 +1554,7 @@ function renderCcLinksRows() {
       const sourceItem = state.foundItems.find((candidate) => candidate.id === row.id);
       if (!sourceItem) return;
       try {
-        const result = await invoke("get_package_preview", { payload: { item: sourceItem } });
+        const result = await invoke("get_package_preview", { payload: { item: sourceItem, rootHint: preferredSims3RootHint() } });
         row._previewBase64 = result?.thumbBase64 || "";
         row._previewOpen = true;
         render();
@@ -1868,6 +1885,7 @@ async function validateAndSetInput(path) {
 async function pickInputFile() {
   closeMenus();
   const chooseFolder = await showConfirm(t("chooseInputPrompt"), {
+    variant: "file-folder-choice",
     okText: t("chooseInputFolder"),
     cancelText: t("chooseInputFile"),
     dismissValue: null,
@@ -1901,6 +1919,9 @@ async function pickModsFolder() {
   if (typeof result === "string") {
     state.modsFolder = result;
     localStorage.setItem(STORAGE_KEYS.modsFolder, result);
+    state.library.loaded = false;
+    state.saves.loaded = false;
+    void initializeSims3Sources();
     render();
   }
 }
@@ -1921,7 +1942,7 @@ async function pickDestinationFolder() {
 
 async function initializeSims3Sources() {
   try {
-    const result = await invoke("detect_sims3_sources");
+    const result = await invoke("detect_sims3_sources", { rootHint: preferredSims3RootHint() });
     state.sims3Sources = {
       rootFolder: result.rootFolder || "",
       downloadsFolder: result.downloadsFolder || "",
@@ -2003,6 +2024,7 @@ async function verify(options = {}) {
         dcbackupEnabled,
         dccacheEnabled,
         organizeByUsage: options.organizeByUsage ?? /\.sims3(?:\.backup)?$/i.test(inputFile),
+        language: state.lang,
       },
     });
 
@@ -2314,45 +2336,108 @@ function setMainTab(tab) {
   }
   state.currentPage = "packer";
   closeMenus();
-  if (tab === "library" && !state.library.items.length && !state.library.loading) void scanLibrary();
-  if (tab === "save" && !state.saves.items.length && !state.saves.loading) void scanSaveGames();
+  if (tab === "library" && !state.library.loaded && !state.library.loading) void scanLibrary();
+  if (tab === "save" && !state.saves.loaded && !state.saves.loading) void scanSaveGames();
   render();
 }
 
+function preferredSims3RootHint() {
+  // An explicitly selected root always wins. The Mods folder can also serve
+  // as a hint to locate its enclosing Electronic Arts/The Sims 3 directory.
+  return localStorage.getItem(STORAGE_KEYS.gameRoot)
+    || state.modsFolder
+    || state.sims3Sources.rootFolder
+    || state.selectedFile
+    || null;
+}
+
+async function selectMissingSims3Root(error) {
+  if (!String(error).includes("SIMS3_ROOT_NOT_FOUND")) return null;
+  const chosen = await showConfirm(t("chooseGameFolderPrompt"), {
+    okText: t("chooseGameFolder"),
+    dismissValue: false,
+    escapeValue: false,
+  });
+  if (!chosen) return null;
+  let selected;
+  try {
+    selected = await open({ directory: true, multiple: false });
+    if (typeof selected !== "string") return null;
+    const sources = await invoke("detect_sims3_sources", { rootHint: selected });
+    if (!sources.rootFolder) {
+      await showWarning(sources.message || t("chooseGameFolderPrompt"));
+      return null;
+    }
+    localStorage.setItem(STORAGE_KEYS.gameRoot, sources.rootFolder);
+    await initializeSims3Sources();
+    return sources.rootFolder;
+  } catch (failure) {
+    console.error("The Sims 3 folder selection failed:", failure);
+    await showError(String(failure));
+    return null;
+  }
+}
+
 async function scanLibrary() {
+  if (state.library.loading) return;
   state.library.loading = true;
   render();
   try {
     const requestedLang = state.lang;
-    const result = await invoke("scan_library", { lang: requestedLang });
+    let result;
+    try {
+      result = await invoke("scan_library", {
+        lang: requestedLang, rootHint: preferredSims3RootHint(),
+      });
+    } catch (error) {
+      const selectedRoot = await selectMissingSims3Root(error);
+      if (!selectedRoot) {
+        if (!String(error).includes("SIMS3_ROOT_NOT_FOUND")) throw error;
+        return;
+      }
+      result = await invoke("scan_library", { lang: requestedLang, rootHint: selectedRoot });
+    }
     if (state.lang !== requestedLang) return;
-    state.library.items = result.items || [];
-    const visible = state.library.items.filter((item) => item.kind === state.library.kind);
-    if (!visible.some((item) => item.id === state.library.selectedId)) {
+    state.library.items = Array.isArray(result.items) ? result.items : [];
+    const visible = state.library.items.filter(item => item.kind === state.library.kind);
+    if (!visible.some(item => item.id === state.library.selectedId)) {
       state.library.selectedId = visible[0]?.id || "";
     }
   } catch (error) {
-    console.error(error);
+    console.error("Library scan failed:", error);
     await showError(String(error));
   } finally {
+    state.library.loaded = true;
     state.library.loading = false;
     render();
   }
 }
 
 async function scanSaveGames() {
+  if (state.saves.loading) return;
   state.saves.loading = true;
   render();
   try {
-    const result = await invoke("scan_save_games");
-    state.saves.items = result.items || [];
-    if (!state.saves.items.some((item) => item.id === state.saves.selectedId)) {
+    let result;
+    try {
+      result = await invoke("scan_save_games", { rootHint: preferredSims3RootHint() });
+    } catch (error) {
+      const selectedRoot = await selectMissingSims3Root(error);
+      if (!selectedRoot) {
+        if (!String(error).includes("SIMS3_ROOT_NOT_FOUND")) throw error;
+        return;
+      }
+      result = await invoke("scan_save_games", { rootHint: selectedRoot });
+    }
+    state.saves.items = Array.isArray(result.items) ? result.items : [];
+    if (!state.saves.items.some(item => item.id === state.saves.selectedId)) {
       state.saves.selectedId = state.saves.items[0]?.id || "";
     }
   } catch (error) {
-    console.error(error);
+    console.error("Save Game scan failed:", error);
     await showError(String(error));
   } finally {
+    state.saves.loaded = true;
     state.saves.loading = false;
     render();
   }
@@ -2388,7 +2473,8 @@ function renderLibrary() {
   });
   el.libraryRefreshBtn.textContent = t("refresh");
   el.librarySearch.placeholder = t("librarySearch");
-  el.librarySearch.value = state.library.search;
+  if (document.activeElement !== el.librarySearch) el.librarySearch.value = state.library.search;
+  el.libraryGrid.setAttribute("aria-busy", String(state.library.loading));
   el.libraryGrid.innerHTML = "";
   const items = currentLibraryItems();
   if (!items.length) {
@@ -2475,6 +2561,7 @@ function renderSaves() {
     if (document.activeElement !== el.saveSearch) el.saveSearch.value = state.saves.search;
   }
 
+  el.saveList.setAttribute("aria-busy", String(state.saves.loading));
   el.saveList.innerHTML = "";
   const items = currentSaveItems();
   if (!items.length) {

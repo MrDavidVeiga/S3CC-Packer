@@ -1814,7 +1814,14 @@ fn write_html(path: &Path, rows: &[CatalogMatchRow], language: &str) -> Result<(
     } else {
         let items = missing
             .iter()
-            .map(|row| format!("<li>{}</li>", html_escape(&row.detected_name)))
+            .map(|row| {
+                let name = html_escape(&row.detected_name);
+                if row.creator.trim().is_empty() {
+                    format!("<li>{name} — {}</li>", html_escape(labels.unknown_creator))
+                } else {
+                    format!("<li>{name}</li>")
+                }
+            })
             .collect::<Vec<_>>()
             .join("");
         format!(
@@ -2425,7 +2432,7 @@ mod tests {
             assert!(html.contains(&format!("<html lang=\"{lang}\">")));
             assert!(html.contains(&format!("<h1>{title}</h1>")));
             assert!(html.contains(missing));
-            assert!(html.contains(unknown));
+            assert!(html.contains(unknown), "language={lang}, missing unknown creator label={unknown:?}; HTML={html}");
             assert!(html.contains(invalid));
         }
 
