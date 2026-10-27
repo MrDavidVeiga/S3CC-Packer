@@ -1,0 +1,87 @@
+name: Packer v3.1.0 Beta Windows x64 portable
+run-name: Packer Windows x64 portable from ${{ github.ref_name }}
+
+on:
+  push:
+    branches:
+      - beta/v3.1.0-beta1
+      - beta/v3.1.0-beta2
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout exact beta commit
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: veiga-s3cc-packer/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Install frontend dependencies
+        working-directory: veiga-s3cc-packer
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: veiga-s3cc-packer
+        run: npm test
+
+      - name: Run Rust tests
+        run: cargo test --workspace
+
+      - name: Build portable Windows x64 executable
+        working-directory: veiga-s3cc-packer
+        run: npm run tauri build -- --no-bundle
+
+      - name: Package binary, build information and SHA-256
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $beta = switch ($env:GITHUB_REF_NAME) {
+            'beta/v3.1.0-beta1' { 'Beta1'; break }
+            'beta/v3.1.0-beta2' { 'Beta2'; break }
+            default { throw "Unexpected branch: $env:GITHUB_REF_NAME" }
+          }
+          $artifactName = "S3CC-Packer-v3.1.0-$beta-Windows-x64"
+          $exe = Get-ChildItem -Path target -Filter "Veiga's S3CC Packer.exe" -Recurse -File |
+            Where-Object { $_.FullName -match '\\release\\' -and $_.FullName -notmatch '\\bundle\\' } |
+            Select-Object -First 1
+          if (-not $exe) { throw "Packer portable EXE was not found in target release directory" }
+          New-Item -ItemType Directory -Force export | Out-Null
+          $destination = "export/$artifactName.exe"
+          Copy-Item -LiteralPath $exe.FullName -Destination $destination
+          @(
+            "Veiga's S3CC Packer v3.1.0 | $($beta -replace 'Beta', 'Beta ')"
+            "Branch: $env:GITHUB_REF_NAME"
+            "Commit: $env:GITHUB_SHA"
+            "Build: Windows x64 portable, Tauri --no-bundle"
+            "Validation: npm test, cargo test --workspace, Tauri build"
+          ) | Set-Content -LiteralPath export/BUILD_INFO.txt -Encoding UTF8
+          $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+          "$hash  $artifactName.exe" | Set-Content -LiteralPath export/SHA256SUMS.txt -Encoding ascii
+          "artifact_name=$artifactName" >> $env:GITHUB_OUTPUT
+
+      - name: Upload beta Windows x64 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: export/
+          if-no-files-found: error
+          retention-days: 30
