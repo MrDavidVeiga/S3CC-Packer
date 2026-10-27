@@ -1,4 +1,4 @@
-# Veiga's S3CC Packer v3.2.0
+# Veiga's S3CC Packer v3.1.0 | Beta 1
 
 Desktop tool for identifying, verifying, extracting and exporting The Sims 3 custom content.
 
