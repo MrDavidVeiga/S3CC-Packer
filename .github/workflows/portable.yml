@@ -3,6 +3,9 @@ name: Portable Builds
 run-name: Packer v3.1.0 Beta 1 portable builds by @${{ github.actor }}
 
 on:
+  push:
+    branches:
+      - beta/v3.1.0-beta1
   workflow_dispatch:
 
 jobs:
@@ -150,11 +153,16 @@ jobs:
         id: locate_windows
         shell: pwsh
         run: |
-          $file = Get-ChildItem -Path "target" -Filter "${{ matrix.binary_name }}" -Recurse -File |
-            Where-Object {
-              $_.FullName -match '\\release\\' -and
-              $_.FullName -notmatch '\\bundle\\'
-            } |
+          # Tauri uses the product name for the Windows .exe (it need not
+          # equal the Cargo crate name). Only scan the root release folder
+          # to avoid accidentally publishing test executables from deps/.
+          $releaseDir = if ("${{ matrix.target }}" -eq "") {
+            "target/release"
+          } else {
+            "target/${{ matrix.target }}/release"
+          }
+          $file = Get-ChildItem -LiteralPath $releaseDir -File -Filter "*.exe" |
+            Where-Object { $_.BaseName -like "*Packer*" } |
             Select-Object -First 1 -ExpandProperty FullName
 
           if (-not $file) {
@@ -199,3 +207,55 @@ jobs:
           path: ${{ steps.locate_unix.outputs.artifact_path }}
           if-no-files-found: error
           retention-days: 30
+
+  release-beta1:
+    name: Publish v3.1.0 Beta 1 (8 targets)
+    needs: build-portable
+    if: github.ref == 'refs/heads/beta/v3.1.0-beta1'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release notes from validated beta commit
+        uses: actions/checkout@v5
+
+      - name: Download all eight portable artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: S3CC-Packer-v3.1.0-Beta1-*
+          path: release_assets
+          merge-multiple: false
+
+      - name: Verify exactly eight targets and prepare checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release_bundles
+          count=0
+          for dir in release_assets/S3CC-Packer-v3.1.0-Beta1-*; do
+            test -d "$dir"
+            test "$(find "$dir" -maxdepth 1 -type f | wc -l)" -ge 1
+            name="$(basename "$dir")"
+            zip -q -9 -j "release_bundles/$name.zip" "$dir"/*
+            count=$((count+1))
+          done
+          test "$count" -eq 8 || { echo "Expected 8 targets, found $count"; exit 1; }
+          (cd release_bundles && sha256sum ./*.zip > SHA256SUMS.txt)
+          ls -lah release_bundles
+
+      - name: Publish prerelease after successful eight-target matrix
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="app-v3.1.0-beta1"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Refusing to overwrite an existing release."
+            exit 1
+          fi
+          gh release create "$tag" release_bundles/*.zip release_bundles/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --title "Veiga's S3CC Packer v3.1.0 | Beta 1" \
+            --notes-file RELEASE_NOTES_BETA1.md \
+            --prerelease
