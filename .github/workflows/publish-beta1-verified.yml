@@ -1,0 +1,86 @@
+name: Publish Packer Beta 1 (verified seven-target build)
+run-name: Prepare v3.1.0 Beta 1 prerelease from validated main binaries
+
+on:
+  workflow_run:
+    workflows: ["Portable Builds"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  publish:
+    name: Publish seven verified targets; flag Linux i686 unavailable
+    # Only this known release-commit run; never reuse historical artifacts.
+    if: ${{ github.event.workflow_run.head_sha == 'a158dc9b6c5f8a36454b64f451def9325dd0ac55' && github.event.workflow_run.event == 'push' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout exact release source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Download artifacts from the completed main matrix
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: S3CC-Packer-v3.1.0-Beta1-*
+          path: release_artifacts
+          merge-multiple: false
+
+      - name: Require all seven feasible architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-"
+          targets=(
+            Windows-x64 Windows-x86 Windows-ARM64
+            Linux-x64 Linux-ARM64
+            macOS-Intel macOS-Apple-Silicon
+          )
+          mkdir -p release_assets
+          for target in "${targets[@]}"; do
+            dir="release_artifacts/${prefix}${target}"
+            test -d "$dir" || { echo "Missing required target $target"; exit 1; }
+            test "$(find "$dir" -maxdepth 1 -type f | wc -l)" -gt 0 || { echo "Empty $target"; exit 1; }
+            zip -q -9 -j "release_assets/${prefix}${target}.zip" "$dir"/*
+          done
+          count="$(find release_artifacts -mindepth 1 -maxdepth 1 -type d | wc -l)"
+          test "$count" -eq 7 || { echo "Expected exactly seven built architectures; found $count"; exit 1; }
+          test ! -e "release_artifacts/${prefix}Linux-x86" || { echo "Unexpected Linux x86 artifact requires separate verification"; exit 1; }
+          (cd release_assets && sha256sum ./*.zip > SHA256SUMS.txt)
+          cat RELEASE_NOTES_BETA1.md > release_notes_checked.md
+          cat >> release_notes_checked.md <<'EOF'
+
+          ## Disponibilidade dos binários (27/10/2026)
+
+          **7 de 8 targets disponíveis.** Linux x86 (i686) ainda NÃO tem executável:
+          as dependências WebKitGTK/libsoup/sysprof:i386 no runner Ubuntu 22.04
+          não são instaláveis. Isso não deve ser interpretado como suporte Linux x86.
+          Os sete targets incluídos passaram pelas etapas de CI, mas testes manuais
+          em cada plataforma e com arquivos reais do The Sims 3 ainda são recomendados.
+          EOF
+
+      - name: Create official Beta 1 prerelease from main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="app-v3.1.0-beta1"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release with this tag already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$tag" release_assets/*.zip release_assets/SHA256SUMS.txt \
+            --target "${{ github.event.workflow_run.head_sha }}" \
+            --title "Veiga's S3CC Packer v3.1.0 | Beta 1" \
+            --notes-file release_notes_checked.md \
+            --prerelease
