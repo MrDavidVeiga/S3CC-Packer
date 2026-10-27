@@ -47,3 +47,19 @@ test("Both betas are separately identified for builds and manual releases", () =
   assert.ok(releasePolicy.includes("beta/v3.1.0-beta1"));
   assert.ok(releasePolicy.includes("beta/v3.1.0-beta2"));
 });
+
+test("Beta 1 hides Library/Save Game navigation and rounds both outer panels", () => {
+  const releaseConfig = read("./release-config.js");
+  const css = read("./winui3-strict.css");
+  const js = read("./app.js");
+  assert.match(releaseConfig, /library:\s*false/);
+  assert.match(releaseConfig, /saveGame:\s*false/);
+  assert.match(html, /<body class="beta1-standard-only">/);
+  for (const id of ["mode-library-btn", "mode-save-btn"]) {
+    assert.match(html, new RegExp('id="' + id + '"[^>]* hidden aria-hidden="true" tabindex="-1"'));
+  }
+  assert.match(js, /el\.modeLibraryBtn\.hidden = !RELEASE_FEATURES\.library/);
+  assert.match(js, /el\.modeSaveBtn\.hidden = !RELEASE_FEATURES\.saveGame/);
+  assert.match(css, /body\.beta1-standard-only \.layout > :is\(\.left-panel\.card, \.right-panel\.card\)/);
+  assert.match(css, /border-radius: var\(--veiga-winui-overlay-radius\) !important/);
+});
