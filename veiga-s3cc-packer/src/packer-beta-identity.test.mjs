@@ -31,10 +31,9 @@ test("Packer v3.1.0 metadata and top-level app title are consistent", () => {
   assert.match(cargo, /^version = "3\.1\.0"$/m);
   assert.match(cargoLock, /name = "veiga-s3cc-packer"\r?\nversion = "3\.1\.0"/);
   assert.ok(html.includes("<title>" + title + "</title>"));
-  if (beta === 2) {
-    assert.ok(html.includes("winui-window-title"));
-    assert.ok(html.includes("data-tauri-drag-region>" + title + "</span>"));
-  }
+  // The official Beta 1 uses the formerly Beta 2 full Fluent/WinUI shell.
+  assert.ok(html.includes("winui-window-title"));
+  assert.ok(html.includes("data-tauri-drag-region>" + title + "</span>"));
 });
 
 test("Both betas are separately identified for builds and manual releases", () => {
@@ -46,4 +45,13 @@ test("Both betas are separately identified for builds and manual releases", () =
   assert.ok(changelog.includes("[3.1.0 Beta " + beta + "]"));
   assert.ok(releasePolicy.includes("beta/v3.1.0-beta1"));
   assert.ok(releasePolicy.includes("beta/v3.1.0-beta2"));
+});
+
+test("Official full-featured Beta 1 keeps Library, Save Game and CC Links navigation", () => {
+  assert.equal(currentBeta(), 1);
+  assert.match(html, /id="mode-library-btn"/);
+  assert.match(html, /id="mode-save-btn"/);
+  assert.match(html, /id="cc-links-btn"/);
+  assert.doesNotMatch(html, /beta1-standard-only/);
+  assert.match(releasePolicy, /Library e Save Game devem permanecer visíveis/);
 });
