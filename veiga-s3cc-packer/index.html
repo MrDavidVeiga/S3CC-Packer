@@ -7,13 +7,13 @@
     <link rel="stylesheet" href="./src/style.css" />
       <link rel="stylesheet" href="./src/winui3-strict.css" />
   </head>
-  <body>
+  <body class="beta1-standard-only">
     <div class="app-shell">
       <header class="topbar">
         <div class="input-mode-switch topbar-mode-switcher" role="group" aria-label="Input mode">
           <button id="mode-standard-btn" class="mode-btn active" type="button"></button>
-          <button id="mode-library-btn" class="mode-btn" type="button"></button>
-          <button id="mode-save-btn" class="mode-btn" type="button"></button>
+          <button id="mode-library-btn" class="mode-btn" type="button" hidden aria-hidden="true" tabindex="-1"></button>
+          <button id="mode-save-btn" class="mode-btn" type="button" hidden aria-hidden="true" tabindex="-1"></button>
         </div>
         <div class="language-switcher">
           <span id="lang-label"></span>
