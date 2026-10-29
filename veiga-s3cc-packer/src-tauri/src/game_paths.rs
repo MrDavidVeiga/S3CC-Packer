@@ -10,17 +10,56 @@ fn is_name(path: &Path, wanted: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The Sims 3's user-data folder is localized (e.g. Os Sims 3, Los Sims 3,
+/// Les Sims 3, Die Sims 3). Prefer game identity and actual TS3-only
+/// subdirectories over an exhaustive, inevitably incomplete locale list.
+fn sims3_folder_name(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| {
+            let name = name.to_string_lossy().to_lowercase();
+            let normalized = name.replace(['™', '®'], "");
+            normalized.trim_end().ends_with("sims 3")
+        })
+        .unwrap_or(false)
+}
+
+fn has_sims3_signature(root: &Path) -> bool {
+    // The Sims 4 also contains Mods and saves; those alone are not enough
+    // evidence for a TS3 profile. Library, SavedSims and DCCache are TS3.
+    ["SavedSims", "Library", "DCCache", "DCBackup", "InstalledWorlds"]
+        .iter()
+        .any(|part| root.join(part).is_dir())
+}
+
+fn is_game_root(path: &Path) -> bool {
+    path.parent().is_some_and(|parent| is_name(parent, "Electronic Arts"))
+        && (sims3_folder_name(path) || has_sims3_signature(path))
+}
+
 /// A previously selected Mods/Packages folder, SavedSims .sim or Saves .sims3
-/// directory can reliably identify the containing The Sims 3 user-data root.
+/// directory can identify the containing game root in any language.
 fn root_from_hint(hint: &Path) -> Option<PathBuf> {
-    for parent in hint.ancestors() {
-        if is_name(parent, "The Sims 3")
-            && parent.parent().is_some_and(|p| is_name(p, "Electronic Arts"))
-        {
-            return Some(parent.to_path_buf());
-        }
+    hint.ancestors()
+        .find(|parent| is_game_root(parent))
+        .map(Path::to_path_buf)
+}
+
+/// Inspect only direct children of Electronic Arts. This avoids a recursive
+/// scan of Documents and does not assume that the game folder is in English.
+fn add_roots_in_ea(ea_dir: &Path, add: &mut impl FnMut(PathBuf)) {
+    // Preserve the existing English fallback and precedence.
+    add(ea_dir.join("The Sims 3"));
+    let Ok(entries) = std::fs::read_dir(ea_dir) else { return };
+    let mut candidates: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && is_game_root(path))
+        .collect();
+    // Filesystem enumeration order varies. Keep ties deterministic.
+    candidates.sort();
+    for path in candidates {
+        add(path);
     }
-    None
 }
 
 fn candidate_roots(documents: Option<PathBuf>, hint: Option<&str>) -> Vec<PathBuf> {
@@ -35,7 +74,11 @@ fn candidate_roots(documents: Option<PathBuf>, hint: Option<&str>) -> Vec<PathBu
         if let Some(root) = root_from_hint(&path) {
             add(root);
         }
-        add(path.join("Electronic Arts").join("The Sims 3"));
+        if is_name(&path, "Electronic Arts") {
+            add_roots_in_ea(&path, &mut add);
+        } else {
+            add_roots_in_ea(&path.join("Electronic Arts"), &mut add);
+        }
     }
     let mut documents_candidates = Vec::<PathBuf>::new();
     if let Some(path) = documents {
@@ -52,10 +95,15 @@ fn candidate_roots(documents: Option<PathBuf>, hint: Option<&str>) -> Vec<PathBu
         }
     }
     for documents in documents_candidates {
-        add(documents.join("Electronic Arts").join("The Sims 3"));
-        // The caller may have supplied the Sims 3 root as its Documents value.
-        if is_name(&documents, "The Sims 3") {
-            add(documents);
+        // document_dir() is the authoritative OS Documents location;
+        // OneDrive/Documentos fallbacks use the same localized discovery.
+        if let Some(root) = root_from_hint(&documents) {
+            add(root);
+        }
+        if is_name(&documents, "Electronic Arts") {
+            add_roots_in_ea(&documents, &mut add);
+        } else {
+            add_roots_in_ea(&documents.join("Electronic Arts"), &mut add);
         }
     }
     roots
@@ -99,7 +147,7 @@ pub fn resolve_root(app: &AppHandle, hint: Option<&str>) -> Result<PathBuf, Stri
     let candidates = candidate_roots(documents, hint);
     choose_root(&candidates).ok_or_else(|| {
         format!(
-            "SIMS3_ROOT_NOT_FOUND: Could not locate The Sims 3 user-data folder (SavedSims, Library, Saves). Checked {} locations. Choose the 'The Sims 3' folder or select your Mods folder in Standard.",
+            "SIMS3_ROOT_NOT_FOUND: Could not locate a The Sims 3 user-data folder (SavedSims, Library, Saves). Checked {} locations. Choose the actual game folder under Electronic Arts (e.g. The Sims 3 / Os Sims 3 / Los Sims 3 / Les Sims 3) or select your Mods folder in Standard.",
             candidates.len()
         )
     })
@@ -140,4 +188,68 @@ mod tests {
         let parent = fixture("not-found");
         assert!(choose_root(&[parent]).is_none());
     }
+
+    #[test]
+    fn localized_game_folders_are_discovered_without_renaming() {
+        let parent = fixture("all-locales");
+        let docs = parent.join("Documentos");
+        for name in ["The Sims 3", "Os Sims 3", "Los Sims 3", "Les Sims 3", "Die Sims 3", "De Sims 3", "I Sims 3", "The Sims™ 3"] {
+            let root = docs.join("Electronic Arts").join(name);
+            fs::create_dir_all(root.join("Library")).unwrap();
+            assert!(sims3_folder_name(&root), "{name}");
+            assert_eq!(root_from_hint(&root.join("Library").join("Sim.package")), Some(root.clone()));
+        }
+        let candidates = candidate_roots(Some(docs.clone()), None);
+        for name in ["Os Sims 3", "Los Sims 3", "Les Sims 3", "Die Sims 3", "The Sims™ 3"] {
+            assert!(candidates.contains(&docs.join("Electronic Arts").join(name)), "{name} was not discovered");
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn unknown_localized_folder_is_found_by_sims3_specific_structure() {
+        let parent = fixture("structural-locale");
+        let root = parent.join("Documents").join("Electronic Arts").join("模拟人生 3");
+        fs::create_dir_all(root.join("SavedSims")).unwrap();
+        fs::create_dir_all(root.join("Saves").join("SunsetValley.sims3")).unwrap();
+        assert!(!sims3_folder_name(&root));
+        let candidates = candidate_roots(Some(parent.join("Documents")), None);
+        assert!(candidates.contains(&root));
+        assert_eq!(choose_root(&candidates), Some(root.clone()));
+        assert_eq!(root_from_hint(&root.join("Saves").join("SunsetValley.sims3")), Some(root));
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn sims4_folders_and_unrelated_ea_games_are_not_mistaken_for_sims3() {
+        let parent = fixture("no-sims4");
+        let ea = parent.join("Documents").join("Electronic Arts");
+        let sims4 = ea.join("The Sims 4");
+        let other = ea.join("Some Other Game");
+        fs::create_dir_all(sims4.join("Mods")).unwrap();
+        fs::create_dir_all(sims4.join("Saves")).unwrap();
+        fs::create_dir_all(other.join("Mods")).unwrap();
+        assert!(!is_game_root(&sims4));
+        assert!(!is_game_root(&other));
+        assert_eq!(root_from_hint(&sims4.join("Mods").join("X.package")), None);
+        let candidates = candidate_roots(Some(parent.join("Documents")), None);
+        assert_eq!(choose_root(&candidates), None);
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn onedrive_localized_root_and_explicit_hint_win_over_other_profiles() {
+        let parent = fixture("onedrive-localized");
+        let documents = parent.join("Documents");
+        let standard = documents.join("Electronic Arts").join("The Sims 3");
+        let localized = parent.join("OneDrive").join("Documentos").join("Electronic Arts").join("Os Sims 3");
+        fs::create_dir_all(standard.join("Library")).unwrap();
+        fs::create_dir_all(localized.join("SavedSims")).unwrap();
+        fs::create_dir_all(localized.join("Library")).unwrap();
+        let chosen = candidate_roots(Some(documents), Some(localized.join("Mods").join("Packages").to_string_lossy().as_ref()));
+        assert_eq!(choose_root(&chosen), Some(localized.clone()));
+        assert_eq!(root_from_hint(&localized.join("SavedSims").join("A.sim")), Some(localized));
+        fs::remove_dir_all(parent).unwrap();
+    }
 }
+
