@@ -30,6 +30,11 @@
 - Updated frontend identity regression tests to account for **7 + 1 targets** across the two workflows. **All eight CI jobs and artifact uploads passed** ([7-target matrix](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40901887521), [Linux i686](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902542706)). Independently inspected all eight ZIPs for CRC, correct executable and metadata, SHA-256 integrity, commit identity and PE/ELF/Mach-O machine architecture. These are build/artifact checks only; manual runtime tests remain release blockers.
 - Documented the complete artifact IDs and executable SHA-256 manifest in [Stage 6 report](RELATORIO_BETA2_ETAPA6.md). Linux i686 was built from a later workflow-only commit with the same application code as the other seven targets.
 
+### Improved — functional QA and release readiness (Stage 7, in progress)
+- Added a pre-release runtime smoke workflow that downloads already-built, hash-verified artifacts and launches the actual Tauri executable on Windows x64, Linux x64 and Linux i686 multiarch. All three jobs passed in [runtime smoke run #40910217778](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778); Linux screenshots and window/process evidence are archived.
+- Corrected literal `\\n` sequences in Unix `BUILD_INFO.txt` generation to real line breaks, detected while checking the Linux x64 artifact. A fresh seven-target build matrix is under validation; old artifacts remain valid binaries but have poorly formatted build metadata.
+- Added [Stage 7 functional QA plan](QA_BETA2_ETAPA7.md), distinguishing CI compile, binary integrity, virtual-display launches and still-pending real-file/hardware acceptance. No release is authorized by GUI launch alone.
+
 ### Improved — interface and accessibility (Stage 4)
 - Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
 - Keyboard navigation returns focus to the actual selected tab if an active verification or export blocks a requested tab change.
