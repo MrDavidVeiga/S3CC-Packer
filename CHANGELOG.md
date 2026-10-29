@@ -5,10 +5,15 @@
 **Development branch:** `beta/v3.1.0-beta2` · **Baseline:** official 3.1.0 Beta 1 from `main` (2026-10-29).
 
 ### Added
-- No new end-user features yet. This entry will include only functionality added **after** the Beta 1 baseline.
+- Seven targeted Rust regression tests for stale/ambiguous CSV and XLSX row references, real XLSX editing, ZIP failure cleanup, successful ZIP contents and preservation of existing archives.
 
 ### Improved / Fixed
-- No functional changes yet. Performance, verification, interface, Library, Save Game and CC Links findings will be logged here after they are implemented and tested.
+- **CC Links:** prevent accidental updates of another catalog entry when the CSV/XLSX file has been reordered after matching. Resolve the intended row by a unique normalized file name; abort with a clear error if the entry disappeared or multiple rows are ambiguous.
+- **CC Links:** stage CSV/XLSX changes in a uniquely named temporary file with the correct extension, validate the result and replace the original using a same-directory rename; keep the original and its backup if any step fails.
+- **CC Links:** stop claiming a backup was successfully restored without verifying the operation. A failed edit now reports that the catalog was not replaced and where the backup is stored.
+- **ZIP export:** treat directory traversal failures as errors instead of quietly omitting packages.
+- **ZIP export:** stream contents into a staged ZIP, then finalize it only after successful writing. Automatically remove failed ZIP files and staging directories, and use unique temporary folder names to reduce conflicts.
+- **ZIP export:** refuse to overwrite an existing ZIP rather than truncating it before a successful replacement is available.
 
 ### Changed — development setup only
 - Created the new Beta 2 development line from the full-featured Beta 1, with versioned window titles, branch documentation and artifact labels.
@@ -19,6 +24,8 @@
 - No application features or supported file formats have been removed.
 
 ### Known outstanding issues
+- Library and Standard scans still need per-file diagnostics for unreadable or corrupted inputs; affected packages can currently be skipped without a clear itemized warning.
+- Full-application smoke tests with real CSV/XLSX catalogs, merged CC and interrupted ZIP writes remain necessary; automated Rust/Node checks alone are insufficient.
 - Linux x86 (i686) needs a valid build/CI dependency path. Beta 1 shipped seven of eight planned architectures, not a confirmed Linux x86 binary.
 - Manual tests on real The Sims 3 packages, merged CC, Library files and saves are required before the Beta 2 prerelease.
 
