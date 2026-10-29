@@ -77,6 +77,67 @@ def run():
             }""")
             page.evaluate(standalone_js("src/winui-theme.js"))
             page.evaluate(standalone_js("src/winui-keyboard.js"))
+            # Stage 4: the initial DOM already exposes usable tab semantics,
+            # before any application async calls or native Tauri IPC.
+            for tab_id, pane_id, selected, index in [
+                ("mode-standard-btn", "packer-page", "true", "0"),
+                ("mode-library-btn", "library-page", "false", "-1"),
+                ("mode-save-btn", "save-page", "false", "-1"),
+            ]:
+                tab=page.locator("#"+tab_id)
+                assert tab.get_attribute("role")=="tab"
+                assert tab.get_attribute("aria-controls")==pane_id
+                assert tab.get_attribute("aria-selected")==selected
+                assert tab.get_attribute("tabindex")==index
+            # This browser-only click stub reproduces the tab class changes
+            # normally owned by app.js, without running Tauri IPC.
+            page.evaluate("""() => {
+              window.__blockTabActivation=false;
+              const tabs=[...document.querySelectorAll(".topbar-mode-switcher > .mode-btn")];
+              for(const tab of tabs) tab.addEventListener("click",()=>{
+                if(window.__blockTabActivation)return;
+                for(const item of tabs)item.classList.toggle("active",item===tab);
+              });
+            }""")
+            page.locator("#mode-standard-btn").focus()
+            page.locator("#mode-standard-btn").press("ArrowRight")
+            page.wait_for_function(
+              "()=>document.getElementById('mode-library-btn').getAttribute('aria-selected')==='true'"
+            )
+            assert page.locator("#mode-library-btn").evaluate("el=>document.activeElement===el")
+            page.locator("#mode-library-btn").press("Home")
+            page.wait_for_function(
+              "()=>document.getElementById('mode-standard-btn').getAttribute('aria-selected')==='true'"
+            )
+            page.evaluate("window.__blockTabActivation=true")
+            page.locator("#mode-standard-btn").press("ArrowRight")
+            assert page.locator("#mode-standard-btn").evaluate("el=>document.activeElement===el"), (
+                width,"Blocked tab must restore keyboard focus to active tab"
+            )
+            page.evaluate("window.__blockTabActivation=false")
+
+            # Navigation strip can scroll, but must never overlay Language or Theme.
+            nav_components=page.evaluate("""() => {
+              const bounds=selector=>{
+                const rect=document.querySelector(selector).getBoundingClientRect();
+                return {x:rect.x,right:rect.right,width:rect.width};
+              };
+              const strip=document.querySelector(".topbar-mode-switcher");
+              return {
+                tabs:bounds(".topbar-mode-switcher"),
+                language:bounds(".language-switcher"),
+                theme:bounds(".theme-control"),
+                scrollable:getComputedStyle(strip).overflowX,
+                tabsAll:[...strip.querySelectorAll(".mode-btn")].every(
+                  item=>getComputedStyle(item).whiteSpace==="nowrap"
+                )
+              };
+            }""")
+            assert nav_components["scrollable"]=="auto", (width,nav_components)
+            assert nav_components["tabsAll"], (width,nav_components)
+            assert nav_components["tabs"]["right"]<=nav_components["language"]["x"]+2, (width,nav_components)
+            assert nav_components["language"]["right"]<=nav_components["theme"]["x"]+2, (width,nav_components)
+
             titlebar=rect(page,".winui-titlebar")
             nav=rect(page,".topbar.winui-navview")
             main=rect(page,"#packer-page")
