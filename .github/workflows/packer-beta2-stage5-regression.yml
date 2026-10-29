@@ -77,6 +77,7 @@ jobs:
           $expected = @(
             'stage7_standard_scan_reports_corruption_without_losing_valid_cc',
             'stage7_downloads_reports_invalid_payload_without_flagging_thumbnail',
+            'stage7_delimiter_detection_ignores_titles_and_quoted_separators',
             'stage7_csv_catalog_reads_header_below_title_and_preserves_other_rows_on_save',
             'stage7_xlsx_catalog_reads_header_below_notes_and_updates_only_matching_item',
             'stage7_repeated_backup_creation_never_overwrites_previous_backup',
@@ -101,7 +102,7 @@ jobs:
           @(
             '## Packer Beta 2 — Stage 5'
             ''
-            '- Automated: frontend tests, full Rust workspace, five Stage 5 fixtures, six Stage 7 integrity tests and two malformed-DBPF core regressions.'
+            '- Automated: frontend tests, full Rust workspace, five Stage 5 fixtures, seven Stage 7 integrity tests and two malformed-DBPF core regressions.'
             '- Fixtures: generated synthetically; no personal save files or third-party CC committed.'
             '- NOT covered: actual end-user CC/merged packages, real Save Games, disk-full/fault-injected writes, Windows WebView2 interaction, performance benchmarking or non-Windows builds.'
             '- Release status: blocked pending platform and manual validation.'
