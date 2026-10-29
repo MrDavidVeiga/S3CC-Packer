@@ -1,5 +1,29 @@
 # Changelog — Veiga's S3CC Packer
 
+## [3.1.0 Beta 2] — Unreleased
+
+**Development branch:** `beta/v3.1.0-beta2` · **Baseline:** official 3.1.0 Beta 1 from `main` (2026-10-29).
+
+### Added
+- No new end-user features yet. This entry will include only functionality added **after** the Beta 1 baseline.
+
+### Improved / Fixed
+- No functional changes yet. Performance, verification, interface, Library, Save Game and CC Links findings will be logged here after they are implemented and tested.
+
+### Changed — development setup only
+- Created the new Beta 2 development line from the full-featured Beta 1, with versioned window titles, branch documentation and artifact labels.
+- Preserved the previous contents of `beta/v3.1.0-beta2` in `archive/v3.1.0-beta2-full-pre-rebase-20261029`.
+- Kept the eight portable target definitions for manual development builds; disabled release publishing for this stage.
+
+### Removed
+- No application features or supported file formats have been removed.
+
+### Known outstanding issues
+- Linux x86 (i686) needs a valid build/CI dependency path. Beta 1 shipped seven of eight planned architectures, not a confirmed Linux x86 binary.
+- Manual tests on real The Sims 3 packages, merged CC, Library files and saves are required before the Beta 2 prerelease.
+
+---
+
 ## [3.1.0 Beta 1] — 2026-10-27
 
 **Official prerelease:** [app-v3.1.0-beta1](https://github.com/MrDavidVeiga/S3CC-Packer/releases/tag/app-v3.1.0-beta1) · **Source:** `main`
