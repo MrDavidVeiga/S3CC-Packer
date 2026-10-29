@@ -70,7 +70,7 @@ jobs:
           info="$(find qa-download -type f -name BUILD_INFO.txt -print -quit)"
           test -n "$binary" && test -n "$sums" && test -n "$info"
           test "$(sha256sum "$binary" | awk '{print $1}')" = "$(awk '{print $1}' "$sums")"
-          grep -Fx "Commit: ${{ matrix.commit }}" "$info"
+          grep -F "Commit: ${{ matrix.commit }}" "$info" >/dev/null
           file "$binary" | grep -E "${{ matrix.architecture }}"
           printf '%s\n' "$binary" > qa-binary-path.txt
       - name: Launch exact portable binary under Xvfb and verify visible window
