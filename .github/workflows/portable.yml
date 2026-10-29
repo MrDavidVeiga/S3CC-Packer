@@ -8,6 +8,8 @@ on:
     paths: ['.github/workflows/portable.yml']
   workflow_dispatch:
 
+# Beta 2 eight-target CI: 7 native runners here + 1 native Debian ELF32 job.
+# Identity regression checks count the targets across both workflows.
 # Seven native-runner targets. Linux i686 is independently compiled in
 # .github/workflows/packer-beta2-linux-i686-ci.yml using native Debian i386.
 # Both workflows are triggered by one commit changing their workflow sources.

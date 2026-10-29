@@ -12,6 +12,7 @@ const html = read("../index.html");
 const changelog = read("../../CHANGELOG.md");
 const releasePolicy = read("../../BETAS_ATUAIS.md");
 const portable = read("../../.github/workflows/portable.yml");
+const linuxI686 = read("../../.github/workflows/packer-beta2-linux-i686-ci.yml");
 const publish = read("../../.github/workflows/publish.yml");
 
 function currentBeta() {
@@ -39,7 +40,17 @@ test("Packer v3.1.0 metadata and top-level app title are consistent", () => {
 test("Both betas are separately identified for builds and manual releases", () => {
   const beta = currentBeta();
   assert.ok(portable.includes("v3.1.0-Beta" + beta));
-  assert.equal((portable.match(/artifact_name: S3CC-Packer-v3\.1\.0-Beta[12]-/g) || []).length, 8);
+  const nativeTargets = (portable.match(/artifact_name: S3CC-Packer-v3\.1\.0-Beta[12]-/g) || []).length;
+  if (beta === 2) {
+    // The eight targets are split into seven native host runners and one
+    // native Debian i386 container to avoid mixed amd64/i386 WebKitGTK.
+    assert.equal(nativeTargets, 7);
+    assert.match(linuxI686, /name: S3CC-Packer-v3\.1\.0-Beta2-S3CC-Packer-Linux-x86/);
+    assert.match(linuxI686, /ELF 32-bit/);
+    assert.doesNotMatch(portable, /artifact_name:.*Linux-x86/);
+  } else {
+    assert.equal(nativeTargets, 8);
+  }
   assert.ok(publish.includes("tagName: app-v__VERSION__-beta" + beta));
   assert.ok(publish.includes("Beta " + beta));
   assert.ok(changelog.includes("[3.1.0 Beta " + beta + "]"));
