@@ -38,7 +38,7 @@ A verificação de Rust host x64 foi isolada do alvo i686, mas não elimina paco
 ### Tentativa separada com Ubuntu 24.04
 
 - [Execução inicial #40900691724](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40900691724): falhou porque `libayatana-appindicator3-dev:i386` e `libxdo-dev:i386` não foram encontrados.
-- [Nova execução #40900828406](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40900828406): removeu essas dependências opcionais da lista de instalação e tenta instalar o WebKitGTK de 32 bits, compilar o alvo `i686-unknown-linux-gnu` e comprovar o cabeçalho ELF 32-bit com `file`. **Resultado ainda pendente quando este relatório foi criado.**
+- [Nova execução #40900828406](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40900828406): removeu essas dependências ausentes da lista de instalação. **A instalação i386 do WebKitGTK no Ubuntu 24.04 passou** e o CI avançou para `cargo check --target i686-unknown-linux-gnu`. A compilação e a comprovação do binário ELF 32-bit continuam pendentes; não considerar esse target aprovado por antecipação.
 
 Nenhum executável Linux x86 é considerado funcional sem build bem-sucedido, validação de arquitetura e teste de execução.
 
