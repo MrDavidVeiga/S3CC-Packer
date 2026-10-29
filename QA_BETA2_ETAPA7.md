@@ -95,23 +95,23 @@ Checklist mínimo de segurança:
 - Testes: `stage7_standard_scan_reports_corruption_without_losing_valid_cc`, `stage7_downloads_reports_invalid_payload_without_flagging_thumbnail`, teste DBPF real da Library (agora conferindo os dois arquivos inválidos) e `scan_errors_are_counted_and_bounded_without_reading_user_files`.
 - **Critério pendente:** obter PASS da suite Rust na branch com estas correções; depois validar com arquivos reais em cópias. Só então classificar o bloqueio P1 de diagnósticos como resolvido.
 
-## 7. Integridade CC Links e ZIP — 29/10/2026 (CI pendente)
+## 7. Integridade CC Links e ZIP — 29/10/2026 (CI aprovada)
 
 **Alterações feitas na branch, não na release:**
 
 - **CSV/XLSX com prólogo:** localizar cabeçalho completo `Creator / File Name / URL` depois de títulos/notas, preservando linha absoluta real no `catalog_row`. Catálogos sem cabeçalho continuam incluindo a primeira linha de dados. Na edição, selecionar a linha pelo nome normalizado inequívoco, e não pela posição antiga.
-- **Backup de catálogo:** criar arquivo com nome de alta entropia e `create_new` para evitar sobrescrever backup pré-existente em salvamentos simultâneos. Exigir gravação e `sync_all`; se falhar, remover backup parcial. O original permanece disponível.
+- **Backup de catálogo:** criar arquivo com identificador de nanossegundos, processo e tentativa, usando `create_new` para evitar sobrescrever backup pré-existente em salvamentos simultâneos. Exigir gravação e `sync_all`; se falhar, remover backup parcial. O original permanece disponível.
 - **ZIP:** teste com falha determinística **após a gravação de uma entrada**. A exportação não pode aparecer finalizada, o arquivo temporário deve ser removido, os arquivos-fontes permanecem byte a byte idênticos e nova tentativa deve conseguir criar ZIP íntegro.
-- **CI dedicada:** agora exige explicitamente seis testes `stage7_*` (diagnósticos, cabeçalhos CSV/XLSX, backups e recuperação de ZIP), além de toda a suíte Rust/Node existente.
+- **CI dedicada:** agora exige explicitamente sete testes `stage7_*` (diagnósticos, cabeçalhos CSV/XLSX, backups e recuperação de ZIP), além de toda a suíte Rust/Node existente.
 
 **Limites:** o teste de falha injetada não reproduz exaustivamente disco cheio, desligamento abrupto, arquivos bloqueados em rede ou todas as políticas de permissões de cada SO. A execução com arquivos reais e os casos físicos continuam pendentes.
 
-**Estado:** implementação feita; aguardar o resultado final do [workflow de integridade](https://github.com/MrDavidVeiga/S3CC-Packer/actions/workflows/packer-beta2-stage5-regression.yml) e do build Windows. Não classificar os testes novos como aprovados sem verificação da execução.
+**Estado:** [workflow de integridade #40919456074](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40919456074) concluído com **success** (suite Rust integral e sete testes Stage 7 obrigatórios). O build Windows x64 de mesma revisão está no [workflow #40919455970](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40919455970), sujeito a conclusão independente. Testes físicos com catálogos reais, disco cheio e operações manuais permanecem pendentes.
 
 ## 5. Bloqueios conhecidos e regra de publicação
 
-- **P1 — correção implementada, validação pendente:** Standard/Library agora coletam e exibem diagnósticos de leitura/DBPF. A CI Rust e os testes com instalações reais ainda precisam passar antes do fechamento do risco; não declarar análise completa se houver falhas no relatório.
-- **P2:** linhas introdutórias acima do cabeçalho de XLSX e datasets reais ainda exigem QA.
+- **P1 — CI aprovada, QA real pendente:** Standard/Library agora coletam e exibem diagnósticos de leitura/DBPF; a regressão Rust passou, mas o comportamento com instalações reais ainda precisa ser confirmado.
+- **P2 — correção testada em CI:** títulos e notas acima do cabeçalho CSV/XLSX agora são tratados corretamente, com teste sintético aprovado; catálogos reais diversos ainda exigem QA.
 - **PENDENTE:** testes reais de GUI nas arquiteturas restantes; macOS e ARM64 ainda sem evidência de janela/fluxos reais.
 - **PENDENTE:** comportamento com disco cheio, interrupções, permissões e regressão de performance comparada.
 
