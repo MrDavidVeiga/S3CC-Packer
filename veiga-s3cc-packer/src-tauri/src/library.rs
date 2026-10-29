@@ -815,6 +815,106 @@ mod tests {
         saved_sim_display_name, sime_export_name,
     };
 
+    use super::{read_library_file, read_save_game, scan_dir_files, TYPE_LDES, TYPE_SIME};
+    use sims3_pack::dbpf::{Package as WritablePackage, ResourceEntry as WritableEntry};
+    use std::fs::{self, OpenOptions};
+    use std::io::{Seek, SeekFrom, Write};
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    // Real DBPF files generated in a temporary directory: exercise the same
+    // on-disk parser that reads SavedSims, Library and Meta.data at runtime.
+    fn stage5_fixture(label: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir()
+            .join(format!("veiga_beta2_stage5_{}_{}_{}", label, std::process::id(), nonce));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_stage5_dbpf(path: &Path, entries: &[(u32, u64, &[u8])]) {
+        let mut package = WritablePackage::new(path, false).unwrap();
+        let mut file = OpenOptions::new().read(true).write(true).open(path).unwrap();
+        file.seek(SeekFrom::Start(96)).unwrap();
+        for (resource_type, instance, bytes) in entries {
+            let offset = file.stream_position().unwrap() as u32;
+            file.write_all(bytes).unwrap();
+            package.entries.push(WritableEntry {
+                type_id: *resource_type,
+                group: 0,
+                id1: (*instance >> 32) as u32,
+                id2: *instance as u32,
+                instance: *instance,
+                chunk_offset: offset,
+                file_size: bytes.len() as u32,
+                mem_size: bytes.len() as u32,
+                compressed: 0,
+                unknown2: 0,
+            });
+        }
+        package.index_position = file.stream_position().unwrap() as u32;
+        drop(file);
+        package.write_index_and_header().unwrap();
+    }
+
+    #[test]
+    fn stage5_library_scans_real_dbpf_sims_and_lots_and_skips_invalid_files() {
+        let root = stage5_fixture("library");
+        let saved_sims = root.join("SavedSims");
+        let library = root.join("Library");
+        fs::create_dir_all(&saved_sims).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        let sim_file = saved_sims.join("João_Silva.sim");
+        let sim_data = fake_sime("João_Silva", 32);
+        write_stage5_dbpf(&sim_file, &[(TYPE_SIME, 0x123, &sim_data)]);
+        let lot_file = library.join("Maison_Soleil.package");
+        let lot_data = fake_ldes("", "Maison Soleil", "Desc", "", 20, 15, 1, 0);
+        write_stage5_dbpf(&lot_file, &[(TYPE_LDES, 0x456, &lot_data)]);
+        fs::write(saved_sims.join("Broken.sim"), b"INVALID DBPF").unwrap();
+        fs::write(library.join("Broken.package"), b"INVALID DBPF").unwrap();
+        fs::write(library.join("Not_Library.txt"), b"ignore").unwrap();
+
+        let mut found = Vec::new();
+        scan_dir_files(&saved_sims, "sim", true, "pt", &mut found).unwrap();
+        scan_dir_files(&library, "package", false, "fr", &mut found).unwrap();
+        assert_eq!(found.len(), 2, "invalid DBPF must not become fake Library items");
+        let sim = found.iter().find(|item| item.kind == "sim").unwrap();
+        assert_eq!(sim.file_name, "João_Silva.sim");
+        assert!(sim.name.contains("João"));
+        let lot = found.iter().find(|item| item.kind == "lot").unwrap();
+        assert_eq!(lot.name, "Maison Soleil");
+        assert_eq!(lot.lot_width, Some(20));
+        assert_eq!(lot.lot_height, Some(15));
+        assert!(read_library_file(&library.join("Broken.package"), false, "fr").is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage5_save_games_parse_actual_meta_dbpf_and_survive_missing_metadata() {
+        let root = stage5_fixture("saves");
+        let saves = root.join("Saves");
+        let save = saves.join("São Paulo.sims3");
+        let backup = saves.join("São Paulo.sims3.backup");
+        fs::create_dir_all(&save).unwrap();
+        fs::create_dir_all(&backup).unwrap();
+        let metadata = fake_save_meta("Sunset Valley", "Família Silva", "Casa", 0x77);
+        write_stage5_dbpf(&save.join("Meta.data"), &[(0x628A788F, 0x123, &metadata)]);
+        fs::write(backup.join("Meta.data"), b"truncated").unwrap();
+
+        let item = read_save_game(&save).unwrap();
+        assert_eq!(item.name, "São Paulo");
+        assert!(!item.is_backup);
+        assert_eq!(item.world_name.as_deref(), Some("Sunset Valley"));
+        assert_eq!(item.household_name.as_deref(), Some("Família Silva"));
+        let backup_item = read_save_game(&backup).unwrap();
+        assert!(backup_item.is_backup);
+        assert!(backup_item.name.contains("Backup"));
+        assert!(backup_item.world_name.is_none(), "corrupt Meta.data must not panic");
+        assert!(read_save_game(&save.join("Meta.data")).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+
     fn fake_sime(export_name: &str, file_name_offset: usize) -> Vec<u8> {
         let encoded = export_name.encode_utf16().collect::<Vec<_>>();
         let mut data = vec![0u8; file_name_offset];
