@@ -58,6 +58,8 @@ jobs:
               test -f /usr/include/xdo.h
               test -e /usr/lib/i386-linux-gnu/libxdo.so
               echo "Verified native i386 WebKitGTK, Ayatana and libxdo"
+              # The frontend identity regression now counts seven native
+              # matrix targets plus this isolated eighth Linux i686 target.
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
                 | sh -s -- -y --profile minimal --default-toolchain stable
               . "$HOME/.cargo/env"
