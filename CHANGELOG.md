@@ -15,6 +15,14 @@
 - **ZIP export:** stream contents into a staged ZIP, then finalize it only after successful writing. Automatically remove failed ZIP files and staging directories, and use unique temporary folder names to reduce conflicts.
 - **ZIP export:** refuse to overwrite an existing ZIP rather than truncating it before a successful replacement is available.
 
+### Fixed — DBPF integrity and regression coverage (Stage 5)
+- **Corrupted packages:** the shared DBPF parser now rejects truncated headers, out-of-range index offsets and invalid resource ranges with a normal error instead of panicking. This prevents a malformed Library file from interrupting the entire scan.
+- **Library:** added on-disk synthetic DBPF tests for SavedSims and lot packages with Unicode names, alongside corrupt files that must not be presented as valid items.
+- **Save Game:** added an on-disk `Meta.data` DBPF test that checks Unicode household metadata and safe fallback for missing/corrupt backup metadata.
+- **CC Links:** added CSV and XLSX regression tests proving ambiguous catalog edits leave the original file byte-for-byte unchanged and do not leave temporary files.
+- **ZIP:** added a nested, accented-path archive roundtrip verifying both package count and exact byte contents.
+- **CI:** introduced a Windows Stage 5 workflow requiring the full Rust workspace, frontend suite, the five new on-disk fixture tests and two DBPF boundary tests. Generated fixtures do not contain third-party CC or personal saves.
+
 ### Improved — interface and accessibility (Stage 4)
 - Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
 - Keyboard navigation returns focus to the actual selected tab if an active verification or export blocks a requested tab change.
