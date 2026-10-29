@@ -3,7 +3,9 @@ name: Portable Builds
 run-name: Packer v3.1.0 Beta 2 portable builds by @${{ github.actor }}
 
 on:
-  # Build manually during development; no automatic beta release.
+  push:
+    branches: [beta/v3.1.0-beta2]
+    paths: ['.github/workflows/portable.yml']
   workflow_dispatch:
 
 jobs:
@@ -133,10 +135,12 @@ jobs:
         run: npm test
 
       - name: Check Rust workspace
-        run: cargo check --workspace
+        if: matrix.target != 'i686-unknown-linux-gnu'
+        run: cargo check --locked --workspace
 
       - name: Run Rust tests
-        run: cargo test --workspace
+        if: matrix.target != 'i686-unknown-linux-gnu'
+        run: cargo test --locked --workspace
 
       - name: Check Linux i686 target with i386 pkg-config
         if: matrix.target == 'i686-unknown-linux-gnu'
@@ -144,7 +148,7 @@ jobs:
           PKG_CONFIG_ALLOW_CROSS: "1"
           PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
           CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc
-        run: cargo check --workspace --target i686-unknown-linux-gnu
+        run: cargo check --locked --workspace --target i686-unknown-linux-gnu
 
       - name: Build portable binary
         if: matrix.target != 'i686-unknown-linux-gnu'
