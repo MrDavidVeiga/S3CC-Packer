@@ -1040,6 +1040,7 @@ fn save_csv_catalog(
             .map_err(|e| format!("Could not create temporary CSV catalog: {e}"))?;
         let mut writer = WriterBuilder::new()
             .delimiter(delimiter)
+            .flexible(true) // Title/notes above header may have fewer columns.
             .from_writer(staging_file);
         for row in &rows {
             writer
