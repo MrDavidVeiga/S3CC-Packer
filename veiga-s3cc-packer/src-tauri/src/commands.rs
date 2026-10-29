@@ -29,6 +29,7 @@ use walkdir::WalkDir;
 use zip::write::FileOptions;
 
 use crate::merge_manifest::{is_manifest_tgi, read_from_dbpf, MergeManifest};
+use crate::scan_diagnostics::ScanDiagnostics;
 
 const TYPE_CASP: u32 = 0x034AEECB;
 const TYPE_FACE: u32 = 0x0358B08A;
@@ -256,6 +257,7 @@ pub struct VerifyStats {
 pub struct VerifyResult {
     pub items: Vec<FoundPackage>,
     pub stats: VerifyStats,
+    pub diagnostics: ScanDiagnostics,
 }
 
 #[derive(Debug, Deserialize)]
@@ -6486,15 +6488,46 @@ fn scan_package_container(
     aggregate_by_file: bool,
     find_keys: &HashSet<String>,
     results: &mut Vec<DetectedCandidate>,
-    mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
     language: &str,
 ) {
+    scan_package_container_checked(path, source_type, output_rel_dir, force_clone,
+        aggregate_by_file, find_keys, results, saved_sim_candidates, language, None);
+}
+
+// The verifier passes a diagnostics recorder. The legacy wrapper retains
+// the test helper API without parsing or reading any source a second time.
+fn scan_package_container_checked(
+    path: &Path,
+    source_type: &str,
+    output_rel_dir: &str,
+    force_clone: bool,
+    aggregate_by_file: bool,
+    find_keys: &HashSet<String>,
+    results: &mut Vec<DetectedCandidate>,
+    mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    language: &str,
+    mut diagnostics: Option<&mut ScanDiagnostics>,
+) {
+    if let Some(report) = diagnostics.as_deref_mut() { report.scanned(); }
     let path_str = path.to_string_lossy().to_string();
-    let Ok(package_bytes) = read_dbpf_bytes(&path_str) else {
-        return;
+    let package_bytes = match read_dbpf_bytes(&path_str) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if let Some(report) = diagnostics.as_deref_mut() {
+                report.error(source_type, path, format!("Package read failed: {error}"));
+            }
+            return;
+        }
     };
-    let Ok(package) = DBPF::new(&package_bytes) else {
-        return;
+    let package = match DBPF::new(&package_bytes) {
+        Ok(package) => package,
+        Err(error) => {
+            if let Some(report) = diagnostics.as_deref_mut() {
+                report.error(source_type, path, format!("Invalid DBPF: {error:?}"));
+            }
+            return;
+        }
     };
     let all_keys = collect_all_package_keys(&package);
     let merge_manifest = read_from_dbpf(&package)
@@ -6598,24 +6631,61 @@ fn sims3pack_dbpf_count(path: &Path, pack: &sims3_pack::ts3pack::Sims3Pack) -> u
 
 fn scan_downloads_container(
     path: &Path,
-    _aggregate_by_file: bool,
+    aggregate_by_file: bool,
     find_keys: &HashSet<String>,
     results: &mut Vec<DetectedCandidate>,
     saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
     language: &str,
 ) {
-    let Ok(sims3pack) = read_sims3pack(path) else {
-        return;
+    scan_downloads_container_checked(path, aggregate_by_file, find_keys, results,
+        saved_sim_candidates, language, None);
+}
+
+fn scan_downloads_container_checked(
+    path: &Path,
+    _aggregate_by_file: bool,
+    find_keys: &HashSet<String>,
+    results: &mut Vec<DetectedCandidate>,
+    saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    language: &str,
+    mut diagnostics: Option<&mut ScanDiagnostics>,
+) {
+    if let Some(report) = diagnostics.as_deref_mut() { report.scanned(); }
+    let sims3pack = match read_sims3pack(path) {
+        Ok(pack) => pack,
+        Err(error) => {
+            if let Some(report) = diagnostics.as_deref_mut() {
+                report.error("downloads", path, format!("Sims3Pack read failed: {error:?}"));
+            }
+            return;
+        }
     };
     let mut saved_sim_candidates = saved_sim_candidates;
     let multi_file_pack = sims3pack_dbpf_count(path, &sims3pack) > 1;
 
     for packaged in sims3pack.packaged_files.iter().filter(|pf| pf.length > 0) {
-        let Ok(payload) = read_packaged_payload(path, &sims3pack, packaged) else {
-            continue;
+        let payload = match read_packaged_payload(path, &sims3pack, packaged) {
+            Ok(payload) => payload,
+            Err(error) => {
+                if let Some(report) = diagnostics.as_deref_mut() {
+                    report.error("downloads", path, format!("Embedded '{}': {error:?}", packaged.name));
+                }
+                continue;
+            }
         };
-        let Ok(package) = DBPF::new(&payload) else {
+        // Sims3Pack containers may include thumbnails and other non-DBPF
+        // attachments. Do not report those as broken package resources.
+        if !payload.starts_with(b"DBPF") && !packaged.name.to_ascii_lowercase().ends_with(".package") {
             continue;
+        }
+        let package = match DBPF::new(&payload) {
+            Ok(package) => package,
+            Err(error) => {
+                if let Some(report) = diagnostics.as_deref_mut() {
+                    report.error("downloads", path, format!("Embedded '{}': invalid DBPF: {error:?}", packaged.name));
+                }
+                continue;
+            }
         };
 
         let all_keys = collect_all_package_keys(&package);
@@ -7285,18 +7355,25 @@ fn verify_non_sim_ccs_legacy(
         return Ok(VerifyResult {
             items: Vec::new(),
             stats: verify_stats_for_items(&find_keys, &[], 0, None),
+            diagnostics: ScanDiagnostics::default(),
         });
     }
 
     let mut results = Vec::new();
+    let mut diagnostics = ScanDiagnostics::default();
     emit_progress(app, 10, "Reading the selected Sim or Lot...");
 
     if let Some(mods_folder) = payload.mods_folder.as_deref() {
         emit_progress(app, 25, "Scanning Mods/Packages...");
-        for entry in WalkDir::new(mods_folder)
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
+        for entry in WalkDir::new(mods_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("mods", error.path().unwrap_or(Path::new(mods_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
             if !entry.path().is_file() {
                 continue;
             }
@@ -7324,7 +7401,8 @@ fn verify_non_sim_ccs_legacy(
                 &mut results,
                 None,
                 &payload.language,
-            );
+            ,
+                Some(&mut diagnostics));
         }
     }
 
@@ -7332,10 +7410,15 @@ fn verify_non_sim_ccs_legacy(
         if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
             if Path::new(downloads_folder).is_dir() {
                 emit_progress(app, 55, "Scanning Downloads...");
-                for entry in WalkDir::new(downloads_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
+                for entry in WalkDir::new(downloads_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("downloads", error.path().unwrap_or(Path::new(downloads_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
                     if !entry.path().is_file() {
                         continue;
                     }
@@ -7350,7 +7433,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, &payload.language);
+                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, &payload.language,Some(&mut diagnostics));
                 }
             }
         }
@@ -7360,10 +7443,15 @@ fn verify_non_sim_ccs_legacy(
         if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
             if Path::new(dcbackup_folder).is_dir() {
                 emit_progress(app, 72, "Scanning DCBackup...");
-                for entry in WalkDir::new(dcbackup_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
+                for entry in WalkDir::new(dcbackup_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("dcbackup", error.path().unwrap_or(Path::new(dcbackup_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
                     if !entry.path().is_file() {
                         continue;
                     }
@@ -7388,7 +7476,8 @@ fn verify_non_sim_ccs_legacy(
                         &mut results,
                         None,
                         &payload.language,
-                    );
+                    ,
+                Some(&mut diagnostics));
                 }
             }
         }
@@ -7398,10 +7487,15 @@ fn verify_non_sim_ccs_legacy(
         if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
             if Path::new(dccache_folder).is_dir() {
                 emit_progress(app, 88, "Scanning DCCache...");
-                for entry in WalkDir::new(dccache_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
+                for entry in WalkDir::new(dccache_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("dccache", error.path().unwrap_or(Path::new(dccache_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
                     if !entry.path().is_file() {
                         continue;
                     }
@@ -7426,7 +7520,8 @@ fn verify_non_sim_ccs_legacy(
                         &mut results,
                         None,
                         &payload.language,
-                    );
+                    ,
+                Some(&mut diagnostics));
                 }
             }
         }
@@ -7441,7 +7536,7 @@ fn verify_non_sim_ccs_legacy(
         None,
     );
     emit_progress(app, 100, "Done.");
-    Ok(VerifyResult { items, stats })
+    Ok(VerifyResult { items, stats, diagnostics })
 }
 
 #[tauri::command]
@@ -7456,19 +7551,26 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         return Ok(VerifyResult {
             items: Vec::new(),
             stats: verify_stats_for_items(&find_keys, &[], 0, None),
+            diagnostics: ScanDiagnostics::default(),
         });
     }
 
     let mut results = Vec::new();
+    let mut diagnostics = ScanDiagnostics::default();
     let mut saved_sim_candidates = Vec::new();
     emit_progress(app, 10, "Reading SavedSim dependency group...");
 
     if let Some(mods_folder) = payload.mods_folder.as_deref() {
         emit_progress(app, 25, "Scanning Mods/Packages...");
-        for entry in WalkDir::new(mods_folder)
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
+        for entry in WalkDir::new(mods_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("mods", error.path().unwrap_or(Path::new(mods_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
             if !entry.path().is_file() {
                 continue;
             }
@@ -7496,7 +7598,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                 &mut results,
                 Some(&mut saved_sim_candidates),
                 &payload.language,
-            );
+            ,
+                Some(&mut diagnostics));
         }
     }
 
@@ -7504,10 +7607,15 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
             if Path::new(downloads_folder).is_dir() {
                 emit_progress(app, 55, "Scanning Downloads...");
-                for entry in WalkDir::new(downloads_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
+                for entry in WalkDir::new(downloads_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("downloads", error.path().unwrap_or(Path::new(downloads_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
                     if !entry.path().is_file() {
                         continue;
                     }
@@ -7529,7 +7637,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &mut results,
                         Some(&mut saved_sim_candidates),
                         &payload.language,
-                    );
+                    ,
+                Some(&mut diagnostics));
                 }
             }
         }
@@ -7539,10 +7648,15 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
             if Path::new(dcbackup_folder).is_dir() {
                 emit_progress(app, 72, "Scanning DCBackup...");
-                for entry in WalkDir::new(dcbackup_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
+                for entry in WalkDir::new(dcbackup_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("dcbackup", error.path().unwrap_or(Path::new(dcbackup_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
                     if !entry.path().is_file() {
                         continue;
                     }
@@ -7567,7 +7681,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &mut results,
                         Some(&mut saved_sim_candidates),
                         &payload.language,
-                    );
+                    ,
+                Some(&mut diagnostics));
                 }
             }
         }
@@ -7577,10 +7692,15 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
             if Path::new(dccache_folder).is_dir() {
                 emit_progress(app, 88, "Scanning DCCache...");
-                for entry in WalkDir::new(dccache_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
+                for entry in WalkDir::new(dccache_folder).into_iter() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    diagnostics.error("dccache", error.path().unwrap_or(Path::new(dccache_folder)),
+                        format!("Directory traversal failed: {error}"));
+                    continue;
+                }
+            };
                     if !entry.path().is_file() {
                         continue;
                     }
@@ -7605,7 +7725,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &mut results,
                         Some(&mut saved_sim_candidates),
                         &payload.language,
-                    );
+                    ,
+                Some(&mut diagnostics));
                 }
             }
         }
@@ -7629,7 +7750,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         None,
     );
     emit_progress(app, 100, "Done.");
-    Ok(VerifyResult { items, stats })
+    Ok(VerifyResult { items, stats, diagnostics })
 }
 
 fn verify_ccs_by_usage(app: &AppHandle, payload: &VerifyPayload) -> Result<VerifyResult, String> {
@@ -7644,6 +7765,7 @@ fn verify_ccs_by_usage(app: &AppHandle, payload: &VerifyPayload) -> Result<Verif
         return Ok(VerifyResult {
             items: Vec::new(),
             stats: verify_stats_for_items(&usage_data.all_keys, &[], 0, Some(&usage_data)),
+            diagnostics: ScanDiagnostics::default(),
         });
     }
 
@@ -7669,7 +7791,7 @@ fn verify_ccs_by_usage(app: &AppHandle, payload: &VerifyPayload) -> Result<Verif
     );
     let items = apply_usage_contexts_to_found_items(found.items, &usage_data);
     emit_progress(app, 100, "Done.");
-    Ok(VerifyResult { items, stats })
+    Ok(VerifyResult { items, stats, diagnostics: found.diagnostics })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
