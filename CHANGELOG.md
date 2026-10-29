@@ -27,7 +27,8 @@
 - Split eight-target development CI into **seven native-runner builds** plus an independent **Linux i686** build, avoiding incompatible multiarch WebKitGTK development packages on Ubuntu 22.04.
 - Successfully built the previously blocked **Linux x86** Tauri executable via Ubuntu 24.04 cross-compilation and verified an actual `ELF 32-bit Intel 80386` binary and its SHA-256 hash. This is a newly verified **build target**, not a new user-facing Packer feature.
 - Added build/commit identification and SHA-256 manifests to the seven conventional portable artifacts; Linux i686 retains mandatory ELF32 verification and a checksum.
-- Updated frontend identity regression tests to account for **7 + 1 targets** across the two workflows. Build completion on every platform and manual runtime tests remain release blockers.
+- Updated frontend identity regression tests to account for **7 + 1 targets** across the two workflows. **All eight CI jobs and artifact uploads passed** ([7-target matrix](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40901887521), [Linux i686](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902542706)). Independently inspected all eight ZIPs for CRC, correct executable and metadata, SHA-256 integrity, commit identity and PE/ELF/Mach-O machine architecture. These are build/artifact checks only; manual runtime tests remain release blockers.
+- Documented the complete artifact IDs and executable SHA-256 manifest in [Stage 6 report](RELATORIO_BETA2_ETAPA6.md). Linux i686 was built from a later workflow-only commit with the same application code as the other seven targets.
 
 ### Improved — interface and accessibility (Stage 4)
 - Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
@@ -47,8 +48,8 @@
 ### Known outstanding issues
 - Library and Standard scans still need per-file diagnostics for unreadable or corrupted inputs; affected packages can currently be skipped without a clear itemized warning.
 - Full-application smoke tests with real CSV/XLSX catalogs, merged CC and interrupted ZIP writes remain necessary; automated Rust/Node checks alone are insufficient.
-- Linux x86 (i686) needs a valid build/CI dependency path. Beta 1 shipped seven of eight planned architectures, not a confirmed Linux x86 binary.
-- Manual tests on real The Sims 3 packages, merged CC, Library files and saves are required before the Beta 2 prerelease.
+- Linux x86 (i686) now has a verified ELF32 build and SHA-256-checked ZIP; **launching/running it on a real 32-bit Linux installation is still untested**. Beta 1 shipped seven of eight planned architectures.
+- Manual tests on real The Sims 3 packages, merged CC, Library files and saves are required before the Beta 2 prerelease. The Windows, Linux and macOS executables also require functional launch/UI smoke testing beyond CI build success.
 
 ---
 
