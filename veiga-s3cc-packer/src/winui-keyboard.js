@@ -83,7 +83,19 @@ for(const tabList of document.querySelectorAll(".topbar-mode-switcher,[role=tabl
     if (index<0||!items.length)return;
     e.preventDefault();
     const next=moveIndex(items,index,e.key);
-    if(next>=0){items[next].tabIndex=0;items[next].focus();items[next].click();}
+    if(next>=0){
+      items[next].focus();
+      items[next].click(); // the app remains authoritative for accepting tab changes
+      // A running verification/export may reject the click. Do not leave
+      // keyboard focus on a tab that is not actually selected.
+      queueMicrotask(()=>{
+        syncTabAttributes();
+        const selected=items.find(tab=>tab.classList.contains("active"));
+        if(selected && selected!==items[next]){
+          selected.focus({preventScroll:true});
+        }
+      });
+    }
   });
 }
 for(const list of document.querySelectorAll(".package-list,.resource-list")) {
