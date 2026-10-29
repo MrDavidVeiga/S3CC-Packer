@@ -7097,31 +7097,66 @@ fn apply_usage_contexts_to_found_items(
     expanded
 }
 
+// Protect partially generated output when an export fails. The temporary ZIP
+// lives beside the destination so the final rename stays on one filesystem.
+struct RemoveTemporaryFile(PathBuf);
+impl Drop for RemoveTemporaryFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+struct RemoveTemporaryDirectory(PathBuf);
+impl Drop for RemoveTemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
+    if zip_path.exists() {
+        return Err(format!(
+            "Destination ZIP already exists and was not overwritten: {}. Choose another destination.",
+            zip_path.display()
+        ));
+    }
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    let temporary_zip = zip_path.with_extension(format!(
+        "zip.veiga-part-{}-{nonce}", std::process::id()
+    ));
+    let file = OpenOptions::new().write(true).create_new(true)
+        .open(&temporary_zip)
+        .map_err(|e| format!("Could not create temporary ZIP '{}': {e}", temporary_zip.display()))?;
+    let _cleanup = RemoveTemporaryFile(temporary_zip.clone());
     let base = root.parent().unwrap_or(root);
-    let file = File::create(zip_path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(file);
     let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
-    for entry in WalkDir::new(root)
-        .into_iter()
-        .filter_map(|entry| entry.ok())
-    {
+    // Do not skip WalkDir failures: a ZIP that omits unreadable CC is not a
+    // successful export. Stream file contents to avoid buffering entire files.
+    for entry in WalkDir::new(root) {
+        let entry = entry.map_err(|e| format!("Cannot enumerate ZIP input: {e}"))?;
         if !entry.path().is_file() {
             continue;
         }
-        let rel = entry
-            .path()
-            .strip_prefix(base)
+        let rel = entry.path().strip_prefix(base)
             .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let bytes = std::fs::read(entry.path()).map_err(|e| e.to_string())?;
+            .to_string_lossy().replace('\\', "/");
+        let mut source = File::open(entry.path()).map_err(|e| format!(
+            "Cannot read file '{}' for ZIP: {e}", entry.path().display()
+        ))?;
         zip.start_file(rel, options).map_err(|e| e.to_string())?;
-        zip.write_all(&bytes).map_err(|e| e.to_string())?;
+        std::io::copy(&mut source, &mut zip)
+            .map_err(|e| format!("Failed to write ZIP entry '{}': {e}", entry.path().display()))?;
     }
 
-    zip.finish().map_err(|e| e.to_string())?;
+    let completed = zip.finish().map_err(|e| e.to_string())?;
+    completed.sync_all().map_err(|e| e.to_string())?;
+    drop(completed);
+    std::fs::rename(&temporary_zip, zip_path).map_err(|e| {
+        format!("Could not finalize ZIP '{}': {e}", zip_path.display())
+    })?;
     Ok(())
 }
 
@@ -7182,11 +7217,18 @@ fn output_zip_path(destination: &str, input_path: &str) -> PathBuf {
 fn temporary_output_root() -> Result<PathBuf, String> {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis();
-    let root = std::env::temp_dir().join(format!("veiga_s3cc_packer_{nonce}"));
-    create_dir_all(&root).map_err(|e| e.to_string())?;
-    Ok(root)
+        .map_err(|e| e.to_string())?.as_nanos();
+    for attempt in 0..16u32 {
+        let root = std::env::temp_dir().join(format!(
+            "veiga_s3cc_packer_{}_{nonce}_{attempt}", std::process::id()
+        ));
+        match std::fs::create_dir(&root) {
+            Ok(()) => return Ok(root),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Cannot create temporary export folder: {e}")),
+        }
+    }
+    Err("Could not allocate a unique temporary export folder.".to_string())
 }
 
 fn preview_from_package(package: &DBPF<'_>, key: Option<&str>) -> Option<String> {
@@ -7695,6 +7737,7 @@ fn zip_ccs_inner(payload: ExportPayload) -> Result<String, String> {
     let base_name = output_base_name(&payload.input_file);
     let zip_path = output_zip_path(&payload.dest_folder, &payload.input_file);
     let temp_root = temporary_output_root()?;
+    let _staging_cleanup = RemoveTemporaryDirectory(temp_root.clone());
     let staged_root = temp_root.join(&base_name);
     let input_keys = input_match_keys(&payload.input_file)?;
     prepare_output_tree(&staged_root, &payload.selected_items, Some(&input_keys))?;
@@ -7702,7 +7745,6 @@ fn zip_ccs_inner(payload: ExportPayload) -> Result<String, String> {
         copy_library_input_file(&staged_root, &payload.input_file)?;
     }
     zip_tree(&staged_root, &zip_path)?;
-    let _ = std::fs::remove_dir_all(&temp_root);
     Ok(zip_path.display().to_string())
 }
 
@@ -10875,4 +10917,51 @@ mod tests {
         )));
         std::fs::remove_dir_all(temp).unwrap();
     }
+    #[test]
+    fn zip_tree_is_fail_closed_when_source_folder_is_missing() {
+        let temp = temporary_test_dir("zip_missing_folder");
+        let source = temp.join("missing");
+        let zip_path = temp.join("result.zip");
+        let result = zip_tree(&source, &zip_path);
+        assert!(result.is_err());
+        assert!(!zip_path.exists(), "a failed ZIP export must never appear complete");
+        let partials = std::fs::read_dir(&temp).unwrap().count();
+        assert_eq!(partials, 0, "a failed ZIP must clean up its temporary file");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn zip_tree_does_not_truncate_an_existing_export() {
+        let temp = temporary_test_dir("zip_existing_export");
+        let source = temp.join("packages");
+        create_dir_all(&source).unwrap();
+        std::fs::write(source.join("Hair.package"), b"Test package").unwrap();
+        let destination = temp.join("existing.zip");
+        std::fs::write(&destination, b"original export").unwrap();
+        let result = zip_tree(&source, &destination);
+        assert!(result.unwrap_err().contains("already exists"));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"original export");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn zip_tree_writes_valid_archive_and_cleans_staging_on_completion() {
+        let temp = temporary_test_dir("zip_valid");
+        let source = temp.join("Sim");
+        create_dir_all(&source).unwrap();
+        std::fs::write(source.join("Skin.package"), b"skin data").unwrap();
+        let destination = temp.join("skin.zip");
+        zip_tree(&source, &destination).unwrap();
+        let archive = File::open(&destination).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        let mut contents = String::new();
+        zip.by_name("Sim/Skin.package").unwrap().read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "skin data");
+        let leftover = std::fs::read_dir(&temp).unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains("veiga-part"));
+        assert!(!leftover);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
 }
