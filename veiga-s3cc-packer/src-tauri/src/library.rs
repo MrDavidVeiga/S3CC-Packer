@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use sims3_core::dbpf::DBPF;
 use tauri::{AppHandle, Manager};
+use crate::scan_diagnostics::ScanDiagnostics;
 
 const TYPE_SIME: u32 = 0x04F88964;
 const TYPE_SIMO: u32 = 0x025ED6F4;
@@ -43,6 +44,7 @@ pub struct LibraryItem {
 #[serde(rename_all = "camelCase")]
 pub struct LibraryScanResult {
     pub items: Vec<LibraryItem>,
+    pub diagnostics: ScanDiagnostics,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -489,10 +491,10 @@ fn file_stem(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-fn read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Option<LibraryItem> {
-    let metadata = fs::metadata(path).ok()?;
-    let bytes = fs::read(path).ok()?;
-    let package = DBPF::new(&bytes).ok()?;
+fn checked_read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Result<Option<LibraryItem>, String> {
+    let metadata = fs::metadata(path).map_err(|e| format!("Metadata read failed: {e}"))?;
+    let bytes = fs::read(path).map_err(|e| format!("File read failed: {e}"))?;
+    let package = DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF: {e:?}"))?;
     let types = package.files.iter().map(|entry| entry.resource_type).collect::<Vec<_>>();
     let has_sim = forced_sim || types.iter().any(|value| *value == TYPE_SIME || SIM_THUMBS.contains(value));
     let has_household = types.iter().any(|value| *value == TYPE_FAMD || HOUSEHOLD_THUMBS.contains(value));
@@ -507,7 +509,8 @@ fn read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Option<Lib
     } else if has_sim {
         "sim"
     } else {
-        return None;
+        // Valid DBPF without Library, household, lot or SavedSim resources.
+        return Ok(None);
     };
 
     let stem = file_stem(path);
@@ -543,11 +546,11 @@ fn read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Option<Lib
         (None, None, None, None)
     };
 
-    Some(LibraryItem {
+    Ok(Some(LibraryItem {
         id: path.display().to_string(),
         kind: kind.to_string(),
         name,
-        file_name: path.file_name()?.to_string_lossy().to_string(),
+        file_name: path.file_name().ok_or_else(|| "Missing filename".to_string())?.to_string_lossy().to_string(),
         path: path.display().to_string(),
         thumbnail_base64,
         created_at: unix_seconds(metadata.created()),
@@ -561,7 +564,13 @@ fn read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Option<Lib
         lot_height,
         lot_type,
         lot_subtype,
-    })
+    }))
+}
+
+// Compatibility helper for existing on-disk parser tests.
+#[cfg(test)]
+fn read_library_file(path: &Path, forced_sim: bool, ui_lang: &str) -> Option<LibraryItem> {
+    checked_read_library_file(path, forced_sim, ui_lang).ok().flatten()
 }
 
 fn scan_dir_files(
@@ -570,17 +579,25 @@ fn scan_dir_files(
     forced_sim: bool,
     ui_lang: &str,
     out: &mut Vec<LibraryItem>,
+    diagnostics: &mut ScanDiagnostics,
 ) -> Result<(), String> {
     let read_dir = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Cannot read {}: {error}", dir.display())),
-    };
-    for entry in read_dir.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
+        Err(error) => {
+            diagnostics.error("library", dir, format!("Directory read failed: {error}"));
+            return Ok(());
         }
+    };
+    for entry in read_dir {
+        let entry = match entry {
+            Ok(value) => value,
+            Err(error) => {
+                diagnostics.error("library", dir, format!("Directory entry failed: {error}"));
+                continue;
+            }
+        };
+        let path = entry.path();
         let matches_extension = path
             .extension()
             .and_then(|value| value.to_str())
@@ -589,8 +606,19 @@ fn scan_dir_files(
         if !matches_extension {
             continue;
         }
-        if let Some(item) = read_library_file(&path, forced_sim, ui_lang) {
-            out.push(item);
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => (),
+            Ok(_) => continue,
+            Err(error) => {
+                diagnostics.error("library", &path, format!("File metadata failed: {error}"));
+                continue;
+            }
+        };
+        diagnostics.scanned();
+        match checked_read_library_file(&path, forced_sim, ui_lang) {
+            Ok(Some(item)) => out.push(item),
+            Ok(None) => (), // Valid package that is not a Library item.
+            Err(error) => diagnostics.error("library", &path, error),
         }
     }
     Ok(())
@@ -607,10 +635,11 @@ pub async fn scan_library(
     // Tauri's main thread while the Library spinner is displayed.
     tauri::async_runtime::spawn_blocking(move || -> Result<LibraryScanResult, String> {
         let mut items = Vec::new();
-        scan_dir_files(&root.join("SavedSims"), "sim", true, &lang, &mut items)?;
-        scan_dir_files(&root.join("Library"), "package", false, &lang, &mut items)?;
+        let mut diagnostics = ScanDiagnostics::default();
+        scan_dir_files(&root.join("SavedSims"), "sim", true, &lang, &mut items, &mut diagnostics)?;
+        scan_dir_files(&root.join("Library"), "package", false, &lang, &mut items, &mut diagnostics)?;
         items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        Ok(LibraryScanResult { items })
+        Ok(LibraryScanResult { items, diagnostics })
     })
     .await
     .map_err(|e| format!("Library scan failed: {e}"))?
@@ -816,6 +845,7 @@ mod tests {
     };
 
     use super::{read_library_file, read_save_game, scan_dir_files, TYPE_LDES, TYPE_SIME};
+    use crate::scan_diagnostics::ScanDiagnostics;
     use sims3_pack::dbpf::{Package as WritablePackage, ResourceEntry as WritableEntry};
     use std::fs::{self, OpenOptions};
     use std::io::{Seek, SeekFrom, Write};
@@ -875,9 +905,15 @@ mod tests {
         fs::write(library.join("Not_Library.txt"), b"ignore").unwrap();
 
         let mut found = Vec::new();
-        scan_dir_files(&saved_sims, "sim", true, "pt", &mut found).unwrap();
-        scan_dir_files(&library, "package", false, "fr", &mut found).unwrap();
+        let mut diagnostics = ScanDiagnostics::default();
+        scan_dir_files(&saved_sims, "sim", true, "pt", &mut found, &mut diagnostics).unwrap();
+        scan_dir_files(&library, "package", false, "fr", &mut found, &mut diagnostics).unwrap();
         assert_eq!(found.len(), 2, "invalid DBPF must not become fake Library items");
+        assert_eq!(diagnostics.scanned_files, 4);
+        assert_eq!(diagnostics.failed_files, 2, "both corrupted files must be reported");
+        assert_eq!(diagnostics.issues.len(), 2);
+        assert!(diagnostics.issues.iter().any(|x| x.path.ends_with("Broken.sim") && x.reason.contains("DBPF")));
+        assert!(diagnostics.issues.iter().any(|x| x.path.ends_with("Broken.package") && x.reason.contains("DBPF")));
         let sim = found.iter().find(|item| item.kind == "sim").unwrap();
         assert_eq!(sim.file_name, "João_Silva.sim");
         assert!(sim.name.contains("João"));
