@@ -10,7 +10,7 @@
 | Linux i686 | PASS (CI, ELF32 real) | [run 40902542706](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902542706) |
 | ZIP, checksums, arquitetura PE/ELF/Mach-O e build info | PASS (8/8, estático) | [Relatório Etapa 6](RELATORIO_BETA2_ETAPA6.md) |
 | Testes Rust/Node com fixtures sintéticas | PASS (CI anterior) | [Etapa 5](RELATORIO_BETA2_ETAPA5.md) |
-| Abrir janela Windows x64 e Linux x64/x86 no sistema | PENDING (novo teste) | [Workflow de runtime](.github/workflows/packer-beta2-runtime-smoke.yml) |
+| Abrir janela Windows x64 e Linux x64/x86 no runner | PASS (Windows x64, Linux x64 e Linux i686 multiarch; execução com evidência) | [Run Windows/Linux 40910217778](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778) · [primeiro Linux i686 40909673708](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40909673708) |
 | Usar arquivos reais do The Sims 3 | PENDING (requer amostras e QA humano) | Este documento |
 | Abrir em instalações reais dos oito targets | PENDING | Este documento |
 
@@ -18,17 +18,25 @@ O teste de Linux x86 em Ubuntu 24.04 multiarch demonstra execução de um proces
 
 O workflow de runtime baixa **os executáveis já auditados**, valida commit, SHA-256 e arquitetura; abre o executável em ambiente gráfico e preserva logs/evidências. A existência de um processo e de janela não comprova o funcionamento das operações do aplicativo.
 
+### Primeiras provas de runtime (29/10/2026)
+
+- [Windows x64](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40909673708): process ID `3812`, janela `Veiga's S3CC Packer v3.1.0 | Beta 2`, handle `196798`; **PASS** para abertura de janela.
+- [Linux i686](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40909673708): executável ELF32 carregou `libwebkit2gtk-4.1.so.0` i386, processo permaneceu ativo e janela 1280×800 foi mapeada; screenshot e logs preservados no artefato `Packer-Beta2-Linux-x86-runtime-evidence`. **PASS** de execução Linux 32-bit em userspace multiarch, não teste em instalação i386 nativa.
+- [Linux x64](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778): Tauri em Ubuntu/Xvfb abriu a janela 1280×800 e permaneceu ativo; screenshot e logs no artefato `Packer-Beta2-Linux-x64-runtime-evidence`. **PASS** para abertura.
+- **Falha corrigida na validação, não no executável:** a primeira rodada Linux x64 bloqueou antes do launch porque `BUILD_INFO.txt` Unix continha `\\n` literal no lugar de quebras de linha (metadado gerado com escaping incorreto). O workflow de runtime foi compatibilizado com o artefato histórico, e o gerador de artefatos Unix foi corrigido em `.github/workflows/portable.yml` no commit `583f03fd`. [Nova matriz 7 alvos](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910016046) em validação; seus novos artefatos e metadados precisam de nova conferência antes da distribuição.
+- As evidências verificam **abertura e renderização inicial** (Linux) e abertura da janela (Windows). Não representam aprovação de cliques, diálogos nativos, fluxos CC, salvamentos nem arquivo reais.
+
 ## 2. Matriz de abertura e interação real
 
 Preencher **PASS / FAIL / SKIP / PENDING** e linkar evidências. Nenhuma arquitetura deve virar PASS somente por compilar.
 
 | Target | Abertura real | UI funcional / pastas | Operações com arquivos reais |
 | --- | --- | --- | --- |
-| Windows x64 | PENDING | PENDING | PENDING |
+| Windows x64 | PASS (runner Windows 2022; janela e título, não instalação do usuário) | PENDING | PENDING |
 | Windows x86 | PENDING | PENDING | PENDING |
 | Windows ARM64 | PENDING | PENDING | PENDING |
-| Linux x64 | PENDING | PENDING | PENDING |
-| Linux x86 | PENDING | PENDING | PENDING |
+| Linux x64 | PASS (runner Ubuntu/Xvfb; janela e screenshot, não instalação do usuário) | PENDING | PENDING |
+| Linux x86 | PASS (Ubuntu multiarch com libs i386/Xvfb; não SO Linux 32-bit nativo) | PENDING | PENDING |
 | Linux ARM64 | PENDING | PENDING | PENDING |
 | macOS Intel | PENDING | PENDING | PENDING |
 | macOS Apple Silicon | PENDING | PENDING | PENDING |
