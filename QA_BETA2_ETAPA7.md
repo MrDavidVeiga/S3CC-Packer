@@ -1,0 +1,87 @@
+# Veiga's S3CC Packer v3.1.0 Beta 2 — QA pré-release (Etapa 7)
+
+**Início:** 29/10/2026 · **Branch:** `beta/v3.1.0-beta2` · **Situação:** em andamento, release bloqueada.
+
+## 1. Evidência disponível (não confundir com testes manuais)
+
+| Evidência | Estado | Referência |
+| --- | --- | --- |
+| Matriz dos 7 targets usuais | PASS (CI) | [run 40901887521](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40901887521) |
+| Linux i686 | PASS (CI, ELF32 real) | [run 40902542706](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902542706) |
+| ZIP, checksums, arquitetura PE/ELF/Mach-O e build info | PASS (8/8, estático) | [Relatório Etapa 6](RELATORIO_BETA2_ETAPA6.md) |
+| Testes Rust/Node com fixtures sintéticas | PASS (CI anterior) | [Etapa 5](RELATORIO_BETA2_ETAPA5.md) |
+| Abrir janela Windows x64 e Linux x64/x86 no sistema | PENDING (novo teste) | [Workflow de runtime](.github/workflows/packer-beta2-runtime-smoke.yml) |
+| Usar arquivos reais do The Sims 3 | PENDING (requer amostras e QA humano) | Este documento |
+| Abrir em instalações reais dos oito targets | PENDING | Este documento |
+
+O teste de Linux x86 em Ubuntu 24.04 multiarch demonstra execução de um processo ELF32 com bibliotecas i386 **se aprovar**; não equivale a iniciar o aplicativo num sistema operacional Linux *inteiramente* de 32 bits. Janelas em Xvfb/runner também não substituem uso humano.
+
+O workflow de runtime baixa **os executáveis já auditados**, valida commit, SHA-256 e arquitetura; abre o executável em ambiente gráfico e preserva logs/evidências. A existência de um processo e de janela não comprova o funcionamento das operações do aplicativo.
+
+## 2. Matriz de abertura e interação real
+
+Preencher **PASS / FAIL / SKIP / PENDING** e linkar evidências. Nenhuma arquitetura deve virar PASS somente por compilar.
+
+| Target | Abertura real | UI funcional / pastas | Operações com arquivos reais |
+| --- | --- | --- | --- |
+| Windows x64 | PENDING | PENDING | PENDING |
+| Windows x86 | PENDING | PENDING | PENDING |
+| Windows ARM64 | PENDING | PENDING | PENDING |
+| Linux x64 | PENDING | PENDING | PENDING |
+| Linux x86 | PENDING | PENDING | PENDING |
+| Linux ARM64 | PENDING | PENDING | PENDING |
+| macOS Intel | PENDING | PENDING | PENDING |
+| macOS Apple Silicon | PENDING | PENDING | PENDING |
+
+Em cada sistema, conferir: início e fechamento sem crash, identificação `v3.1.0 | Beta 2`, idioma PT/EN/ES, tema, navegação por teclado, dimensões 820×620 e 1280×800, rolagem e legibilidade a 100%/125%/150% onde aplicável. No Linux, registrar bibliotecas/versão WebKitGTK; no Windows, versão do WebView2.
+
+## 3. Roteiro por módulo (usar **cópias** e dados de teste)
+
+### Standard
+- [ ] Abrir pasta de Mods/Packages; confirmar `.package`, `.dbc`, `.ebc` e amostras `.sims3pack` suportadas pelo fluxo correspondente, sem extrapolar capacidades.
+- [ ] Detectar CC simples e mesclado, recursos CASP/TONE/IMG/GEOM/TXTC quando aplicáveis; inspecionar nomes, contagens e miniaturas.
+- [ ] Misturar um package válido e outro truncado/corrompido. Preservar resultados válidos e **registrar erro/aviso explícito de itens não processados**.
+- [ ] Testar caminhos Unicode/acentuados e pastas profundas; nenhum arquivo original deve ser alterado.
+
+### Library
+- [ ] Localizar `Documents/Electronic Arts/Os Sims 3`, `The Sims 3` e OneDrive redirecionado sem renomear pastas.
+- [ ] Listar Sims em `SavedSims` e lotes em `Library`; comparar contagem, nomes e miniaturas com fontes.
+- [ ] Misturar DBPF normal, truncado e inacessível; sem crash e sem anunciar análise completa quando um item foi ignorado.
+
+### Save Game
+- [ ] Carregar `.sims3`, `.sims3.backup` e `Meta.data` reais em cópias isoladas.
+- [ ] Conferir nome de família/mundo, fallback de metadados e integridade em casos de backup incompleto.
+- [ ] Confirmar que verificações/leitura não alteraram os saves originais (hashes antes/depois).
+
+### CC Links (CSV/XLSX)
+- [ ] Identificar CC correspondente no CSV e XLSX; exportar links e validar correspondência por item.
+- [ ] Reordenar/inserir linhas depois da identificação: jamais editar linha errada.
+- [ ] Duplicar nomes de arquivos: impedir gravação ambígua e preservar bytes do catálogo.
+- [ ] Simular erro de gravação, arquivo bloqueado, permissões insuficientes; conferir backup, mensagem correta e limpeza de temporários.
+- [ ] Testar cabeçalho XLSX após linhas introdutórias; registrar resultado explicitamente (risco P2 conhecido).
+
+### ZIP/exportação e recuperação
+- [ ] Exportar árvore com subpastas e nomes Unicode; inspecionar quantidade e SHA-256 dos packages no ZIP.
+- [ ] Testar destino já existente, sem substituir arquivo não autorizado.
+- [ ] Simular falha/interrupção, diretório inacessível e, quando seguro, baixo espaço em volume temporário descartável.
+- [ ] Validar limpeza do staging e ausência de ZIP final parcial; repetir exportação.
+
+## 4. Evidência para cada caso
+
+Registrar: **data, sistema operacional/arquitetura, commit/build SHA, tipo de arquivo de entrada, passos, esperado, observado, PASS/FAIL/SKIP, logs e screenshot**. Se SKIP, escrever o motivo (ambiente/fixture ausente), nunca contabilizar como PASS. Arquivos reais, saves pessoais e CC de terceiros **não devem ser anexados a CI pública**, publicados no repositório ou incluídos em screenshots sem cuidado com dados privados.
+
+Checklist mínimo de segurança:
+- [ ] Criar cópia dos originais e registrar hash SHA-256 antes dos testes.
+- [ ] Testar exclusivamente na cópia, em pasta temporária; não renomear/apagar a instalação do jogo.
+- [ ] Comparar hashes originais depois de cada operação; nenhum processamento destrutivo implícito.
+- [ ] Guardar logs/screenshot úteis sem incorporar CC privado.
+- [ ] Reproduzir e corrigir falhas críticas antes de desbloquear a release.
+
+## 5. Bloqueios conhecidos e regra de publicação
+
+- **P1:** itens ilegíveis/corrompidos podem ser ignorados sem diagnóstico por arquivo em Standard/Library. Validar e corrigir ou tomar decisão explícita documentada; não declarar análise completa se houve perdas silenciosas.
+- **P2:** linhas introdutórias acima do cabeçalho de XLSX e datasets reais ainda exigem QA.
+- **PENDENTE:** testes reais de GUI nas arquiteturas restantes; macOS e ARM64 ainda sem evidência de janela/fluxos reais.
+- **PENDENTE:** comportamento com disco cheio, interrupções, permissões e regressão de performance comparada.
+
+**Gate para Etapa 7/release:** somente marcar pronto após finalizar testes automatizados, não haver falha crítica de integridade/perda de dados, resolver os bloqueios de alto risco, concluir QA funcional com registros verificáveis e revisar README/CHANGELOG. Até lá, manter `main`, tag `app-v3.1.0-beta1` e release oficial **inalterados**.
