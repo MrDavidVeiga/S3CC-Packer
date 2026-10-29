@@ -7986,6 +7986,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn stage7_standard_scan_reports_corruption_without_losing_valid_cc() {
+        let temp = temporary_test_dir("stage7_standard_diagnostics");
+        let good = temp.join("Chair.package");
+        let bad = temp.join("Broken.package");
+        let instance = 0xABCDEFu64;
+        write_test_package(&good, &[(TYPE_OBJD, instance, b"chair")]);
+        std::fs::write(&bad, b"INVALID DBPF").unwrap();
+        let key = key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD, resource_group: 0, instance
+        });
+        let keys = HashSet::from([key]);
+        let mut found = Vec::new();
+        let mut diagnostics = ScanDiagnostics::default();
+        scan_package_container_checked(&good, "mods", "Packages", false, false,
+            &keys, &mut found, None, "en", Some(&mut diagnostics));
+        scan_package_container_checked(&bad, "mods", "Packages", false, false,
+            &keys, &mut found, None, "en", Some(&mut diagnostics));
+        assert_eq!(found.len(), 1, "valid CC must remain in the results");
+        assert_eq!(diagnostics.scanned_files, 2);
+        assert_eq!(diagnostics.failed_files, 1);
+        assert!(diagnostics.issues[0].path.ends_with("Broken.package"));
+        assert!(diagnostics.issues[0].reason.contains("DBPF")
+            || diagnostics.issues[0].reason.contains("Package read failed"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn stage7_downloads_reports_invalid_payload_without_flagging_thumbnail() {
+        let temp = temporary_test_dir("stage7_downloads_diagnostics");
+        let valid = temp.join("Good.package");
+        write_test_package(&valid, &[(TYPE_OBJD, 0x555, b"resource")]);
+        let pack = temp.join("Mixed.sims3pack");
+        write_test_sims3pack(&pack, &[
+            ("Good.package", std::fs::read(&valid).unwrap()),
+            ("Corrupt.package", b"NOT DBPF".to_vec()),
+            ("thumbnail.png", vec![0x89, b'P', b'N', b'G', 0, 0, 0, 0]),
+        ]);
+        let key = key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD, resource_group: 0, instance: 0x555
+        });
+        let mut found = Vec::new();
+        let mut diagnostics = ScanDiagnostics::default();
+        scan_downloads_container_checked(&pack, false, &HashSet::from([key]),
+            &mut found, None, "en", Some(&mut diagnostics));
+        assert_eq!(found.len(), 1);
+        assert_eq!(diagnostics.scanned_files, 1);
+        assert_eq!(diagnostics.failed_files, 1);
+        assert!(diagnostics.issues[0].reason.contains("Corrupt.package"));
+        assert!(diagnostics.issues[0].reason.contains("DBPF"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     fn found_for_source(source_type: &str, id: &str, name: &str) -> FoundPackage {
         FoundPackage {
             id: id.to_string(),
