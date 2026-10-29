@@ -284,6 +284,20 @@ fn optional_catalog_indices(headers: &[String]) -> (Option<usize>, Option<usize>
     )
 }
 
+// A catalog may contain a title, notes or empty lines above its real header.
+// Search for a complete, recognized header first; preserve headerless catalogs
+// by treating the first nonempty row as data if none can be identified.
+fn catalog_header_position(rows: &[Vec<String>]) -> Result<(usize, bool), String> {
+    let first_nonempty = rows.iter()
+        .position(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .ok_or_else(|| "The catalog is empty.".to_string())?;
+    if let Some(header) = rows.iter().position(|row| detected_catalog_indices(row).is_some()) {
+        Ok((header, true))
+    } else {
+        Ok((first_nonempty, false))
+    }
+}
+
 fn entries_from_rows_with_offset(
     rows: Vec<Vec<String>>,
     row_offset: u32,
@@ -298,20 +312,18 @@ fn entries_from_rows_with_offset(
         return Err("The catalog is empty.".to_string());
     }
 
-    let first_row = rows
-        .first()
-        .map(|(_, row)| row.clone())
-        .ok_or_else(|| "The catalog is empty.".to_string())?;
+    let header_rows = rows.iter().map(|(_, row)| row.clone()).collect::<Vec<_>>();
+    let (header_position, has_headers) = catalog_header_position(&header_rows)?;
+    let first_row = &header_rows[header_position];
     if first_row.len() < 3 {
         return Err(
             "The catalog needs at least three columns: Creator, File Name and URL.".to_string(),
         );
     }
 
-    let detected_headers = detected_catalog_indices(&first_row);
-    let (creator_idx, file_idx, url_idx, tumblr_idx) = catalog_indices(&first_row);
-    let (type_idx, resource_type_idx, instance_idx, tgi_idx) = optional_catalog_indices(&first_row);
-    let data_start = if detected_headers.is_some() { 1 } else { 0 };
+    let (creator_idx, file_idx, url_idx, tumblr_idx) = catalog_indices(first_row);
+    let (type_idx, resource_type_idx, instance_idx, tgi_idx) = optional_catalog_indices(first_row);
+    let data_start = if has_headers { header_position + 1 } else { 0 };
     let required_max = creator_idx.max(file_idx).max(url_idx);
 
     let mut entries = Vec::new();
@@ -777,37 +789,46 @@ fn is_writable_catalog(path: &Path) -> bool {
     matches!(catalog_extension(path).as_str(), "csv" | "xlsx")
 }
 
-fn catalog_backup_path(path: &Path) -> Result<PathBuf, String> {
+fn catalog_backup_path(path: &Path, attempt: usize) -> Result<PathBuf, String> {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
-    let stem = path
-        .file_stem()
+    let stem = path.file_stem()
         .map(|value| value.to_string_lossy().to_string())
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "catalog".to_string());
     let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis();
-    let file_name = if extension.is_empty() {
-        format!("{stem}.backup-{stamp}")
-    } else {
-        format!("{stem}.backup-{stamp}.{extension}")
-    };
-    Ok(parent.join(file_name))
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    let base = format!("{stem}.backup-{stamp}-{}-{attempt}", std::process::id());
+    Ok(parent.join(if extension.is_empty() { base } else { format!("{base}.{extension}") }))
 }
 
 fn create_catalog_backup(path: &Path) -> Result<PathBuf, String> {
-    let backup = catalog_backup_path(path)?;
-    std::fs::copy(path, &backup).map_err(|e| {
-        format!(
-            "Could not create catalog backup '{}' from '{}': {}",
-            backup.display(),
-            path.display(),
-            e
-        )
-    })?;
-    Ok(backup)
+    use std::io::Write;
+    // create_new prevents a concurrent or rapid save from silently replacing
+    // an older backup. If copy/sync fails, the incomplete backup is removed.
+    for attempt in 0..32 {
+        let backup = catalog_backup_path(path, attempt)?;
+        let file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&backup) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Could not create catalog backup '{}': {error}", backup.display())),
+        };
+        let result = (|| -> std::io::Result<()> {
+            let mut source = std::fs::File::open(path)?;
+            let mut target = file;
+            std::io::copy(&mut source, &mut target)?;
+            target.flush()?;
+            target.sync_all()
+        })();
+        match result {
+            Ok(()) => return Ok(backup),
+            Err(error) => {
+                let _ = std::fs::remove_file(&backup);
+                return Err(format!("Could not complete catalog backup '{}': {error}", backup.display()));
+            }
+        }
+    }
+    Err("Could not allocate a unique catalog backup after 32 attempts.".to_string())
 }
 
 // Staging stays in the destination directory so the final rename is on one
@@ -1061,20 +1082,15 @@ fn read_first_workbook_layout(
         .rows()
         .map(|row| row.iter().map(|cell| cell.to_string()).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    let first_nonempty = rows
-        .iter()
-        .position(|row| row.iter().any(|cell| !cell.trim().is_empty()))
-        .ok_or_else(|| "The catalog is empty.".to_string())?;
-    let headers = rows[first_nonempty].clone();
-    let detected = detected_catalog_indices(&headers);
-    let indices = catalog_indices(&headers);
+    let (header_position, has_headers) = catalog_header_position(&rows)?;
+    let indices = catalog_indices(&rows[header_position]);
     Ok((
         rows,
         start_row,
         start_col,
-        first_nonempty,
+        header_position,
         indices,
-        detected.is_some(),
+        has_headers,
     ))
 }
 
