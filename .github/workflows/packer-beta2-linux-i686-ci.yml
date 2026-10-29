@@ -9,6 +9,8 @@ on:
 permissions:
   contents: read
 
+# Eighth Beta 2 target; the other seven run in portable.yml.
+# This build requires a real ELF32 binary before an artifact is uploaded.
 jobs:
   linux-i686:
     name: Debian Bookworm i386 - full Tauri ELF32

@@ -8,6 +8,9 @@ on:
     paths: ['.github/workflows/portable.yml']
   workflow_dispatch:
 
+# Seven native-runner targets. Linux i686 is independently compiled in
+# .github/workflows/packer-beta2-linux-i686-ci.yml using native Debian i386.
+# Both workflows are triggered by one commit changing their workflow sources.
 jobs:
   build-portable:
     name: ${{ matrix.artifact_name }}
@@ -40,12 +43,6 @@ jobs:
             binary_name: veiga-s3cc-packer
             artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x64
 
-          - platform: ubuntu-22.04
-            target: i686-unknown-linux-gnu
-            build_args: --target i686-unknown-linux-gnu --no-bundle
-            binary_name: veiga-s3cc-packer
-            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x86
-
           - platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             build_args: --target aarch64-unknown-linux-gnu --no-bundle
@@ -74,7 +71,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Linux dependencies
-        if: startsWith(matrix.platform, 'ubuntu') && matrix.target != 'i686-unknown-linux-gnu'
+        if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -87,27 +84,6 @@ jobs:
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev
-
-      - name: Install Linux x86 dependencies
-        if: matrix.target == 'i686-unknown-linux-gnu'
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          # Host amd64 headers are needed by 'cargo check/test --workspace'.
-          # Target i386 headers are needed by the cross-compiled portable.
-          sudo apt-get install -y \
-            gcc-i686-linux-gnu \
-            g++-i686-linux-gnu \
-            pkg-config \
-            libgtk-3-dev:amd64 \
-            libwebkit2gtk-4.1-dev:amd64 \
-            libayatana-appindicator3-dev:amd64 \
-            libxdo-dev:amd64 \
-            libssl-dev:amd64 \
-            librsvg2-dev:amd64 \
-            libwebkit2gtk-4.1-dev:i386 \
-            libssl-dev:i386 \
-            librsvg2-dev:i386
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -135,35 +111,13 @@ jobs:
         run: npm test
 
       - name: Check Rust workspace
-        if: matrix.target != 'i686-unknown-linux-gnu'
         run: cargo check --locked --workspace
 
       - name: Run Rust tests
-        if: matrix.target != 'i686-unknown-linux-gnu'
         run: cargo test --locked --workspace
 
-      - name: Check Linux i686 target with i386 pkg-config
-        if: matrix.target == 'i686-unknown-linux-gnu'
-        env:
-          PKG_CONFIG_ALLOW_CROSS: "1"
-          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc
-        run: cargo check --locked --workspace --target i686-unknown-linux-gnu
-
       - name: Build portable binary
-        if: matrix.target != 'i686-unknown-linux-gnu'
         working-directory: veiga-s3cc-packer
-        run: npm run tauri build -- ${{ matrix.build_args }}
-
-      - name: Build Linux x86 portable binary
-        if: matrix.target == 'i686-unknown-linux-gnu'
-        working-directory: veiga-s3cc-packer
-        env:
-          PKG_CONFIG_ALLOW_CROSS: "1"
-          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          CC_i686_unknown_linux_gnu: i686-linux-gnu-gcc
-          CXX_i686_unknown_linux_gnu: i686-linux-gnu-g++
-          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc
         run: npm run tauri build -- ${{ matrix.build_args }}
 
       - name: Locate Windows binary
@@ -203,12 +157,43 @@ jobs:
 
           echo "artifact_path=$file_path" >> "$GITHUB_OUTPUT"
 
+      - name: Create Windows checksum and build identity
+        if: startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -Type Directory -Force portable-metadata | Out-Null
+          $binary = "${{ steps.locate_windows.outputs.artifact_path }}"
+          $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $binary -Leaf)" | Set-Content portable-metadata/SHA256SUMS.txt -Encoding ascii
+          "Commit: $env:GITHUB_SHA" | Set-Content portable-metadata/BUILD_INFO.txt
+          "Target: ${{ matrix.artifact_name }}" | Add-Content portable-metadata/BUILD_INFO.txt
+          "Validation: cargo check + cargo test + Tauri portable build" | Add-Content portable-metadata/BUILD_INFO.txt
+
+      - name: Create Unix checksum and build identity
+        if: ${{ !startsWith(matrix.platform, 'windows') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p portable-metadata
+          binary="${{ steps.locate_unix.outputs.artifact_path }}"
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$binary" | sed "s|  .*|  $(basename "$binary")|" > portable-metadata/SHA256SUMS.txt
+          else
+            shasum -a 256 "$binary" | sed "s|  .*|  $(basename "$binary")|" > portable-metadata/SHA256SUMS.txt
+          fi
+          printf 'Commit: %s\\nTarget: %s\\nValidation: cargo check + cargo test + Tauri portable build\\n' \
+            "$GITHUB_SHA" "${{ matrix.artifact_name }}" > portable-metadata/BUILD_INFO.txt
+
       - name: Upload Windows portable
         if: startsWith(matrix.platform, 'windows')
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
-          path: ${{ steps.locate_windows.outputs.artifact_path }}
+          path: |
+            ${{ steps.locate_windows.outputs.artifact_path }}
+            portable-metadata/SHA256SUMS.txt
+            portable-metadata/BUILD_INFO.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -217,7 +202,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
-          path: ${{ steps.locate_unix.outputs.artifact_path }}
+          path: |
+            ${{ steps.locate_unix.outputs.artifact_path }}
+            portable-metadata/SHA256SUMS.txt
+            portable-metadata/BUILD_INFO.txt
           if-no-files-found: error
           retention-days: 30
 
