@@ -7184,6 +7184,12 @@ impl Drop for RemoveTemporaryDirectory {
 }
 
 fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
+    zip_tree_impl(root, zip_path, None)
+}
+
+// A deterministic fault point lets regression tests check cleanup after
+// some archive entries have already been written, without relying on disk-full.
+fn zip_tree_impl(root: &Path, zip_path: &Path, fail_after_entries: Option<usize>) -> Result<(), String> {
     if zip_path.exists() {
         return Err(format!(
             "Destination ZIP already exists and was not overwritten: {}. Choose another destination.",
@@ -7202,6 +7208,7 @@ fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
     let base = root.parent().unwrap_or(root);
     let mut zip = zip::ZipWriter::new(file);
     let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut written_entries = 0usize;
 
     // Do not skip WalkDir failures: a ZIP that omits unreadable CC is not a
     // successful export. Stream file contents to avoid buffering entire files.
@@ -7219,6 +7226,10 @@ fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
         zip.start_file(rel, options).map_err(|e| e.to_string())?;
         std::io::copy(&mut source, &mut zip)
             .map_err(|e| format!("Failed to write ZIP entry '{}': {e}", entry.path().display()))?;
+        written_entries += 1;
+        if fail_after_entries == Some(written_entries) {
+            return Err(format!("Injected ZIP write failure after {written_entries} entries"));
+        }
     }
 
     let completed = zip.finish().map_err(|e| e.to_string())?;
@@ -11096,6 +11107,36 @@ mod tests {
         )));
         std::fs::remove_dir_all(temp).unwrap();
     }
+    #[test]
+    fn stage7_zip_mid_write_failure_does_not_publish_or_leave_partial_output() {
+        let temp = temporary_test_dir("stage7_zip_failed_mid_stream");
+        let source = temp.join("Packages");
+        create_dir_all(&source).unwrap();
+        std::fs::write(source.join("A.package"), vec![1u8; 65536]).unwrap();
+        std::fs::write(source.join("B.package"), vec![2u8; 65536]).unwrap();
+        let destination = temp.join("result.zip");
+        let original_a = std::fs::read(source.join("A.package")).unwrap();
+        let original_b = std::fs::read(source.join("B.package")).unwrap();
+        let err = zip_tree_impl(&source, &destination, Some(1)).unwrap_err();
+        assert!(err.contains("Injected ZIP write failure"));
+        assert!(!destination.exists(), "A failed staged archive cannot appear finalized");
+        assert_eq!(std::fs::read(source.join("A.package")).unwrap(), original_a);
+        assert_eq!(std::fs::read(source.join("B.package")).unwrap(), original_b);
+        assert!(!std::fs::read_dir(&temp).unwrap().filter_map(Result::ok)
+            .any(|item| item.file_name().to_string_lossy().contains("veiga-part")),
+            "temporary ZIP must be cleaned on failure");
+        // Recovery must be possible immediately without manual cleanup.
+        zip_tree(&source, &destination).unwrap();
+        let archive = File::open(&destination).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        assert_eq!(zip.len(), 2);
+        let mut bytes = Vec::new();
+        zip.by_name("Packages/B.package").unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, original_b);
+        drop(zip);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn zip_tree_is_fail_closed_when_source_folder_is_missing() {
         let temp = temporary_test_dir("zip_missing_folder");
