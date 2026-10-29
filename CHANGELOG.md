@@ -35,6 +35,12 @@
 - Corrected literal `\\n` sequences in Unix `BUILD_INFO.txt` generation to real line breaks, detected while checking the Linux x64 artifact. A fresh seven-target build matrix is under validation; old artifacts remain valid binaries but have poorly formatted build metadata.
 - Added [Stage 7 functional QA plan](QA_BETA2_ETAPA7.md), distinguishing CI compile, binary integrity, virtual-display launches and still-pending real-file/hardware acceptance. No release is authorized by GUI launch alone.
 
+### Fixed — file-scan diagnostics (Stage 7, pending CI)
+- **Standard:** collect non-fatal errors for unreadable/corrupt packages in Mods, DCBackup, DCCache and Sims3Pack payloads, plus directory traversal failures. Preserve valid matching CC when other source files fail.
+- **Library:** return per-file DBPF/IO failures, including the source path and reason, instead of silently discarding invalid entries; preserve valid Sims/lots.
+- **UI:** expandable PT/EN/ES warning details with total checked/failed files and a bounded list of affected paths and reasons (up to 200 entries, plus omitted count).
+- **Regression coverage:** added on-disk tests for valid + broken package mixtures, bad embedded Sims3Pack resources and bounded diagnostics. **Changes remain subject to a passing Rust CI and real-file QA before publication.**
+
 ### Improved — interface and accessibility (Stage 4)
 - Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
 - Keyboard navigation returns focus to the actual selected tab if an active verification or export blocks a requested tab change.
