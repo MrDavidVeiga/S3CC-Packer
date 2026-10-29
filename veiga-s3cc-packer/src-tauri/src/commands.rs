@@ -7391,7 +7391,7 @@ fn verify_non_sim_ccs_legacy(
 
             let relative_dir = mods_output_relative_dir(Path::new(mods_folder), entry.path());
 
-            scan_package_container(
+            scan_package_container_checked(
                 entry.path(),
                 "mods",
                 &relative_dir,
@@ -7400,9 +7400,7 @@ fn verify_non_sim_ccs_legacy(
                 &find_keys,
                 &mut results,
                 None,
-                &payload.language,
-            ,
-                Some(&mut diagnostics));
+                &payload.language, Some(&mut diagnostics));
         }
     }
 
@@ -7433,7 +7431,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, &payload.language,Some(&mut diagnostics));
+                    scan_downloads_container_checked(entry.path(), false, &find_keys, &mut results, None, &payload.language,Some(&mut diagnostics));
                 }
             }
         }
@@ -7466,7 +7464,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_package_container(
+                    scan_package_container_checked(
                         entry.path(),
                         "dcbackup",
                         "Packages/Packages (DCBackup)",
@@ -7475,9 +7473,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
-                        &payload.language,
-                    ,
-                Some(&mut diagnostics));
+                        &payload.language, Some(&mut diagnostics));
                 }
             }
         }
@@ -7510,7 +7506,7 @@ fn verify_non_sim_ccs_legacy(
                     ) {
                         continue;
                     }
-                    scan_package_container(
+                    scan_package_container_checked(
                         entry.path(),
                         "dccache",
                         "Packages/Packages (DCCache)",
@@ -7519,9 +7515,7 @@ fn verify_non_sim_ccs_legacy(
                         &find_keys,
                         &mut results,
                         None,
-                        &payload.language,
-                    ,
-                Some(&mut diagnostics));
+                        &payload.language, Some(&mut diagnostics));
                 }
             }
         }
@@ -7588,7 +7582,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
 
             let relative_dir = mods_output_relative_dir(Path::new(mods_folder), entry.path());
 
-            scan_package_container(
+            scan_package_container_checked(
                 entry.path(),
                 "mods",
                 &relative_dir,
@@ -7597,9 +7591,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                 &find_keys,
                 &mut results,
                 Some(&mut saved_sim_candidates),
-                &payload.language,
-            ,
-                Some(&mut diagnostics));
+                &payload.language, Some(&mut diagnostics));
         }
     }
 
@@ -7630,15 +7622,13 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                     ) {
                         continue;
                     }
-                    scan_downloads_container(
+                    scan_downloads_container_checked(
                         entry.path(),
                         true,
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
-                        &payload.language,
-                    ,
-                Some(&mut diagnostics));
+                        &payload.language, Some(&mut diagnostics));
                 }
             }
         }
@@ -7671,7 +7661,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                     ) {
                         continue;
                     }
-                    scan_package_container(
+                    scan_package_container_checked(
                         entry.path(),
                         "dcbackup",
                         "Packages/Packages (DCBackup)",
@@ -7680,9 +7670,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
-                        &payload.language,
-                    ,
-                Some(&mut diagnostics));
+                        &payload.language, Some(&mut diagnostics));
                 }
             }
         }
@@ -7715,7 +7703,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                     ) {
                         continue;
                     }
-                    scan_package_container(
+                    scan_package_container_checked(
                         entry.path(),
                         "dccache",
                         "Packages/Packages (DCCache)",
@@ -7724,9 +7712,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         &find_keys,
                         &mut results,
                         Some(&mut saved_sim_candidates),
-                        &payload.language,
-                    ,
-                Some(&mut diagnostics));
+                        &payload.language, Some(&mut diagnostics));
                 }
             }
         }
