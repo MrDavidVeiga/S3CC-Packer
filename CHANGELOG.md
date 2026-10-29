@@ -35,11 +35,18 @@
 - Corrected literal `\\n` sequences in Unix `BUILD_INFO.txt` generation to real line breaks, detected while checking the Linux x64 artifact. A fresh seven-target build matrix is under validation; old artifacts remain valid binaries but have poorly formatted build metadata.
 - Added [Stage 7 functional QA plan](QA_BETA2_ETAPA7.md), distinguishing CI compile, binary integrity, virtual-display launches and still-pending real-file/hardware acceptance. No release is authorized by GUI launch alone.
 
-### Fixed — file-scan diagnostics (Stage 7, pending CI)
+### Fixed — file-scan diagnostics (Stage 7, automated CI approved)
 - **Standard:** collect non-fatal errors for unreadable/corrupt packages in Mods, DCBackup, DCCache and Sims3Pack payloads, plus directory traversal failures. Preserve valid matching CC when other source files fail.
 - **Library:** return per-file DBPF/IO failures, including the source path and reason, instead of silently discarding invalid entries; preserve valid Sims/lots.
 - **UI:** expandable PT/EN/ES warning details with total checked/failed files and a bounded list of affected paths and reasons (up to 200 entries, plus omitted count).
-- **Regression coverage:** added on-disk tests for valid + broken package mixtures, bad embedded Sims3Pack resources and bounded diagnostics. **Changes remain subject to a passing Rust CI and real-file QA before publication.**
+- **Regression coverage:** added on-disk tests for valid + broken package mixtures, bad embedded Sims3Pack resources and bounded diagnostics. **Full Rust regression passed**; real-file QA remains a prerelease requirement.
+
+### Fixed — CC Links and ZIP integrity (Stage 7)
+- **CC Links:** detect CSV/TSV/semicolon delimiters from parsed table rows even when title and note lines precede the header, including quoted separators.
+- **CC Links CSV/XLSX:** locate the real recognized header after introductory text; preserve absolute spreadsheet row positions, previously existing rows and headerless catalog behavior.
+- **CC Links backups:** use exclusively created, distinct backup filenames with a fully synced copy to prevent an earlier backup being overwritten by a rapid or concurrent save; remove incomplete backup copies on failure.
+- **ZIP:** added deterministic mid-stream fault-injection coverage for partial-file cleanup, original package preservation, and successful retry.
+- **Regression suite:** [Stage 7 integrity checks passed](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40919456074), including seven named Stage 7 cases alongside full Rust workspace tests. These synthetic tests do not replace QA with real TS3 content or hardware/permission/disk-full tests.
 
 ### Improved — interface and accessibility (Stage 4)
 - Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
