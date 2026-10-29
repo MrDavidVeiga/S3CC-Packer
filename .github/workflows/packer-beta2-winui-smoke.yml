@@ -1,0 +1,54 @@
+name: Packer Beta 2 WinUI browser visual smoke
+on:
+  push:
+    branches:
+      - beta/v3.1.0-beta2
+    paths:
+      - "veiga-s3cc-packer/index.html"
+      - "veiga-s3cc-packer/src/*.css"
+      - "veiga-s3cc-packer/src/winui-keyboard.js"
+      - "veiga-s3cc-packer/src/ui/fluent/**"
+      - "veiga-s3cc-packer/src/winui3-strict.test.mjs"
+      - "veiga-s3cc-packer/tests/winui_visual_smoke.py"
+      - ".github/workflows/packer-beta2-winui-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta2-winui-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-layout:
+    name: Responsive navigation, seven themes and five pages
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Beta 2 source
+        uses: actions/checkout@v5
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Test WinUI geometry, keyboard contracts and frontend
+        working-directory: veiga-s3cc-packer
+        run: npm test
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Test responsive pages, tab keyboard focus and themes in Chromium
+        run: python veiga-s3cc-packer/tests/winui_visual_smoke.py
+      - name: Upload screenshots for manual comparison
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Packer-Beta2-WinUI3-Browser-Previews
+          path: veiga-s3cc-packer/winui-smoke-previews/
+          if-no-files-found: warn
+          retention-days: 14
