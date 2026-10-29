@@ -15,6 +15,13 @@
 - **ZIP export:** stream contents into a staged ZIP, then finalize it only after successful writing. Automatically remove failed ZIP files and staging directories, and use unique temporary folder names to reduce conflicts.
 - **ZIP export:** refuse to overwrite an existing ZIP rather than truncating it before a successful replacement is available.
 
+### Improved — interface and accessibility (Stage 4)
+- Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
+- Keyboard navigation returns focus to the actual selected tab if an active verification or export blocks a requested tab change.
+- When window width is limited, the main tab strip scrolls horizontally without overlapping the Language or Theme controls; longer translated tab labels remain intact.
+- The joined-edge WinUI 3 content pane retains its canonical 8px upper-left corner and 0px at joined edges across all three main views.
+- Added Node geometry/accessibility regression tests and a separate Chromium visual-smoke workflow that checks responsive pages, focus behavior and the existing themes. Browser screenshots are uploaded to the CI run for visual review.
+
 ### Changed — development setup only
 - Created the new Beta 2 development line from the full-featured Beta 1, with versioned window titles, branch documentation and artifact labels.
 - Preserved the previous contents of `beta/v3.1.0-beta2` in `archive/v3.1.0-beta2-full-pre-rebase-20261029`.
