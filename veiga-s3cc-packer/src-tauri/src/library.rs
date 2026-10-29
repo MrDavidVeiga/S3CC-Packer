@@ -606,7 +606,9 @@ fn scan_dir_files(
         if !matches_extension {
             continue;
         }
-        match entry.file_type() {
+        // Follow symlinks as the earlier path.is_file() reader did, while
+        // reporting broken links and inaccessible candidate files explicitly.
+        match fs::metadata(&path) {
             Ok(kind) if kind.is_file() => (),
             Ok(_) => continue,
             Err(error) => {
