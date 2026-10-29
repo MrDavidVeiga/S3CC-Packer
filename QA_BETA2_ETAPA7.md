@@ -10,7 +10,7 @@
 | Linux i686 | PASS (CI, ELF32 real) | [run 40902542706](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902542706) |
 | ZIP, checksums, arquitetura PE/ELF/Mach-O e build info | PASS (8/8, estático) | [Relatório Etapa 6](RELATORIO_BETA2_ETAPA6.md) |
 | Testes Rust/Node com fixtures sintéticas | PASS (CI anterior) | [Etapa 5](RELATORIO_BETA2_ETAPA5.md) |
-| Abrir janela Windows x64 e Linux x64/x86 no runner | PASS (Windows x64, Linux x64 e Linux i686 multiarch; execução com evidência) | [Run Windows/Linux 40910217778](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778) · [primeiro Linux i686 40909673708](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40909673708) |
+| Abrir janela Windows x64 e Linux x64/x86 no runner | PASS (3/3 jobs `success`; janela e screenshot nos dois Linux) | [Run final 40910217778](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778) |
 | Usar arquivos reais do The Sims 3 | PENDING (requer amostras e QA humano) | Este documento |
 | Abrir em instalações reais dos oito targets | PENDING | Este documento |
 
@@ -22,7 +22,7 @@ O workflow de runtime baixa **os executáveis já auditados**, valida commit, SH
 
 - [Windows x64](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40909673708): process ID `3812`, janela `Veiga's S3CC Packer v3.1.0 | Beta 2`, handle `196798`; **PASS** para abertura de janela.
 - [Linux i686](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40909673708): executável ELF32 carregou `libwebkit2gtk-4.1.so.0` i386, processo permaneceu ativo e janela 1280×800 foi mapeada; screenshot e logs preservados no artefato `Packer-Beta2-Linux-x86-runtime-evidence`. **PASS** de execução Linux 32-bit em userspace multiarch, não teste em instalação i386 nativa.
-- [Linux x64](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778): Tauri em Ubuntu/Xvfb abriu a janela 1280×800 e permaneceu ativo; screenshot e logs no artefato `Packer-Beta2-Linux-x64-runtime-evidence`. **PASS** para abertura.
+- **Run de runtime #40910217778 concluído com `success` nos três jobs**: Windows x64, Linux x64 e Linux i686 multiarch. O workflow baixa binários preexistentes e preserva artefatos de evidência.\n- [Linux x64](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910217778): Tauri em Ubuntu/Xvfb abriu a janela 1280×800 e permaneceu ativo; screenshot e logs no artefato `Packer-Beta2-Linux-x64-runtime-evidence`. **PASS** para abertura.
 - **Falha corrigida na validação, não no executável:** a primeira rodada Linux x64 bloqueou antes do launch porque `BUILD_INFO.txt` Unix continha `\\n` literal no lugar de quebras de linha (metadado gerado com escaping incorreto). O workflow de runtime foi compatibilizado com o artefato histórico, e o gerador de artefatos Unix foi corrigido em `.github/workflows/portable.yml` no commit `583f03fd`. [Nova matriz 7 alvos](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40910016046) em validação; seus novos artefatos e metadados precisam de nova conferência antes da distribuição.
 - As evidências verificam **abertura e renderização inicial** (Linux) e abertura da janela (Windows). Não representam aprovação de cliques, diálogos nativos, fluxos CC, salvamentos nem arquivo reais.
 
