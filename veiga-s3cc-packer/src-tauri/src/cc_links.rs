@@ -2714,4 +2714,50 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn xlsx_save_reconciles_reordered_catalog_row_without_corrupting_another_entry() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("veiga_cc_links_xlsx_stale_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("master.xlsx");
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for (col, value) in ["Creator", "File Name", "URL"].iter().enumerate() {
+            sheet.write_string(0, col as u16, *value).unwrap();
+        }
+        for (line, values) in [
+            ["Other", "Other.package", "https://other"],
+            ["Old", "Hair_A.package", "https://old"],
+        ].iter().enumerate() {
+            for (col, value) in values.iter().enumerate() {
+                sheet.write_string((line + 1) as u32, col as u16, *value).unwrap();
+            }
+        }
+        workbook.save(&path).unwrap();
+
+        let row = CatalogMatchRow {
+            id: "hair".into(),
+            detected_name: "Hair A".into(),
+            output_file_name: "Hair_A.package".into(),
+            creator: "Updated".into(),
+            catalog_file_name: "Hair_A.package".into(),
+            url: "https://updated".into(),
+            tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
+            catalog_row: Some(2), // stale: another item now occupies this row
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        assert_eq!(save_xlsx_catalog(&path, &[&row]).unwrap(), (1, 0));
+        let entries = read_workbook_catalog(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].creator, "Other");
+        assert_eq!(entries[0].file_name, "Other.package");
+        assert_eq!(entries[1].creator, "Updated");
+        assert_eq!(entries[1].url, "https://updated");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }
