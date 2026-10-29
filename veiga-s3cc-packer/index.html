@@ -35,9 +35,9 @@
       </header>
       <header class="topbar winui-navview">
         <div class="tabs input-mode-switch topbar-mode-switcher" role="tablist" aria-label="Input mode">
-          <button id="mode-standard-btn" class="mode-btn active" type="button"></button>
-          <button id="mode-library-btn" class="mode-btn" type="button"></button>
-          <button id="mode-save-btn" class="mode-btn" type="button"></button>
+          <button id="mode-standard-btn" class="mode-btn active" type="button" role="tab" aria-selected="true" aria-controls="packer-page" tabindex="0"></button>
+          <button id="mode-library-btn" class="mode-btn" type="button" role="tab" aria-selected="false" aria-controls="library-page" tabindex="-1"></button>
+          <button id="mode-save-btn" class="mode-btn" type="button" role="tab" aria-selected="false" aria-controls="save-page" tabindex="-1"></button>
         </div>
         <div class="language-switcher">
           <span id="lang-label"></span>
@@ -224,10 +224,10 @@
         <section class="left-panel card library-sidebar">
           <div class="library-toolbar">
             <div class="library-subtabs" role="tablist" aria-label="Library type">
-              <button class="secondary-btn library-tab active" data-library-kind="sim" type="button"></button>
-              <button class="secondary-btn library-tab" data-library-kind="household" type="button"></button>
-              <button class="secondary-btn library-tab" data-library-kind="householdLot" type="button"></button>
-              <button class="secondary-btn library-tab" data-library-kind="lot" type="button"></button>
+              <button class="secondary-btn library-tab active" data-library-kind="sim" type="button" role="tab" aria-selected="true" tabindex="0"></button>
+              <button class="secondary-btn library-tab" data-library-kind="household" type="button" role="tab" aria-selected="false" tabindex="-1"></button>
+              <button class="secondary-btn library-tab" data-library-kind="householdLot" type="button" role="tab" aria-selected="false" tabindex="-1"></button>
+              <button class="secondary-btn library-tab" data-library-kind="lot" type="button" role="tab" aria-selected="false" tabindex="-1"></button>
             </div>
             <div class="library-tools">
               <input id="library-search" class="text-input library-search" type="text" autocomplete="off" spellcheck="false" />
