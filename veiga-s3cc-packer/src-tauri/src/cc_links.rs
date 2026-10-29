@@ -853,20 +853,36 @@ fn unique_catalog_temp_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn detect_csv_delimiter_from_bytes(bytes: &[u8]) -> u8 {
-    let sample_text = String::from_utf8_lossy(bytes);
-    let first_line = sample_text
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("");
-    [
-        (b',', first_line.matches(',').count()),
-        (b';', first_line.matches(';').count()),
-        (b'\t', first_line.matches('\t').count()),
-    ]
-    .into_iter()
-    .max_by_key(|(_, count)| *count)
-    .map(|(delimiter, _)| delimiter)
-    .unwrap_or(b',')
+    // Titles and notes above the header may have zero delimiters. Inspect
+    // multiple parsed records (including quoted CSV cells) instead of picking
+    // a delimiter from the first nonempty line.
+    let mut selected = b',';
+    let mut best = (false, 0usize, 0usize);
+    for delimiter in [b',', b';', b'\t'] {
+        let mut reader = ReaderBuilder::new()
+            .delimiter(delimiter)
+            .flexible(true)
+            .has_headers(false)
+            .from_reader(bytes);
+        let mut recognized_header = false;
+        let mut data_rows = 0usize;
+        let mut max_columns = 0usize;
+        for record in reader.records().take(64) {
+            let Ok(record) = record else { continue; };
+            max_columns = max_columns.max(record.len());
+            if record.len() >= 3 { data_rows += 1; }
+            if !recognized_header {
+                let cells = record.iter().map(str::to_owned).collect::<Vec<_>>();
+                recognized_header = detected_catalog_indices(&cells).is_some();
+            }
+        }
+        let score = (recognized_header, data_rows, max_columns);
+        if score > best {
+            best = score;
+            selected = delimiter;
+        }
+    }
+    selected
 }
 
 fn editable_catalog_rows(rows: &[CatalogMatchRow]) -> Vec<&CatalogMatchRow> {
@@ -2794,6 +2810,19 @@ mod tests {
         assert_eq!(entries[1].creator, "Updated");
         assert_eq!(entries[1].url, "https://updated");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stage7_delimiter_detection_ignores_titles_and_quoted_separators() {
+        for (sample, delimiter) in [
+            ("My catalog\nSome notes\nCreator,File Name,URL\nA,Skin.package,https://example.org/a\n", b','),
+            ("My catalog\nSome notes\nCreator;File Name;URL\nA;Skin.package;https://example.org/a\n", b';'),
+            ("My catalog\nSome notes\nCreator\tFile Name\tURL\nA\tSkin.package\thttps://example.org/a\n", b'\t'),
+            ("Creator,File Name,URL\nA,\"Skin, With Comma.package\",https://a\n", b','),
+            ("A;Skin.package;https://a\nB;Hair.package;https://b\n", b';')
+        ] {
+            assert_eq!(detect_csv_delimiter_from_bytes(sample.as_bytes()), delimiter, "{sample}");
+        }
     }
 
     #[test]
