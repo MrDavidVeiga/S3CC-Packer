@@ -66,3 +66,17 @@ Para impedir que a falha de instalação multiarch do WebKitGTK reprove simultan
 O primeiro teste em Debian instalou satisfatoriamente as bibliotecas de 32 bits, mas foi interrompido por uma checagem indevida de `pkg-config xdo` (a dependência é validada por arquivos reais de desenvolvimento). Também foram corrigidos os testes de identidade que falharam na primeira reorganização (`7 !== 8`). As execuções acima substituem essas tentativas; conferir conclusões individualmente no GitHub.
 
 **Critério:** não declarar oito targets aprovados, não mover a Beta 2 para `main` e não criar tag/release enquanto qualquer plataforma estiver reprovada, pendente ou sem artefato verificável. A compilação e seus checksums não equivalem a teste funcional manual em hardware real.
+
+
+## Linux x86 — ELF32 comprovado
+
+**Primeiro resultado positivo:** [GitHub Actions #40900828406](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40900828406) — `success`.
+
+- O build Ubuntu 24.04 instalou WebKitGTK i386, compilou o workspace para `i686-unknown-linux-gnu`, gerou o binário Tauri e aprovou a verificação `file ... ELF 32-bit ... Intel 80386`.
+- Artefato real `S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x86`, ID `12910415543` (10,15 MB compactado).
+- SHA-256 do executável: `9f73315e24a8ec792b545fa2d283675d4c7e46d0fb703b3a69fd9d4773183dad`.
+- Confirmação independente do artefato: cabeçalho `ELFCLASS32`, `e_machine=3 (Intel 80386)`, SHA-256 correspondente ao arquivo da CI.
+- O workflow independente do Linux x86 foi restaurado à **implementação Ubuntu 24.04 já comprovada**, com a suíte de frontend da Beta 2 e melhorias no ZIP de distribuição. [Nova execução](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902542706); a confirmação deste novo commit segue pendente.
+- A tentativa Debian i386 ajudou a verificar a disponibilidade das dependências, mas **não produziu binário aprovado**; não usá-la como evidência de suporte.
+
+**Atenção:** sucesso de compilação/ELF32 não comprova instalação e operação no hardware do usuário. A matriz dos outros sete destinos continua com validações próprias. Não lançar Beta 2 antes de aprovar o conjunto e executar QA manual.
