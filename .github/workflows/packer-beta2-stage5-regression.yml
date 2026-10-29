@@ -6,6 +6,7 @@ on:
     paths:
       - "veiga-s3cc-packer/src-tauri/src/game_paths.rs"
       - "veiga-s3cc-packer/src-tauri/src/library.rs"
+      - "sims3-core/src/dbpf.rs"
       - "veiga-s3cc-packer/src-tauri/src/commands.rs"
       - "veiga-s3cc-packer/src-tauri/src/cc_links.rs"
       - "veiga-s3cc-packer/src/**/*.test.mjs"
@@ -68,6 +69,11 @@ jobs:
           }
           cargo test --locked -p veiga-s3cc-packer --lib stage5_ -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Stage 5 regression tests failed" }
+      - name: Verify malformed DBPF core regressions
+        shell: pwsh
+        run: |
+          cargo test --locked -p sims3-core --lib truncated_package_regression -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Malformed DBPF regression failed" }
       - name: Record CI scope and manual QA gaps
         if: always()
         shell: pwsh
@@ -75,7 +81,7 @@ jobs:
           @(
             '## Packer Beta 2 — Stage 5'
             ''
-            '- Automated: frontend tests, full Rust workspace, five DBPF/CSV/XLSX/ZIP on-disk fixture regressions.'
+            '- Automated: frontend tests, full Rust workspace, five DBPF/CSV/XLSX/ZIP on-disk fixtures and two malformed-DBPF core regressions.'
             '- Fixtures: generated synthetically; no personal save files or third-party CC committed.'
             '- NOT covered: actual end-user CC/merged packages, real Save Games, disk-full/fault-injected writes, Windows WebView2 interaction, performance benchmarking or non-Windows builds.'
             '- Release status: blocked pending platform and manual validation.'
