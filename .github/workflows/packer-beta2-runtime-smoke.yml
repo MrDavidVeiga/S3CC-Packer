@@ -1,0 +1,161 @@
+name: Packer Beta 2 pre-release runtime smoke
+on:
+  push:
+    branches: [beta/v3.1.0-beta2]
+    paths:
+      - ".github/workflows/packer-beta2-runtime-smoke.yml"
+      - "veiga-s3cc-packer/tests/qa-runtime-linux.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  linux-window:
+    name: Linux ${{ matrix.label }} actual Tauri window smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x64
+            runner: ubuntu-22.04
+            run_id: 40901887521
+            commit: 908052e67c602ffe61f93468c4d83f9d9474a057
+            artifact: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x64
+            architecture: "ELF 64-bit.*x86-64"
+          - label: x86
+            runner: ubuntu-24.04
+            run_id: 40902542706
+            commit: ed75f27d12c4889f52a7e0da208b0bc9101972a7
+            artifact: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x86
+            architecture: "ELF 32-bit.*Intel 80386"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Enable 32-bit runtime architecture
+        if: matrix.label == 'x86'
+        run: sudo dpkg --add-architecture i386
+      - name: Install Linux x64 GUI runtime and virtual display
+        if: matrix.label == 'x64'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev \
+            libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb x11-utils dbus-x11 scrot file
+      - name: Install Linux x86 GUI runtime and virtual display
+        if: matrix.label == 'x86'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            libwebkit2gtk-4.1-dev:i386 libgtk-3-dev:i386 \
+            libssl-dev:i386 librsvg2-dev:i386 \
+            xvfb x11-utils dbus-x11 scrot file
+      - name: Download already-built, audited portable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ matrix.run_id }} \
+            --repo "${{ github.repository }}" \
+            --name "${{ matrix.artifact }}" \
+            --dir qa-download
+      - name: Verify downloaded artifact before launching
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$(find qa-download -type f -name veiga-s3cc-packer -print -quit)"
+          sums="$(find qa-download -type f -name SHA256SUMS.txt -print -quit)"
+          info="$(find qa-download -type f -name BUILD_INFO.txt -print -quit)"
+          test -n "$binary" && test -n "$sums" && test -n "$info"
+          test "$(sha256sum "$binary" | awk '{print $1}')" = "$(awk '{print $1}' "$sums")"
+          grep -Fx "Commit: ${{ matrix.commit }}" "$info"
+          file "$binary" | grep -E "${{ matrix.architecture }}"
+          printf '%s\n' "$binary" > qa-binary-path.txt
+      - name: Launch exact portable binary under Xvfb and verify visible window
+        shell: bash
+        run: |
+          binary="$(cat qa-binary-path.txt)"
+          bash veiga-s3cc-packer/tests/qa-runtime-linux.sh "$binary" qa-evidence
+      - name: Upload screenshots, window tree, runtime and library logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Packer-Beta2-Linux-${{ matrix.label }}-runtime-evidence
+          path: qa-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Report scope
+        if: always()
+        run: |
+          echo "### Linux ${{ matrix.label }} Tauri runtime smoke" >> "$GITHUB_STEP_SUMMARY"
+          echo "Executed an existing artifact with verified commit, SHA-256 and ELF architecture." >> "$GITHUB_STEP_SUMMARY"
+          echo "Checks process lifetime and mapped X11 window under an Xvfb virtual display; screenshot is attached." >> "$GITHUB_STEP_SUMMARY"
+          echo "**Does not test real TS3 user packages, full user flows or a standalone 32-bit Linux installation.**" >> "$GITHUB_STEP_SUMMARY"
+
+  windows-window:
+    name: Windows x64 actual Tauri window smoke
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download already-built Windows x64 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh run download 40901887521 --repo "${{ github.repository }}" `
+            --name "S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Windows-x64" --dir qa-download
+          if ($LASTEXITCODE -ne 0) { throw "Could not download audited Windows artifact." }
+      - name: Verify SHA-256 and try to open a real app window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path qa-evidence -Force | Out-Null
+          $bin = Get-ChildItem qa-download -Recurse -File -Filter "*.exe" | Select-Object -First 1
+          $sums = Get-ChildItem qa-download -Recurse -File -Filter "SHA256SUMS.txt" | Select-Object -First 1
+          $info = Get-ChildItem qa-download -Recurse -File -Filter "BUILD_INFO.txt" | Select-Object -First 1
+          if (-not ($bin -and $sums -and $info)) { throw "Portable artifact missing binary or metadata." }
+          $expected = ((Get-Content $sums.FullName -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash $bin.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA-256 mismatch." }
+          if (-not ((Get-Content $info.FullName -Raw).Contains("Commit: 908052e67c602ffe61f93468c4d83f9d9474a057"))) { throw "Build commit mismatch." }
+          $p = Start-Process -FilePath $bin.FullName -WorkingDirectory $bin.Directory.FullName -PassThru
+          try {
+            $mapped = $false
+            for ($i = 0; $i -lt 55; $i++) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.HasExited) { throw "Tauri process exited before window appeared (exit code $($p.ExitCode))." }
+              if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle -match 'S3CC Packer') {
+                $mapped = $true
+                break
+              }
+            }
+            if (-not $mapped) { throw "No visible S3CC Packer window was detected on the runner." }
+            Start-Sleep -Seconds 3
+            $p.Refresh()
+            if ($p.HasExited) { throw "App exited unexpectedly after mapping its window." }
+            "PASS: Process $($p.Id) opened title '$($p.MainWindowTitle)' (handle $($p.MainWindowHandle))" |
+              Set-Content qa-evidence/windows-window.txt
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          }
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Packer-Beta2-Windows-x64-runtime-evidence
+          path: qa-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Report scope
+        if: always()
+        shell: pwsh
+        run: |
+          @(
+            '### Windows x64 Tauri runtime smoke'
+            'Runs previously audited portable EXE in Windows runner and checks window handle/title.'
+            '**Does not prove complete UI interaction or TS3 file processing.**'
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
