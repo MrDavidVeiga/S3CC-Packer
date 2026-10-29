@@ -60,8 +60,14 @@ jobs:
               echo "Verified native i386 WebKitGTK, Ayatana and libxdo"
               # The frontend identity regression now counts seven native
               # matrix targets plus this isolated eighth Linux i686 target.
-              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
-                | sh -s -- -y --profile minimal --default-toolchain stable
+              # uname -m reports the x64 runner kernel even in i386 Docker.
+              # Select the native i686 rustup-init explicitly; otherwise
+              # rustup installs an x64 rustc that cannot execute in Debian i386.
+              curl --proto "=https" --tlsv1.2 -sSfLo /tmp/rustup-init \
+                https://static.rust-lang.org/rustup/dist/i686-unknown-linux-gnu/rustup-init
+              chmod +x /tmp/rustup-init
+              /tmp/rustup-init -y --profile minimal \
+                --default-host i686-unknown-linux-gnu --default-toolchain stable
               . "$HOME/.cargo/env"
               rustc -vV
               test "$(rustc -vV | sed -n "s/^host: //p")" = i686-unknown-linux-gnu
