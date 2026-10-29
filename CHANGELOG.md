@@ -1,5 +1,17 @@
 # Changelog — Veiga's S3CC Packer
 
+## [3.1.0 Beta 1] — Localized Documents profile discovery (source hotfix, unreleased)
+
+### Fixed
+- Library and Save Game detection no longer assume the game-data folder is literally named `The Sims 3`. Discover existing directories below `Documents/Electronic Arts` and redirected OneDrive Documents using actual The Sims 3 folder structure.
+- Supports names such as `Os Sims 3`, `Los Sims 3`, `Les Sims 3`, `Die Sims 3`, `De Sims 3` and other localized names with recognizable TS3-specific `SavedSims`, `Library`, `DCCache` or `.sims3` save directories.
+- Selected game folder, Mods/Packages, SavedSims and Save Game paths continue to resolve to the same profile. Other games (including The Sims 2 and 4) must not be mistaken for a TS3 profile.
+- Manual folder selection instructions updated in English, Portuguese and Spanish. Includes five filesystem regression tests for localized roots, OneDrive, unknown-language folder names and false-positive avoidance.
+
+**Distribution note:** this is a source-code fix for the Beta 1 line. Previously published `app-v3.1.0-beta1` executables are unchanged until a new validated build/release is issued.
+
+---
+
 ## [3.1.0 Beta 1] — 2026-10-27
 
 **Official prerelease:** [app-v3.1.0-beta1](https://github.com/MrDavidVeiga/S3CC-Packer/releases/tag/app-v3.1.0-beta1) · **Source:** `main`
