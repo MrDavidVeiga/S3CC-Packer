@@ -17,7 +17,7 @@ fn sims3_folder_name(path: &Path) -> bool {
     path.file_name()
         .map(|name| {
             let name = name.to_string_lossy().to_lowercase();
-            let normalized = name.replace(['™', '®'], "");
+            let normalized = name.replace('™', "").replace('®', "");
             normalized.trim_end().ends_with("sims 3")
         })
         .unwrap_or(false)
@@ -26,13 +26,30 @@ fn sims3_folder_name(path: &Path) -> bool {
 fn has_sims3_signature(root: &Path) -> bool {
     // The Sims 4 also contains Mods and saves; those alone are not enough
     // evidence for a TS3 profile. Library, SavedSims and DCCache are TS3.
-    ["SavedSims", "Library", "DCCache", "DCBackup", "InstalledWorlds"]
+    if ["SavedSims", "Library", "DCCache", "DCBackup", "InstalledWorlds"]
         .iter()
-        .any(|part| root.join(part).is_dir())
+        .any(|part| root.join(part).is_dir()) {
+        return true;
+    }
+    // A profile that currently contains only Save Games still identifies TS3
+    // by its unique *.sims3 or *.sims3.backup directory naming convention.
+    let Ok(entries) = std::fs::read_dir(root.join("Saves")) else { return false };
+    entries.filter_map(Result::ok).any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        (name.ends_with(".sims3") || name.ends_with(".sims3.backup"))
+            && entry.path().is_dir()
+    })
 }
 
 fn is_game_root(path: &Path) -> bool {
-    path.parent().is_some_and(|parent| is_name(parent, "Electronic Arts"))
+    // A Sims 4 / Sims 2 profile is never selected, even if a user made a
+    // custom 'Library' directory inside it.
+    let conflicting_game = path.file_name().is_some_and(|name| {
+        let lower = name.to_string_lossy().to_lowercase();
+        lower.ends_with("sims 2") || lower.ends_with("sims 4")
+    });
+    !conflicting_game
+        && path.parent().is_some_and(|parent| is_name(parent, "Electronic Arts"))
         && (sims3_folder_name(path) || has_sims3_signature(path))
 }
 
@@ -234,6 +251,17 @@ mod tests {
         assert_eq!(root_from_hint(&sims4.join("Mods").join("X.package")), None);
         let candidates = candidate_roots(Some(parent.join("Documents")), None);
         assert_eq!(choose_root(&candidates), None);
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn save_only_unknown_locale_is_detected_from_sims3_save_folders() {
+        let parent = fixture("save-only");
+        let root = parent.join("Documents").join("Electronic Arts").join("我的游戏");
+        fs::create_dir_all(root.join("Saves").join("SunsetValley.sims3.backup")).unwrap();
+        let found = candidate_roots(Some(parent.join("Documents")), None);
+        assert_eq!(choose_root(&found), Some(root.clone()));
+        assert_eq!(root_from_hint(&root.join("Saves").join("SunsetValley.sims3.backup")), Some(root));
         fs::remove_dir_all(parent).unwrap();
     }
 
