@@ -86,9 +86,18 @@ Checklist mínimo de segurança:
 - [ ] Guardar logs/screenshot úteis sem incorporar CC privado.
 - [ ] Reproduzir e corrigir falhas críticas antes de desbloquear a release.
 
+## 6. Correção diagnósticos Standard/Library — 29/10/2026 (validação em curso)
+
+- Implementado `ScanDiagnostics` limitado a 200 ocorrências detalhadas por varredura, mantendo `scannedFiles`, `failedFiles`, `issues` (origem, caminho e motivo) e `omittedIssues` quando o limite é excedido.
+- Library: falhas de metadados, leitura, índices DBPF inválidos e enumeração de pastas agora retornam diagnóstico sem remover os itens válidos. Um DBPF estruturalmente válido, mas sem recursos de Sim/família/lote, continua corretamente classificado como não pertencente à Library, e não como arquivo corrompido.
+- Standard: nos modos normal, SavedSim e Organize by Usage, erros de abertura/DBPF de `.package`, `.dbc`, `.ebc` e `.sims3pack` são contabilizados. Falhas em caminhada de diretórios são expostas em vez de descartadas. Anexos de thumbnail não-DBPF dentro do Sims3Pack não geram falso positivo.
+- Interface: Standard e Library ganharam painel expansível com quantidade de falhas e caminhos/motivos, com títulos PT/EN/ES. Mensagens são preenchidas com `textContent` (sem inserir HTML de nomes de arquivos).
+- Testes: `stage7_standard_scan_reports_corruption_without_losing_valid_cc`, `stage7_downloads_reports_invalid_payload_without_flagging_thumbnail`, teste DBPF real da Library (agora conferindo os dois arquivos inválidos) e `scan_errors_are_counted_and_bounded_without_reading_user_files`.
+- **Critério pendente:** obter PASS da suite Rust na branch com estas correções; depois validar com arquivos reais em cópias. Só então classificar o bloqueio P1 de diagnósticos como resolvido.
+
 ## 5. Bloqueios conhecidos e regra de publicação
 
-- **P1:** itens ilegíveis/corrompidos podem ser ignorados sem diagnóstico por arquivo em Standard/Library. Validar e corrigir ou tomar decisão explícita documentada; não declarar análise completa se houve perdas silenciosas.
+- **P1 — correção implementada, validação pendente:** Standard/Library agora coletam e exibem diagnósticos de leitura/DBPF. A CI Rust e os testes com instalações reais ainda precisam passar antes do fechamento do risco; não declarar análise completa se houver falhas no relatório.
 - **P2:** linhas introdutórias acima do cabeçalho de XLSX e datasets reais ainda exigem QA.
 - **PENDENTE:** testes reais de GUI nas arquiteturas restantes; macOS e ARM64 ainda sem evidência de janela/fluxos reais.
 - **PENDENTE:** comportamento com disco cheio, interrupções, permissões e regressão de performance comparada.
