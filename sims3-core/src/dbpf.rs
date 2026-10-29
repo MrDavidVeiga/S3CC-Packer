@@ -103,22 +103,33 @@ impl<'a> ctx::TryFromCtx<'a, scroll::Endian> for DBPFHeader {
         _ctx: scroll::Endian,
     ) -> Result<(Self, Self::Size), Self::Error> {
         let mut offset: usize = 0;
+        // Reject truncated headers before slicing fixed-length fields.
+        if src.len() < 96 {
+            return Err(scroll::Error::Custom(format!(
+                "Truncated DBPF header: {} bytes (expected at least 96)",
+                src.len()
+            )));
+        }
         // read fixed fields
         let magic: u32 = src.gread_with(&mut offset, LE)?;
         let major: u32 = src.gread_with(&mut offset, LE)?;
         let minor: u32 = src.gread_with(&mut offset, LE)?;
         // read unknown byte blocks by slicing
-        let unk1 = src[offset..offset + 24].to_vec();
+        let unk1 = src.get(offset..offset + 24)
+            .ok_or_else(|| scroll::Error::Custom("Truncated DBPF header block 1".into()))?.to_vec();
         offset += 24;
         let index_entries: u32 = src.gread_with(&mut offset, LE)?;
-        let unk2 = src[offset..offset + 4].to_vec();
+        let unk2 = src.get(offset..offset + 4)
+            .ok_or_else(|| scroll::Error::Custom("Truncated DBPF header block 2".into()))?.to_vec();
         offset += 4;
         let index_size: u32 = src.gread_with(&mut offset, LE)?;
-        let unk3 = src[offset..offset + 12].to_vec();
+        let unk3 = src.get(offset..offset + 12)
+            .ok_or_else(|| scroll::Error::Custom("Truncated DBPF header block 3".into()))?.to_vec();
         offset += 12;
         let index_version: u32 = src.gread_with(&mut offset, LE)?;
         let index_position: u32 = src.gread_with(&mut offset, LE)?;
-        let unk4 = src[offset..offset + 28].to_vec();
+        let unk4 = src.get(offset..offset + 28)
+            .ok_or_else(|| scroll::Error::Custom("Truncated DBPF header block 4".into()))?.to_vec();
         offset += 28;
 
         Ok((
@@ -182,9 +193,16 @@ impl<'a> ctx::TryFromCtx<'a, ()> for DBPF<'a> {
 
         let files: Vec<_>;
         if header.index_entries != 0 {
+            // Reject malicious index counts and invalid bounds before allocation.
+            if header.index_entries > 1_000_000 {
+                return Err(scroll::Error::Custom("DBPF index entry count exceeds safety limit".into()));
+            }
+            let start = header.index_position as usize;
+            let end = start.checked_add(header.index_size as usize)
+                .ok_or_else(|| scroll::Error::Custom("DBPF index range overflow".into()))?;
+            let index_src = src.get(start..end)
+                .ok_or_else(|| scroll::Error::Custom("DBPF index extends outside package".into()))?;
             let mut index = vec![DBPFIndex::default(); header.index_entries as usize];
-            let index_src = &src[header.index_position as usize
-                ..(header.index_position + header.index_size) as usize];
             let mask: u8 = index_src.pread_with::<u32>(0, LE)? as u8;
             let offset = &mut 4;
             let index_header = index_src.gread_with(offset, IndexType::IndexHeader(mask))?;
@@ -196,7 +214,10 @@ impl<'a> ctx::TryFromCtx<'a, ()> for DBPF<'a> {
             files = index
                 .into_iter()
                 .map(|index| {
-                    let raw = &src[index.chunk_offset..(index.chunk_offset + index.filesize)];
+                    let end = index.chunk_offset.checked_add(index.filesize)
+                        .ok_or_else(|| scroll::Error::Custom("DBPF resource size overflow".into()))?;
+                    let raw = src.get(index.chunk_offset..end)
+                        .ok_or_else(|| scroll::Error::Custom("DBPF resource extends outside package".into()))?;
                     let data = LazyTransform::new(raw);
                     if !index.compressed {
                         // We don't need to defer this.
@@ -212,10 +233,7 @@ impl<'a> ctx::TryFromCtx<'a, ()> for DBPF<'a> {
                         data,
                     })
                 })
-                .collect::<Result<_, _>>()
-                .map_err(|err: refpack::decompress::Error| {
-                    scroll::Error::Custom(err.to_string())
-                })?;
+                .collect::<Result<_, scroll::Error>>()?;
         } else {
             files = Vec::with_capacity(0);
         }
@@ -232,5 +250,33 @@ impl<'a> ctx::TryFromCtx<'a, ()> for DBPF<'a> {
 impl<'a> DBPF<'a> {
     pub fn new(mem: &'a [u8]) -> Result<DBPF, scroll::Error> {
         mem.pread::<DBPF>(0)
+    }
+}
+
+
+#[cfg(test)]
+mod truncated_package_regression {
+    use super::DBPF;
+
+    #[test]
+    fn truncated_headers_return_errors_without_panicking() {
+        for len in [0usize, 4, 12, 35, 67, 95] {
+            let mut data = vec![0u8; len];
+            if len >= 4 { data[..4].copy_from_slice(b"DBPF"); }
+            assert!(DBPF::new(&data).is_err(), "unexpectedly parsed {len} bytes");
+        }
+    }
+
+    #[test]
+    fn invalid_dbpf_index_offsets_and_counts_do_not_panic() {
+        let mut data = vec![0u8; 96];
+        data[0..4].copy_from_slice(b"DBPF");
+        data[36..40].copy_from_slice(&1u32.to_le_bytes());
+        data[44..48].copy_from_slice(&32u32.to_le_bytes());
+        data[64..68].copy_from_slice(&400u32.to_le_bytes());
+        assert!(DBPF::new(&data).is_err());
+
+        data[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(DBPF::new(&data).is_err());
     }
 }
