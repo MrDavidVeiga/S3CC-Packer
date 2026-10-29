@@ -2795,6 +2795,95 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn stage7_csv_catalog_reads_header_below_title_and_preserves_other_rows_on_save() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_beta2_csv_preamble_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("preamble.csv");
+        std::fs::write(&path, concat!(
+            "My personal CC catalog\n",
+            "Notes: do not modify the title\n",
+            "Creator,File Name,URL\n",
+            "Other,Other.package,https://other\n",
+            "Before,Skin.package,https://old\n"
+        )).unwrap();
+        let entries = read_csv_catalog(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].catalog_row, 4);
+        assert_eq!(entries[1].catalog_row, 5);
+        let mut edit = stage5_confirmed_row("Skin.package");
+        edit.catalog_row = Some(3); // stale hint: match by unique filename
+        assert_eq!(save_csv_catalog(&path, &[&edit]).unwrap(), (1, 0));
+        let after = read_csv_catalog(&path).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].creator, "Other");
+        assert_eq!(after[1].creator, "Replacement");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("My personal CC catalog"));
+        assert!(saved.contains("Notes: do not modify the title"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage7_xlsx_catalog_reads_header_below_notes_and_updates_only_matching_item() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_beta2_xlsx_preamble_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("preamble.xlsx");
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        sheet.write_string(0, 0, "Personal catalog").unwrap();
+        sheet.write_string(1, 0, "Notes - preserve this").unwrap();
+        for (col, value) in ["Creator", "File Name", "URL"].iter().enumerate() {
+            sheet.write_string(3, col as u16, *value).unwrap();
+        }
+        for (line, fields) in [
+            ["Original", "Other.package", "https://other"],
+            ["Old", "Skin.package", "https://old"],
+        ].iter().enumerate() {
+            for (col, value) in fields.iter().enumerate() {
+                sheet.write_string((line + 4) as u32, col as u16, *value).unwrap();
+            }
+        }
+        workbook.save(&path).unwrap();
+        let before = read_workbook_catalog(&path).unwrap();
+        assert_eq!(before.len(), 2);
+        assert_eq!(before[0].catalog_row, 5);
+        assert_eq!(before[1].catalog_row, 6);
+        let mut edit = stage5_confirmed_row("Skin.package");
+        edit.catalog_row = Some(5); // previous position can be stale
+        assert_eq!(save_xlsx_catalog(&path, &[&edit]).unwrap(), (1, 0));
+        let after = read_workbook_catalog(&path).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].creator, "Original");
+        assert_eq!(after[0].url, "https://other");
+        assert_eq!(after[1].creator, "Replacement");
+        assert_eq!(after[1].url, "https://updated.example");
+        let mut book = open_workbook_auto(&path).unwrap();
+        let range = book.worksheet_range_at(0).unwrap().unwrap();
+        assert_eq!(range.get_value((0, 0)).unwrap().to_string(), "Personal catalog");
+        assert_eq!(range.get_value((1, 0)).unwrap().to_string(), "Notes - preserve this");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage7_repeated_backup_creation_never_overwrites_previous_backup() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_beta2_backup_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("master.csv");
+        std::fs::write(&path, b"FIRST").unwrap();
+        let first = create_catalog_backup(&path).unwrap();
+        std::fs::write(&path, b"SECOND").unwrap();
+        let second = create_catalog_backup(&path).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"FIRST");
+        assert_eq!(std::fs::read(&second).unwrap(), b"SECOND");
+        assert_eq!(std::fs::read(&path).unwrap(), b"SECOND");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn stage5_confirmed_row(name: &str) -> CatalogMatchRow {
         CatalogMatchRow {
             id: "stage5".into(),
