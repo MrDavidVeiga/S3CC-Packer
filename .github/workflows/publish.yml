@@ -5,6 +5,8 @@ on:
 
 jobs:
   publish-tauri:
+    # Stage 1: do not permit release publishing from this development branch.
+    if: ${{ false }}
     permissions:
       contents: write
 
@@ -59,8 +61,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: veiga-s3cc-packer
-          tagName: app-v__VERSION__-beta1
-          releaseName: "Veiga's S3CC Packer v__VERSION__ | Beta 1"
+          tagName: app-v__VERSION__-beta2
+          releaseName: "Veiga's S3CC Packer v__VERSION__ | Beta 2"
           releaseBody: "See the assets to download this version."
           releaseDraft: true
           prerelease: true
