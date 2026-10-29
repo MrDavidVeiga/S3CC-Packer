@@ -1,84 +1,85 @@
-name: Packer Beta 2 Linux i686 dependency recovery
+name: Packer Beta 2 Linux i686 native container build
 on:
   push:
-    branches:
-      - beta/v3.1.0-beta2
+    branches: [beta/v3.1.0-beta2]
     paths:
       - ".github/workflows/packer-beta2-linux-i686-ci.yml"
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   linux-i686:
-    name: 32-bit WebKitGTK cross-build on Ubuntu 24.04
+    name: Debian Bookworm i386 - full Tauri ELF32
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
-      - name: Install i386 Tauri prerequisites
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            gcc-i686-linux-gnu g++-i686-linux-gnu pkg-config \
-            libwebkit2gtk-4.1-dev:i386 libgtk-3-dev:i386 \
-            libssl-dev:i386 librsvg2-dev:i386
-          PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig \
-            pkg-config --modversion webkit2gtk-4.1
-      - name: Inspect i686 dependency availability
-        shell: bash
-        run: |
-          set -euo pipefail
-          apt-cache policy libxdo3:i386 libayatana-appindicator3-1:i386 || true
-          find /usr/lib/i386-linux-gnu/pkgconfig -maxdepth 1 -name 'webkit2gtk-4.1.pc' -print
-      - name: Setup Node.js
+      - name: Checkout exact Beta 2 commit
+        uses: actions/checkout@v5
+      - name: Setup Node 22 for frontend build on amd64 host
         uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
           cache-dependency-path: veiga-s3cc-packer/package-lock.json
-      - name: Setup Rust i686 toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: i686-unknown-linux-gnu
-      - name: Install frontend
+      - name: Build frontend assets
         working-directory: veiga-s3cc-packer
-        run: npm ci
-      - name: Check i686 Rust workspace
-        env:
-          PKG_CONFIG_ALLOW_CROSS: '1'
-          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          PKG_CONFIG_PATH: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          CC_i686_unknown_linux_gnu: i686-linux-gnu-gcc
-          CXX_i686_unknown_linux_gnu: i686-linux-gnu-g++
-          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc
-        run: cargo check --locked --workspace --target i686-unknown-linux-gnu
-      - name: Build i686 portable binary
-        working-directory: veiga-s3cc-packer
-        env:
-          PKG_CONFIG_ALLOW_CROSS: '1'
-          PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          PKG_CONFIG_PATH: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          CC_i686_unknown_linux_gnu: i686-linux-gnu-gcc
-          CXX_i686_unknown_linux_gnu: i686-linux-gnu-g++
-          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc
-        run: npm run tauri build -- --target i686-unknown-linux-gnu --no-bundle
-      - name: Verify ELF architecture and create checksum
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Compile native 32-bit Tauri inside Debian i386
         shell: bash
         run: |
           set -euo pipefail
-          binary="target/i686-unknown-linux-gnu/release/veiga-s3cc-packer"
-          test -f "$binary"
-          file "$binary" | grep -E 'ELF 32-bit.*Intel 80386'
-          sha256sum "$binary" > SHA256SUMS-Linux-i686.txt
-      - name: Upload proven i686 artifact
+          # An isolated 32-bit userspace avoids Ubuntu multiarch conflicts:
+          # libsoup3, polkit, WebKitGTK, Ayatana and libxdo are all installed
+          # for native i386. Do NOT report success from a cross-check alone.
+          docker run --rm --platform linux/386 \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e CARGO_TARGET_DIR=/work/target-linux-i686 \
+            --entrypoint /bin/bash debian:bookworm -euc '
+              test "$(dpkg --print-architecture)" = i386
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                ca-certificates curl git build-essential pkg-config file \
+                libwebkit2gtk-4.1-dev libgtk-3-dev \
+                libayatana-appindicator3-dev libxdo-dev \
+                libssl-dev librsvg2-dev libgdk-pixbuf-2.0-dev
+              pkg-config --exists webkit2gtk-4.1
+              pkg-config --exists ayatana-appindicator3-0.1
+              pkg-config --exists xdo
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain stable
+              . "$HOME/.cargo/env"
+              rustc -vV
+              test "$(rustc -vV | sed -n "s/^host: //p")" = i686-unknown-linux-gnu
+              cargo check --locked --workspace --target i686-unknown-linux-gnu
+              cargo build --locked --release -p veiga-s3cc-packer \
+                --bin veiga-s3cc-packer --target i686-unknown-linux-gnu
+            '
+
+      - name: Verify actual ELF32 application and generate hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary=target-linux-i686/i686-unknown-linux-gnu/release/veiga-s3cc-packer
+          test -s "$binary"
+          file "$binary"
+          file "$binary" | grep -Eq 'ELF 32-bit.*Intel 80386'
+          mkdir -p linux-i686-export
+          cp "$binary" linux-i686-export/
+          cd linux-i686-export
+          sha256sum veiga-s3cc-packer > SHA256SUMS.txt
+          printf 'Build: Debian bookworm i386 native userspace\nCommit: %s\nTarget: i686-unknown-linux-gnu\n' "$GITHUB_SHA" > BUILD_INFO.txt
+
+      - name: Upload proven i686 portable build
         uses: actions/upload-artifact@v5
         with:
           name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x86
-          path: |
-            target/i686-unknown-linux-gnu/release/veiga-s3cc-packer
-            SHA256SUMS-Linux-i686.txt
+          path: linux-i686-export/
           if-no-files-found: error
           retention-days: 30
