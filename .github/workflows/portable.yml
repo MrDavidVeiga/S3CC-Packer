@@ -1,11 +1,9 @@
 name: Portable Builds
 
-run-name: Packer v3.1.0 Beta 1 portable builds by @${{ github.actor }}
+run-name: Packer v3.1.0 Beta 2 portable builds by @${{ github.actor }}
 
 on:
-  push:
-    branches:
-      - main
+  # Build manually during development; no automatic beta release.
   workflow_dispatch:
 
 jobs:
@@ -20,49 +18,49 @@ jobs:
             target: ""
             build_args: --no-bundle
             binary_name: Veiga's S3CC Packer.exe
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-Windows-x64
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Windows-x64
 
           - platform: windows-2022
             target: i686-pc-windows-msvc
             build_args: --target i686-pc-windows-msvc --no-bundle
             binary_name: Veiga's S3CC Packer.exe
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-Windows-x86
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Windows-x86
 
           - platform: windows-11-arm
             target: aarch64-pc-windows-msvc
             build_args: --target aarch64-pc-windows-msvc --no-bundle
             binary_name: Veiga's S3CC Packer.exe
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-Windows-ARM64
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Windows-ARM64
 
           - platform: ubuntu-22.04
             target: ""
             build_args: --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-Linux-x64
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x64
 
           - platform: ubuntu-22.04
             target: i686-unknown-linux-gnu
             build_args: --target i686-unknown-linux-gnu --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-Linux-x86
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-x86
 
           - platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             build_args: --target aarch64-unknown-linux-gnu --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-Linux-ARM64
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-Linux-ARM64
 
           - platform: macos-15-intel
             target: x86_64-apple-darwin
             build_args: --target x86_64-apple-darwin --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-macOS-Intel
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-macOS-Intel
 
           - platform: macos-15
             target: aarch64-apple-darwin
             build_args: --target aarch64-apple-darwin --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: S3CC-Packer-v3.1.0-Beta1-S3CC-Packer-macOS-Apple-Silicon
+            artifact_name: S3CC-Packer-v3.1.0-Beta2-S3CC-Packer-macOS-Apple-Silicon
 
     runs-on: ${{ matrix.platform }}
 
@@ -220,53 +218,3 @@ jobs:
           retention-days: 30
 
 
-  publish-release:
-    name: Publish pre-release only after all eight targets succeed
-    needs: build-portable
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout release notes from merged main
-        uses: actions/checkout@v5
-
-      - name: Download all eight build artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: S3CC-Packer-v3.1.0-Beta1-*
-          path: release_artifacts
-          merge-multiple: false
-
-      - name: Validate eight targets and create checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release_assets
-          count=0
-          for dir in release_artifacts/S3CC-Packer-v3.1.0-Beta1-*; do
-            test -d "$dir"
-            test "$(find "$dir" -maxdepth 1 -type f | wc -l)" -ge 1
-            name="$(basename "$dir")"
-            zip -q -9 -j "release_assets/$name.zip" "$dir"/*
-            count=$((count+1))
-          done
-          test "$count" -eq 8 || { echo "Expected eight builds; found $count"; exit 1; }
-          (cd release_assets && sha256sum ./*.zip > SHA256SUMS.txt)
-
-      - name: Publish GitHub prerelease app-v3.1.0-beta1
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="app-v3.1.0-beta1"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release tag already exists. Manual inspection needed; refusing overwrite."
-            exit 1
-          fi
-          gh release create "$tag" release_assets/*.zip release_assets/SHA256SUMS.txt \
-            --target "$GITHUB_SHA" \
-            --title "Veiga's S3CC Packer v3.1.0 | Beta 1" \
-            --notes-file RELEASE_NOTES_BETA1.md \
-            --prerelease
