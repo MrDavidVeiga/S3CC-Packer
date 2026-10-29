@@ -1,0 +1,82 @@
+name: Packer Beta 2 Stage 5 - Functional regression
+on:
+  push:
+    branches:
+      - beta/v3.1.0-beta2
+    paths:
+      - "veiga-s3cc-packer/src-tauri/src/game_paths.rs"
+      - "veiga-s3cc-packer/src-tauri/src/library.rs"
+      - "veiga-s3cc-packer/src-tauri/src/commands.rs"
+      - "veiga-s3cc-packer/src-tauri/src/cc_links.rs"
+      - "veiga-s3cc-packer/src/**/*.test.mjs"
+      - ".github/workflows/packer-beta2-stage5-regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packer-beta2-stage5-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  functional-regression:
+    name: Standard, Library, Save Game, CC Links, ZIP
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout exact Beta 2 commit
+        uses: actions/checkout@v5
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: veiga-s3cc-packer/package-lock.json
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+      - name: Install frontend dependencies
+        working-directory: veiga-s3cc-packer
+        run: npm ci
+      - name: Run all frontend regressions
+        working-directory: veiga-s3cc-packer
+        run: npm test
+      - name: Compile frontend
+        working-directory: veiga-s3cc-packer
+        run: npm run build
+      - name: Run full Rust workspace regression
+        run: cargo test --locked --workspace
+      - name: Verify five Stage 5 on-disk fixture tests are registered and pass
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = @(
+            'stage5_library_scans_real_dbpf_sims_and_lots_and_skips_invalid_files',
+            'stage5_save_games_parse_actual_meta_dbpf_and_survive_missing_metadata',
+            'stage5_csv_refuses_ambiguous_edit_without_changing_original_bytes',
+            'stage5_xlsx_refuses_ambiguous_edit_without_changing_original_bytes',
+            'stage5_zip_nested_unicode_paths_roundtrip_without_dropped_packages'
+          )
+          $listed = cargo test --locked -p veiga-s3cc-packer --lib -- --list 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not enumerate Rust tests: $listed" }
+          foreach ($name in $expected) {
+            if (-not $listed.Contains($name)) { throw "Stage 5 test missing: $name" }
+          }
+          cargo test --locked -p veiga-s3cc-packer --lib stage5_ -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Stage 5 regression tests failed" }
+      - name: Record CI scope and manual QA gaps
+        if: always()
+        shell: pwsh
+        run: |
+          @(
+            '## Packer Beta 2 — Stage 5'
+            ''
+            '- Automated: frontend tests, full Rust workspace, five DBPF/CSV/XLSX/ZIP on-disk fixture regressions.'
+            '- Fixtures: generated synthetically; no personal save files or third-party CC committed.'
+            '- NOT covered: actual end-user CC/merged packages, real Save Games, disk-full/fault-injected writes, Windows WebView2 interaction, performance benchmarking or non-Windows builds.'
+            '- Release status: blocked pending platform and manual validation.'
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
