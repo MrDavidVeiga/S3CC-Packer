@@ -52,3 +52,17 @@ Nenhum executável Linux x86 é considerado funcional sem build bem-sucedido, va
 - [ ] Resolver Linux x86 ou explicar de modo explícito que a distribuição será de sete targets, sem prometer o oitavo.
 
 **Observação:** CI não é teste de compatibilidade com instalações reais de The Sims 3. O encerramento completo da etapa exige tanto evidência de artefatos quanto QA prático.
+
+
+## Atualização — matriz isolada 7 + 1 (29/10/2026)
+
+Para impedir que a falha de instalação multiarch do WebKitGTK reprove simultaneamente a distribuição das outras plataformas, a Beta 2 agora utiliza **dois workflows complementares**:
+
+- [Matriz de sete targets — #40901887521](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40901887521): Windows x64/x86/ARM64, Linux x64/ARM64 e macOS Intel/Apple Silicon. Cada artefato inclui identificador do commit e SHA-256 gerado após a compilação.
+- [Linux i686 nativo em Debian Bookworm — #40902058988](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40902058988): compila dentro de um userspace i386, exige existência física de um **ELF 32-bit Intel 80386**, e só então permite upload do binário e hash.
+- [CI de identidade/frontend após a divisão — #40901887947](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40901887947): **success**. Corrigido o teste que esperava oito targets dentro de um único arquivo para exigir sete + um.
+- [Tentativa Linux i686 em Ubuntu 24.04 — #40900828406](https://github.com/MrDavidVeiga/S3CC-Packer/actions/runs/40900828406): via cross-compilation, útil como diagnóstico independente; seu resultado só conta quando houver binário ELF32 comprovado.
+
+O primeiro teste em Debian instalou satisfatoriamente as bibliotecas de 32 bits, mas foi interrompido por uma checagem indevida de `pkg-config xdo` (a dependência é validada por arquivos reais de desenvolvimento). Também foram corrigidos os testes de identidade que falharam na primeira reorganização (`7 !== 8`). As execuções acima substituem essas tentativas; conferir conclusões individualmente no GitHub.
+
+**Critério:** não declarar oito targets aprovados, não mover a Beta 2 para `main` e não criar tag/release enquanto qualquer plataforma estiver reprovada, pendente ou sem artefato verificável. A compilação e seus checksums não equivalem a teste funcional manual em hardware real.
