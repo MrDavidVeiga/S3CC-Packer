@@ -285,3 +285,41 @@ body :is(input[type="search"], input[type="text"], .text-input, select):focus {
     forced-color-adjust: auto;
   }
 }
+
+
+/* Beta 2 — stage 4: keep all three navigation tabs usable when the WebView
+   is narrow or labels become longer in Portuguese/Spanish. Only the tab
+   strip scrolls; Language and Theme stay accessible on the right. */
+body.release-v1 .topbar-mode-switcher {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+body.release-v1 .topbar-mode-switcher::-webkit-scrollbar {
+  display: none;
+}
+body.release-v1 .topbar-mode-switcher > .mode-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+body.release-v1 .topbar :is(.language-switcher, .theme-control) {
+  flex-shrink: 0;
+}
+@media (max-width: 760px) {
+  body.release-v1 .topbar.winui-navview {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+}
+/* Keep the Manager's joined-edge geometry across Standard, Library and
+   Save Game: 8px at the top-left of the content pane, 0px at joined edges.
+   Avoid reviving the old standalone four-corner outer-wrap style. */
+body.release-v1 :is(
+  #packer-page > .right-panel,
+  #library-page > .right-panel,
+  #save-page > .right-panel
+) {
+  border-radius: var(--veiga-winui-overlay-radius) 0 0 0 !important;
+}
