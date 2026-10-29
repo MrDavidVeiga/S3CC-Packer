@@ -833,27 +833,51 @@ fn editable_catalog_rows(rows: &[CatalogMatchRow]) -> Vec<&CatalogMatchRow> {
         .collect()
 }
 
+// Resolve by the current file identity rather than trusting a row number saved
+// during an earlier catalog scan.  Row numbers are only hints: users may sort,
+// insert or delete catalog rows before clicking Save.
+fn resolve_catalog_row_index(
+    rows: &[Vec<String>],
+    file_idx: usize,
+    row_offset: u32,
+    row: &CatalogMatchRow,
+) -> Result<Option<usize>, String> {
+    let wanted = normalize_cc_name(&row.catalog_file_name);
+    if wanted.is_empty() {
+        return Err("Cannot update a catalog row without a file name.".to_string());
+    }
+    let matching = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, cells)| {
+            cells
+                .get(file_idx)
+                .map(|value| normalize_cc_name(value) == wanted)
+                .unwrap_or(false)
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+
+    match matching.as_slice() {
+        [index] => Ok(Some(*index)),
+        [] if row.catalog_row.is_none() => Ok(None), // new entry
+        [] => Err(format!(
+            "Catalog changed since matching: '{}' is no longer present. Reload the catalog before saving.",
+            row.catalog_file_name
+        )),
+        _ => Err(format!(
+            "Ambiguous catalog: '{}' appears on multiple rows. Resolve duplicates before saving.",
+            row.catalog_file_name
+        )),
+    }
+}
+
 fn find_existing_csv_row(
     rows: &[Vec<String>],
     file_idx: usize,
     row: &CatalogMatchRow,
-) -> Option<usize> {
-    if let Some(catalog_row) = row.catalog_row {
-        let index = catalog_row.saturating_sub(1) as usize;
-        if index < rows.len() {
-            return Some(index);
-        }
-    }
-    let wanted = normalize_cc_name(&row.catalog_file_name);
-    if wanted.is_empty() {
-        return None;
-    }
-    rows.iter().position(|cells| {
-        cells
-            .get(file_idx)
-            .map(|value| normalize_cc_name(value) == wanted)
-            .unwrap_or(false)
-    })
+) -> Result<Option<usize>, String> {
+    resolve_catalog_row_index(rows, file_idx, 0, row)
 }
 
 fn ensure_len(row: &mut Vec<String>, len: usize) {
@@ -937,7 +961,7 @@ fn save_csv_catalog(
     let mut added = 0usize;
 
     for row in rows_to_save {
-        if let Some(index) = find_existing_csv_row(&rows, file_idx, row) {
+        if let Some(index) = find_existing_csv_row(&rows, file_idx, row)? {
             ensure_len(&mut rows[index], required_len);
             rows[index][creator_idx] = row.creator.trim().to_string();
             rows[index][file_idx] = row.catalog_file_name.trim().to_string();
@@ -1039,22 +1063,15 @@ fn find_existing_xlsx_row(
     start_row: u32,
     file_idx: usize,
     row: &CatalogMatchRow,
-) -> Option<u32> {
-    if let Some(catalog_row) = row.catalog_row {
-        return Some(catalog_row);
-    }
-    let wanted = normalize_cc_name(&row.catalog_file_name);
-    if wanted.is_empty() {
-        return None;
-    }
-    rows.iter()
-        .position(|cells| {
-            cells
-                .get(file_idx)
-                .map(|value| normalize_cc_name(value) == wanted)
-                .unwrap_or(false)
+) -> Result<Option<u32>, String> {
+    resolve_catalog_row_index(rows, file_idx, start_row, row)?
+        .map(|relative| {
+            start_row
+                .checked_add(relative as u32)
+                .and_then(|index| index.checked_add(1))
+                .ok_or_else(|| "Spreadsheet row number exceeds supported range.".to_string())
         })
-        .map(|relative| start_row + relative as u32 + 1)
+        .transpose()
 }
 
 fn save_xlsx_catalog(
@@ -1125,7 +1142,7 @@ fn save_xlsx_catalog(
 
     for row in rows_to_save {
         let target_row =
-            if let Some(existing) = find_existing_xlsx_row(&rows, start_row, file_idx, row) {
+            if let Some(existing) = find_existing_xlsx_row(&rows, start_row, file_idx, row)? {
                 updated += 1;
                 existing
             } else {
@@ -2600,4 +2617,95 @@ mod tests {
         assert_eq!(row.status, "possible");
         assert_eq!(row.alternatives.len(), 2);
     }
+    #[test]
+    fn catalog_row_reordering_never_overwrites_another_item() {
+        let rows = vec![
+            vec!["Creator".into(), "File Name".into(), "URL".into()],
+            vec!["Other".into(), "Other.package".into(), "https://other".into()],
+            vec!["A".into(), "Hair_A.package".into(), "https://hair".into()],
+        ];
+        let mut edited = CatalogMatchRow {
+            id: "hair-a".into(),
+            detected_name: "Hair A".into(),
+            output_file_name: "Hair_A.package".into(),
+            creator: "New Creator".into(),
+            catalog_file_name: "Hair_A.package".into(),
+            url: "https://new".into(),
+            tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
+            catalog_row: Some(2), // originally row 2, but moved to row 3
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        assert_eq!(find_existing_csv_row(&rows, 1, &edited).unwrap(), Some(2));
+        assert_eq!(find_existing_xlsx_row(&rows[1..], 1, 1, &edited).unwrap(), Some(3));
+
+        edited.catalog_file_name = "Removed.package".into();
+        assert!(find_existing_csv_row(&rows, 1, &edited)
+            .unwrap_err().contains("Reload the catalog"));
+        edited.catalog_row = None;
+        assert_eq!(find_existing_csv_row(&rows, 1, &edited).unwrap(), None);
+    }
+
+    #[test]
+    fn duplicate_catalog_names_fail_closed_instead_of_guessing_a_row() {
+        let rows = vec![
+            vec!["A".into(), "Hair_A.package".into(), "https://a".into()],
+            vec!["B".into(), "Hair_A.package".into(), "https://b".into()],
+        ];
+        let edited = CatalogMatchRow {
+            id: "hair-a".into(),
+            detected_name: "Hair A".into(),
+            output_file_name: "Hair_A.package".into(),
+            creator: "Creator".into(),
+            catalog_file_name: "Hair_A.package".into(),
+            url: "https://new".into(),
+            tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
+            catalog_row: Some(2),
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        assert!(find_existing_csv_row(&rows, 1, &edited)
+            .unwrap_err().contains("Ambiguous catalog"));
+        assert!(find_existing_xlsx_row(&rows, 0, 1, &edited)
+            .unwrap_err().contains("Ambiguous catalog"));
+    }
+
+    #[test]
+    fn csv_save_reconciles_stale_catalog_row_without_overwriting_new_row() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("veiga_cc_links_stale_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("master.csv");
+        std::fs::write(&path, "Creator,File Name,URL\nOther,Other.package,https://other\nOld,Hair_A.package,https://old\n").unwrap();
+        let row = CatalogMatchRow {
+            id: "hair-a".into(),
+            detected_name: "Hair A".into(),
+            output_file_name: "Hair_A.package".into(),
+            creator: "Updated".into(),
+            catalog_file_name: "Hair_A.package".into(),
+            url: "https://updated".into(),
+            tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
+            catalog_row: Some(2),
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        };
+        let (updated, added) = save_csv_catalog(&path, &[&row]).unwrap();
+        assert_eq!((updated, added), (1, 0));
+        let entries = read_csv_catalog(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].file_name, "Other.package");
+        assert_eq!(entries[0].creator, "Other");
+        assert_eq!(entries[1].creator, "Updated");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }
