@@ -1,6 +1,7 @@
 mod cc_links;
 mod commands;
 mod library;
+mod scan_diagnostics;
 mod game_paths;
 mod merge_manifest;
 mod system_appearance;
