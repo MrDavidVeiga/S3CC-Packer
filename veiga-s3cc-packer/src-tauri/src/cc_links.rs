@@ -810,6 +810,27 @@ fn create_catalog_backup(path: &Path) -> Result<PathBuf, String> {
     Ok(backup)
 }
 
+// Staging stays in the destination directory so the final rename is on one
+// filesystem; the extension stays .csv/.xlsx for workbook validation.
+struct RemoveTemporaryCatalog(PathBuf);
+impl Drop for RemoveTemporaryCatalog {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn unique_catalog_temp_path(path: &Path) -> Result<PathBuf, String> {
+    let filename = path.file_stem()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "catalog".to_string());
+    let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    Ok(path.with_file_name(format!(
+        "{filename}.veiga-tmp-{}-{nonce}.{ext}", std::process::id()
+    )))
+}
+
 fn detect_csv_delimiter_from_bytes(bytes: &[u8]) -> u8 {
     let sample_text = String::from_utf8_lossy(bytes);
     let first_line = sample_text
@@ -990,15 +1011,15 @@ fn save_csv_catalog(
         }
     }
 
-    let temp = path.with_extension(format!(
-        "{}.veiga-tmp",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("csv")
-    ));
+    let temp = unique_catalog_temp_path(path)?;
+    let _temp_cleanup = RemoveTemporaryCatalog(temp.clone());
     {
+        let staging_file = std::fs::OpenOptions::new()
+            .write(true).create_new(true).open(&temp)
+            .map_err(|e| format!("Could not create temporary CSV catalog: {e}"))?;
         let mut writer = WriterBuilder::new()
             .delimiter(delimiter)
-            .from_path(&temp)
-            .map_err(|e| format!("Could not create temporary CSV catalog: {e}"))?;
+            .from_writer(staging_file);
         for row in &rows {
             writer
                 .write_record(row)
@@ -1011,9 +1032,8 @@ fn save_csv_catalog(
 
     read_csv_catalog(&temp).map_err(|e| format!("Temporary CSV validation failed: {e}"))?;
 
-    std::fs::copy(&temp, path)
+    std::fs::rename(&temp, path)
         .map_err(|e| format!("Could not replace CSV catalog '{}': {e}", path.display()))?;
-    let _ = std::fs::remove_file(&temp);
     Ok((updated, added))
 }
 
@@ -1172,15 +1192,20 @@ fn save_xlsx_catalog(
         }
     }
 
-    let temp = path.with_extension("xlsx.veiga-tmp");
+    let temp = unique_catalog_temp_path(path)?;
+    let _temp_cleanup = RemoveTemporaryCatalog(temp.clone());
+    // Fail before writing if a concurrently created staging name already exists.
+    let staging_file = std::fs::OpenOptions::new()
+        .write(true).create_new(true).open(&temp)
+        .map_err(|e| format!("Could not create temporary XLSX catalog: {e}"))?;
+    drop(staging_file);
     umya_spreadsheet::writer::xlsx::write(&book, &temp)
         .map_err(|e| format!("Could not write temporary XLSX catalog: {e:?}"))?;
 
     read_workbook_catalog(&temp).map_err(|e| format!("Temporary XLSX validation failed: {e}"))?;
 
-    std::fs::copy(&temp, path)
+    std::fs::rename(&temp, path)
         .map_err(|e| format!("Could not replace XLSX catalog '{}': {e}", path.display()))?;
-    let _ = std::fs::remove_file(&temp);
     Ok((updated, added))
 }
 
@@ -1214,16 +1239,10 @@ pub async fn save_cc_catalog(payload: CatalogSavePayload) -> Result<CatalogSaveR
                 updated,
                 added,
             }),
-            Err(error) => {
-                match std::fs::copy(&backup, &path) {
-                    Ok(_) => Err(format!("{error}\nThe original catalog was restored from backup.")),
-                    Err(restore_error) => Err(format!(
-                        "{error}\nWARNING: Could not restore the catalog from backup: {restore_error}. \
-                         The untouched backup is at '{}'. Do not edit the catalog until it is recovered.",
-                        backup.display()
-                    )),
-                }
-            }
+            Err(error) => Err(format!(
+                "{error}\nThe catalog was not replaced. The backup remains available at '{}'.",
+                backup.display()
+            )),
         }
     })
     .await
