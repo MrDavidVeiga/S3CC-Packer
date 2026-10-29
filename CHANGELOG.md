@@ -23,6 +23,12 @@
 - **ZIP:** added a nested, accented-path archive roundtrip verifying both package count and exact byte contents.
 - **CI:** introduced a Windows Stage 5 workflow requiring the full Rust workspace, frontend suite, the five new on-disk fixture tests and two DBPF boundary tests. Generated fixtures do not contain third-party CC or personal saves.
 
+### Improved — portable builds and validation (Stage 6)
+- Split eight-target development CI into **seven native-runner builds** plus an independent **Linux i686** build, avoiding incompatible multiarch WebKitGTK development packages on Ubuntu 22.04.
+- Successfully built the previously blocked **Linux x86** Tauri executable via Ubuntu 24.04 cross-compilation and verified an actual `ELF 32-bit Intel 80386` binary and its SHA-256 hash. This is a newly verified **build target**, not a new user-facing Packer feature.
+- Added build/commit identification and SHA-256 manifests to the seven conventional portable artifacts; Linux i686 retains mandatory ELF32 verification and a checksum.
+- Updated frontend identity regression tests to account for **7 + 1 targets** across the two workflows. Build completion on every platform and manual runtime tests remain release blockers.
+
 ### Improved — interface and accessibility (Stage 4)
 - Main Standard / Library / Save Game tabs and the four Library category tabs now expose correct selected state, roles, and keyboard tab order in the initial HTML, before asynchronous JavaScript initialization.
 - Keyboard navigation returns focus to the actual selected tab if an active verification or export blocks a requested tab change.
