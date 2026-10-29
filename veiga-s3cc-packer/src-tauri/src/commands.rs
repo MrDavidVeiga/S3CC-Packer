@@ -10964,4 +10964,33 @@ mod tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
 
+    #[test]
+    fn stage5_zip_nested_unicode_paths_roundtrip_without_dropped_packages() {
+        let root = temporary_test_dir("zip_nested_unicode");
+        let input = root.join("Família Silva");
+        let face = input.join("Packages").join("Hair");
+        let skin = input.join("Packages").join("Peles");
+        create_dir_all(&face).unwrap();
+        create_dir_all(&skin).unwrap();
+        let a = vec![0x41u8; 128 * 1024];
+        let b = (0..=255u8).cycle().take(128 * 1024).collect::<Vec<_>>();
+        std::fs::write(face.join("Cabelo_ação.package"), &a).unwrap();
+        std::fs::write(skin.join("Peau.package"), &b).unwrap();
+        let zip_path = root.join("family.zip");
+        zip_tree(&input, &zip_path).unwrap();
+        let archive = File::open(&zip_path).unwrap();
+        let mut zip = zip::ZipArchive::new(archive).unwrap();
+        assert_eq!(zip.len(), 2, "ZIP should include each package exactly once");
+        let mut actual_a = Vec::new();
+        zip.by_name("Família Silva/Packages/Hair/Cabelo_ação.package")
+            .unwrap().read_to_end(&mut actual_a).unwrap();
+        let mut actual_b = Vec::new();
+        zip.by_name("Família Silva/Packages/Peles/Peau.package")
+            .unwrap().read_to_end(&mut actual_b).unwrap();
+        assert_eq!(actual_a, a);
+        assert_eq!(actual_b, b);
+        drop(zip);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
 }
