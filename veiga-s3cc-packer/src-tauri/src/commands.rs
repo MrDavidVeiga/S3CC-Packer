@@ -7433,6 +7433,9 @@ fn verify_non_sim_ccs_legacy(
                     }
                     scan_downloads_container_checked(entry.path(), false, &find_keys, &mut results, None, &payload.language,Some(&mut diagnostics));
                 }
+            } else {
+                diagnostics.error("downloads", Path::new(downloads_folder),
+                    "Enabled source directory is missing or inaccessible");
             }
         }
     }
@@ -7475,6 +7478,9 @@ fn verify_non_sim_ccs_legacy(
                         None,
                         &payload.language, Some(&mut diagnostics));
                 }
+            } else {
+                diagnostics.error("dcbackup", Path::new(dcbackup_folder),
+                    "Enabled source directory is missing or inaccessible");
             }
         }
     }
@@ -7517,6 +7523,9 @@ fn verify_non_sim_ccs_legacy(
                         None,
                         &payload.language, Some(&mut diagnostics));
                 }
+            } else {
+                diagnostics.error("dccache", Path::new(dccache_folder),
+                    "Enabled source directory is missing or inaccessible");
             }
         }
     }
@@ -7630,6 +7639,9 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         Some(&mut saved_sim_candidates),
                         &payload.language, Some(&mut diagnostics));
                 }
+            } else {
+                diagnostics.error("downloads", Path::new(downloads_folder),
+                    "Enabled source directory is missing or inaccessible");
             }
         }
     }
@@ -7672,6 +7684,9 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         Some(&mut saved_sim_candidates),
                         &payload.language, Some(&mut diagnostics));
                 }
+            } else {
+                diagnostics.error("dcbackup", Path::new(dcbackup_folder),
+                    "Enabled source directory is missing or inaccessible");
             }
         }
     }
@@ -7714,6 +7729,9 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
                         Some(&mut saved_sim_candidates),
                         &payload.language, Some(&mut diagnostics));
                 }
+            } else {
+                diagnostics.error("dccache", Path::new(dccache_folder),
+                    "Enabled source directory is missing or inaccessible");
             }
         }
     }
