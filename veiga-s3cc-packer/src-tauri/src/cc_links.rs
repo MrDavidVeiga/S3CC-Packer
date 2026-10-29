@@ -1215,8 +1215,14 @@ pub async fn save_cc_catalog(payload: CatalogSavePayload) -> Result<CatalogSaveR
                 added,
             }),
             Err(error) => {
-                let _ = std::fs::copy(&backup, &path);
-                Err(format!("{error}\nThe original catalog was restored from backup."))
+                match std::fs::copy(&backup, &path) {
+                    Ok(_) => Err(format!("{error}\nThe original catalog was restored from backup.")),
+                    Err(restore_error) => Err(format!(
+                        "{error}\nWARNING: Could not restore the catalog from backup: {restore_error}. \
+                         The untouched backup is at '{}'. Do not edit the catalog until it is recovered.",
+                        backup.display()
+                    )),
+                }
             }
         }
     })
