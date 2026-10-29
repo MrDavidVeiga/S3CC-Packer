@@ -184,7 +184,7 @@ jobs:
           else
             shasum -a 256 "$binary" | sed "s|  .*|  $(basename "$binary")|" > portable-metadata/SHA256SUMS.txt
           fi
-          printf 'Commit: %s\\nTarget: %s\\nValidation: cargo check + cargo test + Tauri portable build\\n' \
+          printf 'Commit: %s\nTarget: %s\nValidation: cargo check + cargo test + Tauri portable build\n' \
             "$GITHUB_SHA" "${{ matrix.artifact_name }}" > portable-metadata/BUILD_INFO.txt
 
       - name: Upload Windows portable
