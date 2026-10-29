@@ -2779,4 +2779,69 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn stage5_confirmed_row(name: &str) -> CatalogMatchRow {
+        CatalogMatchRow {
+            id: "stage5".into(),
+            detected_name: name.into(),
+            output_file_name: name.into(),
+            creator: "Replacement".into(),
+            catalog_file_name: name.into(),
+            url: "https://updated.example".into(),
+            tumblr_handle: String::new(),
+            metadata: CatalogMetadata::default(),
+            catalog_row: Some(2),
+            status: "matched".into(),
+            score: 1.0,
+            used_by: Vec::new(),
+            alternatives: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn stage5_csv_refuses_ambiguous_edit_without_changing_original_bytes() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_stage5_csv_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("catálogo.csv");
+        let original = b"Creator,File Name,URL\nA,Skin.package,https://a\nB,Skin.package,https://b\n";
+        std::fs::write(&path, original).unwrap();
+        let row = stage5_confirmed_row("Skin.package");
+        let err = save_csv_catalog(&path, &[&row]).unwrap_err();
+        assert!(err.contains("Ambiguous catalog"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!std::fs::read_dir(&root).unwrap().filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains("veiga-tmp")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage5_xlsx_refuses_ambiguous_edit_without_changing_original_bytes() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("veiga_stage5_xlsx_{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("catalog.xlsx");
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for (col, value) in ["Creator", "File Name", "URL"].iter().enumerate() {
+            sheet.write_string(0, col as u16, *value).unwrap();
+        }
+        for (i, values) in [
+            ["A", "Skin.package", "https://a"],
+            ["B", "Skin.package", "https://b"],
+        ].iter().enumerate() {
+            for (col, value) in values.iter().enumerate() {
+                sheet.write_string((i + 1) as u32, col as u16, *value).unwrap();
+            }
+        }
+        workbook.save(&path).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let row = stage5_confirmed_row("Skin.package");
+        let err = save_xlsx_catalog(&path, &[&row]).unwrap_err();
+        assert!(err.contains("Ambiguous catalog"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!std::fs::read_dir(&root).unwrap().filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains("veiga-tmp")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
 }
