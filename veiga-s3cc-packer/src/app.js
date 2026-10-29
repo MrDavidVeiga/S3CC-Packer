@@ -38,6 +38,9 @@ const I18N = {
     modeStandard: "Standard",
     modeLibrary: "Library",
     modeSave: "Save Game",
+    scanIssues: "Files not processed",
+    scannedFiles: "files checked",
+    moreScanIssues: "additional errors not shown",
     librarySim: "Sim",
     libraryHousehold: "Household",
     libraryHouseholdLot: "Household + Lot",
@@ -191,6 +194,9 @@ const I18N = {
     modeStandard: "Estándar",
     modeLibrary: "Biblioteca",
     modeSave: "Partida guardada",
+    scanIssues: "Archivos no procesados",
+    scannedFiles: "archivos comprobados",
+    moreScanIssues: "errores adicionales no mostrados",
     librarySim: "Sim",
     libraryHousehold: "Unidad doméstica",
     libraryHouseholdLot: "Unidad doméstica + Solar",
@@ -344,6 +350,9 @@ const I18N = {
     modeStandard: "Padrão",
     modeLibrary: "Biblioteca",
     modeSave: "Save Game",
+    scanIssues: "Arquivos não processados",
+    scannedFiles: "arquivos verificados",
+    moreScanIssues: "erros adicionais não exibidos",
     librarySim: "Sim",
     libraryHousehold: "Família",
     libraryHouseholdLot: "Família + Lote",
@@ -540,6 +549,7 @@ const state = {
   organizeByUsage: true,
   library: {
     items: [],
+    diagnostics: null,
     kind: "sim",
     selectedId: "",
     search: "",
@@ -592,6 +602,7 @@ const state = {
   selectionAnchorId: null,
   isContentFilterOpen: false,
   verifyStats: null,
+  scanDiagnostics: null,
   previewItem: null,
   isLangMenuOpen: false,
   isSims3PackOpen: false,
@@ -687,6 +698,9 @@ const el = {
   progressValue: document.querySelector("#progress-value"),
   resultsTitle: document.querySelector("#results-title"),
   resultsSummary: document.querySelector("#results-summary"),
+  standardScanIssues: document.querySelector("#standard-scan-issues"),
+  standardScanIssuesSummary: document.querySelector("#standard-scan-issues-summary"),
+  standardScanIssuesList: document.querySelector("#standard-scan-issues-list"),
   missingKeysDetails: document.querySelector("#missing-keys-details"),
   missingKeysSummary: document.querySelector("#missing-keys-summary"),
   missingKeysList: document.querySelector("#missing-keys-list"),
@@ -702,6 +716,9 @@ const el = {
   librarySearch: document.querySelector("#library-search"),
   libraryRefreshBtn: document.querySelector("#library-refresh-btn"),
   libraryGrid: document.querySelector("#library-grid"),
+  libraryScanIssues: document.querySelector("#library-scan-issues"),
+  libraryScanIssuesSummary: document.querySelector("#library-scan-issues-summary"),
+  libraryScanIssuesList: document.querySelector("#library-scan-issues-list"),
   libraryPreview: document.querySelector("#library-preview"),
   libraryPreviewThumb: document.querySelector("#library-preview-thumb"),
   libraryPreviewKind: document.querySelector("#library-preview-kind"),
@@ -1077,6 +1094,7 @@ function render() {
   }
   renderContentFilter();
   renderList();
+  renderScanIssues(el.standardScanIssues, el.standardScanIssuesSummary, el.standardScanIssuesList, state.scanDiagnostics);
   renderPreview();
   renderLibrary();
   renderSaves();
@@ -2004,6 +2022,7 @@ async function verify(options = {}) {
   state.isContentFilterOpen = false;
   if (el.searchInput) el.searchInput.value = "";
   state.verifyStats = null;
+  state.scanDiagnostics = null;
   state.previewItem = null;
   state.ccLinks.rows = [];
   state.ccLinks.masterEntries = 0;
@@ -2030,6 +2049,7 @@ async function verify(options = {}) {
 
     state.foundItems = result.items || [];
     state.verifyStats = result.stats || null;
+    state.scanDiagnostics = result.diagnostics || null;
     state.selectedItems = initialSelectedItems();
 
     if (state.foundItems[0]) {
@@ -2222,6 +2242,7 @@ function clearResults(resetPaths = true) {
   state.isContentFilterOpen = false;
   if (el.searchInput) el.searchInput.value = "";
   state.verifyStats = null;
+  state.scanDiagnostics = null;
   state.previewItem = null;
   state.ccLinks.rows = [];
   state.ccLinks.masterEntries = 0;
@@ -2300,6 +2321,7 @@ function storeAnalysisSession(owner = state.analysisOwner) {
     activeContentFilter: state.activeContentFilter,
     selectionAnchorId: state.selectionAnchorId,
     verifyStats: state.verifyStats,
+    scanDiagnostics: state.scanDiagnostics,
     previewItem: state.previewItem,
     ccLinksRows: [...state.ccLinks.rows],
     ccLinksMasterEntries: state.ccLinks.masterEntries,
@@ -2318,6 +2340,7 @@ function restoreAnalysisSession(owner) {
   state.activeContentFilter = session?.activeContentFilter || "all";
   state.selectionAnchorId = session?.selectionAnchorId ?? null;
   state.verifyStats = session?.verifyStats || null;
+  state.scanDiagnostics = session?.scanDiagnostics || null;
   state.previewItem = session?.previewItem || null;
   state.ccLinks.rows = session?.ccLinksRows ? [...session.ccLinksRows] : [];
   state.ccLinks.masterEntries = session?.ccLinksMasterEntries || 0;
@@ -2399,6 +2422,7 @@ async function scanLibrary() {
     }
     if (state.lang !== requestedLang) return;
     state.library.items = Array.isArray(result.items) ? result.items : [];
+    state.library.diagnostics = result.diagnostics || null;
     const visible = state.library.items.filter(item => item.kind === state.library.kind);
     if (!visible.some(item => item.id === state.library.selectedId)) {
       state.library.selectedId = visible[0]?.id || "";
@@ -2460,6 +2484,26 @@ function currentLibraryItems() {
     .filter((item) => !q || `${item.name} ${item.fileName}`.toLowerCase().includes(q));
 }
 
+function renderScanIssues(details, summary, list, diagnostics) {
+  if (!details || !summary || !list) return;
+  const failed = Number(diagnostics?.failedFiles) || 0;
+  details.classList.toggle("hidden", failed === 0);
+  if (!failed) {
+    details.open = false;
+    summary.textContent = "";
+    list.textContent = "";
+    return;
+  }
+  const checked = Number(diagnostics?.scannedFiles) || 0;
+  summary.textContent = `${t("scanIssues")}: ${failed} · ${checked} ${t("scannedFiles")}`;
+  const issues = Array.isArray(diagnostics?.issues) ? diagnostics.issues : [];
+  const lines = issues.map(issue =>
+    `[${issue.source || "source"}] ${issue.path || ""}\n  ${issue.reason || ""}`);
+  if (diagnostics?.omittedIssues) lines.push(
+    `+${diagnostics.omittedIssues} ${t("moreScanIssues")}`);
+  list.textContent = lines.join("\n\n");
+}
+
 function renderLibrary() {
   if (!el.libraryGrid) return;
   el.libraryTabs.forEach((button) => {
@@ -2475,6 +2519,7 @@ function renderLibrary() {
   el.librarySearch.placeholder = t("librarySearch");
   if (document.activeElement !== el.librarySearch) el.librarySearch.value = state.library.search;
   el.libraryGrid.setAttribute("aria-busy", String(state.library.loading));
+  renderScanIssues(el.libraryScanIssues, el.libraryScanIssuesSummary, el.libraryScanIssuesList, state.library.diagnostics);
   el.libraryGrid.innerHTML = "";
   const items = currentLibraryItems();
   if (!items.length) {
