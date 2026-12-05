@@ -25,6 +25,12 @@
 - **Standard input:** button is now "Abrir arquivo ou pasta" / "Open file or folder" / "Abrir archivo o carpeta" (fits on one line) and the hint below it uses the Splitter layout: "Selecione ou arraste aqui" plus a short format line `.sim • .package • .sims3pack • .sims3`.
 - **Tooltips:** a click now closes the tooltip and an open flyout is never covered by its button's tooltip (it used to hide the first language option).
 
+### Performance
+- **Verify CCs reads only what it needs:** packages from Mods, Downloads, DCBackup and DCCache are memory-mapped instead of being copied whole into RAM, parsed once instead of twice, and scanned on all CPU cores (results are merged in the original order, so the list is identical). Large Mods folders and DCCache files no longer have to be read completely from disk.
+- **Smaller executables:** release builds use link-time optimization, one codegen unit and stripped symbols.
+- **Icons without a web font:** the Font Awesome package (all icon fonts) was bundled for six glyphs; they are now small SVG masks in `src/ui/icons.css`, shared with the Splitter.
+- **Cleanup:** removed about 580 lines of code inherited from the Splitter that no screen used (`export_selected_resources`, `zip_selected_resources`, `get_resource_preview`, `scan_package_resources` and helpers) and the unused `sha2`, `generic-array` and `thiserror` dependencies of the package crates.
+
 **Distribution note:** V3.1.0 drops the temporary development label from the window title, versions, artifact names (`Veigas_S3CC_Packer_V3.1.0_<platform>`) and release tag (`app-v3.1.0`). The executables of the 27/10/2026 prerelease are unchanged until the V3.1.0 release is published.
 
 ---

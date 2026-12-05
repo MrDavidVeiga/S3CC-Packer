@@ -68,14 +68,6 @@ const TYPE_LITE: u32 = 0x03B4C61D;
 const TYPE_RIG: u32 = 0x8EAF13DE;
 const TYPE_ICON: u32 = 0x2E75C765;
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScanPayload {
-    pub package_path: String,
-    #[serde(default = "default_scan_resource_type")]
-    pub resource_type: String,
-    pub search: Option<String>,
-}
 
 fn default_scan_resource_type() -> String {
     "all".to_string()
@@ -98,28 +90,8 @@ pub struct ResourceItem {
     pub content_categories: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScanResult {
-    pub items: Vec<ResourceItem>,
-}
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewPayload {
-    pub package_path: String,
-    pub resource_key: String,
-}
 
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewResult {
-    pub label: String,
-    pub key: String,
-    pub kind: String,
-    pub details: String,
-    pub thumb_base64: Option<String>,
-}
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -360,14 +332,84 @@ fn parse_package(mmap: &Mmap) -> Result<DBPF<'_>, String> {
     DBPF::new(&mmap[..]).map_err(|e| format!("Package inválido: {e:?}"))
 }
 
-fn read_dbpf_bytes(path: &str) -> Result<Vec<u8>, String> {
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Could not read DBPF container {path}: {e}"))?;
-    if bytes.len() < 4 || &bytes[..4] != b"DBPF" {
+/// Memory-maps a DBPF container instead of copying it into the heap.
+/// Verification usually needs only the header and index of each package
+/// (and DCCache .dbc files can be very large), so the OS reads just the pages
+/// that are actually touched. Callers parse the package once with DBPF::new;
+/// this only checks the magic so the index is not parsed twice.
+fn read_dbpf_bytes(path: &str) -> Result<Mmap, String> {
+    let file =
+        File::open(path).map_err(|e| format!("Could not read DBPF container {path}: {e}"))?;
+    let len = file
+        .metadata()
+        .map_err(|e| format!("Could not read DBPF container {path}: {e}"))?
+        .len();
+    if len < 4 {
         return Err(format!("Invalid DBPF container: {path}"));
     }
-    DBPF::new(&bytes).map_err(|e| format!("Invalid DBPF container {path}: {e:?}"))?;
+    // SAFETY: read-only map; the Packer never writes to its source packages.
+    let bytes = unsafe { Mmap::map(&file) }
+        .map_err(|e| format!("Could not read DBPF container {path}: {e}"))?;
+    if &bytes[..4] != b"DBPF" {
+        return Err(format!("Invalid DBPF container: {path}"));
+    }
     Ok(bytes)
+}
+
+/// Test helper: tests delete their temporary folders right after reading a
+/// package, which Windows refuses while the file is still memory-mapped.
+#[cfg(test)]
+fn read_dbpf_bytes_copy(path: &str) -> Result<Vec<u8>, String> {
+    read_dbpf_bytes(path).map(|bytes| bytes.to_vec())
+}
+
+/// Files below `folder` whose extension is one of `extensions` (any case),
+/// in WalkDir order, so parallel scans keep the original result order.
+fn collect_scan_files(folder: &str, extensions: &[&str]) -> Vec<PathBuf> {
+    WalkDir::new(folder)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| extensions.iter().any(|wanted| ext.eq_ignore_ascii_case(wanted)))
+                .unwrap_or(false)
+        })
+        .map(|entry| entry.into_path())
+        .collect()
+}
+
+/// Scans many containers on all CPU cores. Each file gets its own result
+/// buffers, which are appended afterwards in file order: the output is the
+/// same as the former sequential loop (scanners only push results).
+fn scan_files_parallel<F>(
+    files: Vec<PathBuf>,
+    results: &mut Vec<DetectedCandidate>,
+    mut saved_sim_candidates: Option<&mut Vec<SavedSimCandidate>>,
+    scan: F,
+) where
+    F: Fn(&Path, &mut Vec<DetectedCandidate>, Option<&mut Vec<SavedSimCandidate>>) + Sync,
+{
+    use rayon::prelude::*;
+    let want_saved = saved_sim_candidates.is_some();
+    let per_file: Vec<(Vec<DetectedCandidate>, Vec<SavedSimCandidate>)> = files
+        .par_iter()
+        .map(|path| {
+            let mut found = Vec::new();
+            let mut saved = Vec::new();
+            scan(path, &mut found, if want_saved { Some(&mut saved) } else { None });
+            (found, saved)
+        })
+        .collect();
+    for (found, saved) in per_file {
+        results.extend(found);
+        if let Some(target) = saved_sim_candidates.as_deref_mut() {
+            target.extend(saved);
+        }
+    }
 }
 
 fn kind_from_type(resource_type: u32) -> &'static str {
@@ -493,19 +535,6 @@ fn parse_key(key: &str) -> Result<ResourceKeyParts, String> {
     })
 }
 
-fn filter_matches(entry: &DBPFEntry<'_>, mode: &str) -> bool {
-    match mode {
-        "casp" => entry.resource_type == ResourceType::CASP.to_u32().unwrap(),
-        "face" => entry.resource_type == ResourceType::FACE.to_u32().unwrap(),
-        "skintone" => entry.resource_type == ResourceType::SkinTone.to_u32().unwrap(),
-        "pattern" => entry.resource_type == ResourceType::PTRN.to_u32().unwrap(),
-        "object" => entry.resource_type == TYPE_OBJD,
-        _ => matches!(
-            entry.resource_type,
-            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN | TYPE_XML | TYPE_OBJD
-        ),
-    }
-}
 
 fn first_compound_key(key: &str) -> &str {
     key.split("||").next().unwrap_or(key)
@@ -1030,64 +1059,6 @@ fn content_categories_for_keys(
     categories
 }
 
-fn selection_export_root(
-    package: &DBPF<'_>,
-    destination_folder: &str,
-    base_key: &str,
-    name_map: &BTreeMap<u64, String>,
-) -> PathBuf {
-    let stem = selection_output_stem(package, base_key);
-    if let Ok(parts) = parse_key(first_compound_key(base_key)) {
-        if parts.resource_type == TYPE_FACE {
-            return PathBuf::from(destination_folder).join("Sliders").join(stem);
-        }
-        if let Some(entry) = package.files.iter().find(|e| {
-            e.resource_type == parts.resource_type
-                && e.resource_group == parts.resource_group
-                && e.instance == parts.instance
-        }) {
-            if let Some(info) = casp_folder_info(entry, name_map) {
-                let mut path = PathBuf::from(destination_folder);
-                path.push(info.main_category);
-                if let Some(sub) = info.sub_category {
-                    path.push(sub);
-                }
-                if info.use_age_folder && !info.age_folder.is_empty() {
-                    path.push(info.age_folder);
-                }
-                if info.use_gender_folder && !info.gender_folder.is_empty() {
-                    path.push(info.gender_folder);
-                }
-                path.push(stem);
-                return path;
-            }
-        }
-    }
-    PathBuf::from(destination_folder).join(stem)
-}
-
-fn selection_reveal_root(
-    package: &DBPF<'_>,
-    destination_folder: &str,
-    base_key: &str,
-    name_map: &BTreeMap<u64, String>,
-) -> PathBuf {
-    if let Ok(parts) = parse_key(first_compound_key(base_key)) {
-        if parts.resource_type == TYPE_FACE {
-            return PathBuf::from(destination_folder).join("Sliders");
-        }
-        if let Some(entry) = package.files.iter().find(|e| {
-            e.resource_type == parts.resource_type
-                && e.resource_group == parts.resource_group
-                && e.instance == parts.instance
-        }) {
-            if let Some(info) = casp_folder_info(entry, name_map) {
-                return PathBuf::from(destination_folder).join(info.main_category);
-            }
-        }
-    }
-    PathBuf::from(destination_folder)
-}
 
 fn multi_export_root(destination_folder: &str, package_path: &str) -> PathBuf {
     let package_name = Path::new(package_path)
@@ -1449,9 +1420,6 @@ fn fallback_sim_name(sim_id: u64) -> String {
     sanitize_file_name(&format!("Sim [{}]", short_hex(sim_id)))
 }
 
-fn fallback_lot_name(lot_id: u64) -> String {
-    sanitize_file_name(&format!("Lot [{}]", short_hex(lot_id)))
-}
 
 fn world_name_from_nhd(path: &Path) -> String {
     path.file_stem()
@@ -2718,9 +2686,6 @@ fn sims3_thumbnails_dir_for_hint(app: &AppHandle, root_hint: Option<&str>) -> Op
     path.is_dir().then_some(path)
 }
 
-fn sims3_thumbnails_dir(app: &AppHandle) -> Option<PathBuf> {
-    sims3_thumbnails_dir_for_hint(app, None)
-}
 
 fn thumbnail_cache_file_order(resource_type: u32) -> [&'static str; 3] {
     const CAS: &str = "CASThumbnails.package";
@@ -2771,20 +2736,6 @@ fn external_thumbnail_base64_from_dir(
     None
 }
 
-fn external_thumbnail_base64(app: &AppHandle, key: ResourceKeyParts) -> Option<String> {
-    let thumbnails_dir = sims3_thumbnails_dir(app)?;
-    external_thumbnail_base64_from_dir(&thumbnails_dir, key)
-}
-
-fn selected_entry_indices(package: &DBPF<'_>, keys: &HashSet<String>) -> Vec<usize> {
-    let expanded = expand_compound_keys(keys);
-    package
-        .files
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, entry)| expanded.contains(&key_string(entry)).then_some(idx))
-        .collect()
-}
 
 fn matching_entry_index(package: &DBPF<'_>, parts: ResourceKeyParts) -> Option<usize> {
     package.entry_index(parts.resource_type, parts.resource_group, parts.instance)
@@ -2798,16 +2749,6 @@ fn export_folder_name(package_path: &str) -> String {
         .to_string()
 }
 
-fn validate_package_extension(package_path: &str) -> Result<(), String> {
-    let ext = Path::new(package_path)
-        .extension()
-        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "package" | "dbc" => Ok(()),
-        _ => Err("Selecione apenas arquivos .package ou .dbc.".to_string()),
-    }
-}
 
 fn read_le_u32(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(
@@ -3871,59 +3812,6 @@ fn clone_package_file_name(package: &DBPF<'_>, base_key: &str) -> String {
     format!("{}.package", selection_output_stem(package, base_key))
 }
 
-fn selected_label_file_name(
-    package: &DBPF<'_>,
-    selected_keys: &HashSet<String>,
-    entry: &DBPFEntry<'_>,
-    name_map: &BTreeMap<u64, String>,
-) -> String {
-    let Some(base_key) = selected_keys.iter().next() else {
-        return export_file_name(entry, name_map);
-    };
-
-    let Ok(first) = parse_key(first_compound_key(base_key)) else {
-        return export_file_name(entry, name_map);
-    };
-
-    if first.resource_type == TYPE_FACE {
-        return export_file_name(entry, name_map);
-    }
-
-    let base_parts = expand_compound_keys(selected_keys);
-    if !base_parts.contains(&key_string(entry)) {
-        return export_file_name(entry, name_map);
-    }
-
-    format!(
-        "{}.{}",
-        selection_output_stem(package, base_key),
-        extension_from_type(entry.resource_type)
-    )
-}
-
-fn unique_output_name(file_name: String, seen: &mut HashMap<String, usize>) -> String {
-    let key = file_name.to_lowercase();
-    let count = seen.entry(key).or_insert(0);
-    if *count == 0 {
-        *count = 1;
-        return file_name;
-    }
-    let suffix = *count;
-    *count += 1;
-
-    let path = Path::new(&file_name);
-    let stem = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_else(|| file_name.clone());
-    let ext = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().to_string());
-    match ext {
-        Some(ext) if !ext.is_empty() => format!("{} ({}).{}", stem, suffix, ext),
-        _ => format!("{} ({})", stem, suffix),
-    }
-}
 
 fn read_raw_writable_entry(
     source_file: &mut File,
@@ -4059,149 +3947,6 @@ fn create_clone_package_single(
     )
 }
 
-fn export_selected_resources_single(
-    payload: &ExportSelectionPayload,
-    export_root: &Path,
-) -> Result<String, String> {
-    let mmap = open_package(&payload.package_path)?;
-    let package = parse_package(&mmap)?;
-    let name_map = package_resource_names(&package);
-    let selected_compound: HashSet<String> = payload.selected_keys.iter().cloned().collect();
-    let selected =
-        expand_selection_for_export(&package, &selected_compound, payload.include_thumbnails)?;
-    create_dir_all(export_root).map_err(|e| e.to_string())?;
-
-    let filtered_key_data = if has_type_key(&selected) {
-        Some(build_filtered_key_data(&package, &selected))
-    } else {
-        None
-    };
-
-    let mut seen_names = HashMap::new();
-    for idx in selected_entry_indices(&package, &selected) {
-        let entry = &package.files[idx];
-        if entry.resource_type == TYPE_KEY {
-            continue;
-        }
-        let file_name = unique_output_name(
-            selected_label_file_name(&package, &selected_compound, entry, &name_map),
-            &mut seen_names,
-        );
-        std::fs::write(export_root.join(file_name), entry.data()).map_err(|e| e.to_string())?;
-    }
-
-    if let Some(raw) = filtered_key_data.filter(|raw| !raw.is_empty()) {
-        if let Some(entry) = package
-            .files
-            .iter()
-            .find(|entry| entry.resource_type == TYPE_KEY)
-        {
-            let file_name = unique_output_name(export_file_name(entry, &name_map), &mut seen_names);
-            std::fs::write(export_root.join(file_name), raw).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(export_root.display().to_string())
-}
-
-fn zip_selected_resources_single(
-    payload: &ExportSelectionPayload,
-    zip_path: &Path,
-) -> Result<String, String> {
-    if payload.create_clone_package {
-        let temp_clone = zip_path.with_extension("package");
-        let (clone_path, _count) = create_clone_package_single(payload, &temp_clone)?;
-        let clone_pathbuf = PathBuf::from(&clone_path);
-        let zip_file = File::create(zip_path).map_err(|e| e.to_string())?;
-        let mut zip = zip::ZipWriter::new(zip_file);
-        let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        let file_name = clone_pathbuf
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        zip.start_file(file_name, options)
-            .map_err(|e| e.to_string())?;
-        let bytes = std::fs::read(&clone_pathbuf).map_err(|e| e.to_string())?;
-        zip.write_all(&bytes).map_err(|e| e.to_string())?;
-        zip.finish().map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&clone_pathbuf);
-        return Ok(zip_path.display().to_string());
-    }
-
-    let mmap = open_package(&payload.package_path)?;
-    let package = parse_package(&mmap)?;
-    let name_map = package_resource_names(&package);
-    let selected_compound: HashSet<String> = payload.selected_keys.iter().cloned().collect();
-    let selected =
-        expand_selection_for_export(&package, &selected_compound, payload.include_thumbnails)?;
-
-    let zip_file = File::create(zip_path).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipWriter::new(zip_file);
-    let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-
-    let filtered_key_data = if has_type_key(&selected) {
-        Some(build_filtered_key_data(&package, &selected))
-    } else {
-        None
-    };
-
-    let mut seen_names = HashMap::new();
-    for idx in selected_entry_indices(&package, &selected) {
-        let entry = &package.files[idx];
-        if entry.resource_type == TYPE_KEY {
-            continue;
-        }
-        let file_name = unique_output_name(
-            selected_label_file_name(&package, &selected_compound, entry, &name_map),
-            &mut seen_names,
-        );
-        zip.start_file(file_name, options)
-            .map_err(|e| e.to_string())?;
-        zip.write_all(entry.data()).map_err(|e| e.to_string())?;
-    }
-
-    if let Some(raw) = filtered_key_data.filter(|raw| !raw.is_empty()) {
-        if let Some(entry) = package
-            .files
-            .iter()
-            .find(|entry| entry.resource_type == TYPE_KEY)
-        {
-            let file_name = unique_output_name(export_file_name(entry, &name_map), &mut seen_names);
-            zip.start_file(file_name, options)
-                .map_err(|e| e.to_string())?;
-            zip.write_all(&raw).map_err(|e| e.to_string())?;
-        }
-    }
-    zip.finish().map_err(|e| e.to_string())?;
-    Ok(zip_path.display().to_string())
-}
-
-fn reveal_in_file_manager(path: &Path) {
-    let target = if path.exists() {
-        path.to_path_buf()
-    } else if let Some(parent) = path.parent() {
-        if parent.exists() {
-            parent.to_path_buf()
-        } else {
-            return;
-        }
-    } else {
-        return;
-    };
-
-    #[cfg(target_os = "windows")]
-    {
-        let _ = Command::new("explorer").arg(target).spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("open").arg(target).spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = Command::new("xdg-open").arg(target).spawn();
-    }
-}
 
 fn create_clone_package(payload: &ExportSelectionPayload) -> Result<(String, usize), String> {
     let destination_dir = PathBuf::from(&payload.destination_folder);
@@ -4244,197 +3989,6 @@ fn create_clone_package(payload: &ExportSelectionPayload) -> Result<(String, usi
     Ok((batch_root.display().to_string(), total_count))
 }
 
-#[tauri::command]
-pub fn scan_package_resources(payload: ScanPayload) -> Result<ScanResult, String> {
-    let package_path = payload.package_path.trim();
-    if package_path.is_empty() {
-        return Err("Nenhum package foi selecionado.".to_string());
-    }
-    validate_package_extension(package_path)?;
-
-    let mode_raw = payload.resource_type.trim().to_lowercase();
-    let resource_type = match mode_raw.as_str() {
-        "" => "all".to_string(),
-        "all" | "casp" | "face" | "skintone" | "pattern" | "object" => mode_raw,
-        _ => "all".to_string(),
-    };
-
-    std::panic::catch_unwind(|| {
-        let mmap = open_package(package_path)?;
-        let package = parse_package(&mmap)?;
-        let query = payload.search.unwrap_or_default().to_lowercase();
-        let name_map = package_resource_names(&package);
-
-        let items = if resource_type == "skintone" {
-            build_skintone_group_items(&package, &query, &name_map)
-        } else if resource_type == "face" {
-            build_face_group_items(&package, &query, &name_map)
-        } else if resource_type == "casp" {
-            build_casp_group_items(&package, &query, &name_map)
-        } else if resource_type == "all" {
-            let mut items: Vec<ResourceItem> = package
-                .files
-                .iter()
-                .filter(|entry| filter_matches(entry, "all"))
-                .filter(|entry| entry.resource_type != TYPE_SKINTONE)
-                .filter(|entry| entry.resource_type != TYPE_FACE)
-                .filter(|entry| entry.resource_type != TYPE_XML)
-                .filter(|entry| entry.resource_type != TYPE_CASP)
-                .map(|entry| build_item(&package, entry, &name_map))
-                .filter(|item| {
-                    query.is_empty()
-                        || item.label.to_lowercase().contains(&query)
-                        || item.key.to_lowercase().contains(&query)
-                        || item.kind.to_lowercase().contains(&query)
-                        || item.details.to_lowercase().contains(&query)
-                })
-                .collect();
-
-            items.extend(build_casp_group_items(&package, &query, &name_map));
-            items.extend(build_skintone_group_items(&package, &query, &name_map));
-            items.extend(build_face_group_items(&package, &query, &name_map));
-            items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
-            items
-        } else {
-            let mut items: Vec<ResourceItem> = package
-                .files
-                .iter()
-                .filter(|entry| filter_matches(entry, &resource_type))
-                .filter(|entry| !(resource_type == "casp" && entry.resource_type == TYPE_XML))
-                .map(|entry| build_item(&package, entry, &name_map))
-                .filter(|item| {
-                    query.is_empty()
-                        || item.label.to_lowercase().contains(&query)
-                        || item.key.to_lowercase().contains(&query)
-                        || item.kind.to_lowercase().contains(&query)
-                        || item.details.to_lowercase().contains(&query)
-                })
-                .collect();
-
-            items.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
-            items
-        };
-
-        Ok(ScanResult { items })
-    })
-    .map_err(|_| "Falha ao carregar a lista de recursos deste package.".to_string())?
-}
-
-#[tauri::command]
-pub fn get_resource_preview(app: AppHandle, payload: PreviewPayload) -> Result<PreviewResult, String> {
-    validate_package_extension(&payload.package_path)?;
-    let mmap = open_package(&payload.package_path)?;
-    let package = parse_package(&mmap)?;
-    let key = parse_key(first_compound_key(&payload.resource_key))?;
-    let entry = package
-        .files
-        .iter()
-        .find(|entry| {
-            entry.resource_type == key.resource_type
-                && entry.resource_group == key.resource_group
-                && entry.instance == key.instance
-        })
-        .ok_or_else(|| "Resource not found in package.".to_string())?;
-
-    let name_map = package_resource_names(&package);
-
-    Ok(PreviewResult {
-        label: object_display_label(&package, entry, &name_map),
-        key: key_string(entry),
-        kind: kind_from_type(entry.resource_type).to_string(),
-        details: format!(
-            "Type 0x{:08X} • Group 0x{:08X}",
-            entry.resource_type, entry.resource_group
-        ),
-        thumb_base64: find_preview_base64(&package, key)
-            .or_else(|| external_thumbnail_base64(&app, key)),
-    })
-}
-
-#[tauri::command]
-pub fn export_selected_resources(payload: ExportSelectionPayload) -> Result<String, String> {
-    if payload.destination_folder.trim().is_empty() {
-        return Err("Escolha uma pasta de destino.".to_string());
-    }
-    validate_package_extension(&payload.package_path)?;
-    if payload.create_clone_package {
-        let (path, _count) = create_clone_package(&payload)?;
-        return Ok(path);
-    }
-
-    let mmap = open_package(&payload.package_path)?;
-    let package = parse_package(&mmap)?;
-    let name_map = package_resource_names(&package);
-
-    if payload.selected_keys.len() <= 1 {
-        let export_root = PathBuf::from(&payload.destination_folder);
-        return export_selected_resources_single(&payload, &export_root);
-    }
-
-    let destination_dir = PathBuf::from(&payload.destination_folder);
-    create_dir_all(&destination_dir).map_err(|e| e.to_string())?;
-    let batch_root = multi_export_root(&payload.destination_folder, &payload.package_path);
-    create_dir_all(&batch_root).map_err(|e| e.to_string())?;
-    let batch_root_string = batch_root.display().to_string();
-    for key in &payload.selected_keys {
-        let export_root = selection_export_root(&package, &batch_root_string, key, &name_map);
-        let single_payload = ExportSelectionPayload {
-            package_path: payload.package_path.clone(),
-            destination_folder: payload.destination_folder.clone(),
-            selected_keys: vec![key.clone()],
-            include_thumbnails: payload.include_thumbnails,
-            enable_compression: payload.enable_compression,
-            create_clone_package: false,
-        };
-        let _ = export_selected_resources_single(&single_payload, &export_root)?;
-    }
-
-    Ok(batch_root.display().to_string())
-}
-
-#[tauri::command]
-pub fn zip_selected_resources(payload: ExportSelectionPayload) -> Result<String, String> {
-    if payload.destination_folder.trim().is_empty() {
-        return Err("Escolha uma pasta de destino.".to_string());
-    }
-    validate_package_extension(&payload.package_path)?;
-    if payload.selected_keys.len() <= 1 {
-        let zip_name = if let Some(base_key) = payload.selected_keys.first() {
-            format!("{}.zip", {
-                let mmap = open_package(&payload.package_path)?;
-                let package = parse_package(&mmap)?;
-                selection_output_stem(&package, base_key)
-            })
-        } else {
-            format!("{}.zip", export_folder_name(&payload.package_path))
-        };
-        let zip_path = PathBuf::from(&payload.destination_folder).join(zip_name);
-        return zip_selected_resources_single(&payload, &zip_path);
-    }
-
-    let mmap = open_package(&payload.package_path)?;
-    let package = parse_package(&mmap)?;
-    let destination_dir = PathBuf::from(&payload.destination_folder);
-    create_dir_all(&destination_dir).map_err(|e| e.to_string())?;
-    let batch_root = multi_export_root(&payload.destination_folder, &payload.package_path);
-    create_dir_all(&batch_root).map_err(|e| e.to_string())?;
-
-    for key in &payload.selected_keys {
-        let zip_path = batch_root.join(format!("{}.zip", selection_output_stem(&package, key)));
-        let single_payload = ExportSelectionPayload {
-            package_path: payload.package_path.clone(),
-            destination_folder: payload.destination_folder.clone(),
-            selected_keys: vec![key.clone()],
-            include_thumbnails: payload.include_thumbnails,
-            enable_compression: payload.enable_compression,
-            create_clone_package: payload.create_clone_package,
-        };
-        let _ = zip_selected_resources_single(&single_payload, &zip_path)?;
-    }
-    let name_map = package_resource_names(&package);
-    let batch_root_string = batch_root.display().to_string();
-    Ok(batch_root.display().to_string())
-}
 
 fn emit_progress(app: &AppHandle, progress: u8, message: impl Into<String>) {
     let _ = app.emit(
@@ -7286,65 +6840,33 @@ fn verify_non_sim_ccs_legacy(
 
     if let Some(mods_folder) = payload.mods_folder.as_deref() {
         emit_progress(app, 25, "Scanning Mods/Packages...");
-        for entry in WalkDir::new(mods_folder)
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
-            if !entry.path().is_file() {
-                continue;
-            }
-            if !matches!(
-                entry
-                    .path()
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.to_ascii_lowercase())
-                    .as_deref(),
-                Some("package")
-            ) {
-                continue;
-            }
+        let files = collect_scan_files(mods_folder, &["package"]);
+        scan_files_parallel(files, &mut results, None, |path, results, saved| {
 
-            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), entry.path());
+            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), path);
 
             scan_package_container(
-                entry.path(),
+                path,
                 "mods",
                 &relative_dir,
                 false,
                 false,
                 &find_keys,
-                &mut results,
-                None,
+                results,
+                saved,
                 &payload.language,
             );
-        }
+        });
     }
 
     if source_is_enabled(payload, "downloads") {
         if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
             if Path::new(downloads_folder).is_dir() {
                 emit_progress(app, 55, "Scanning Downloads...");
-                for entry in WalkDir::new(downloads_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
-                    if !entry.path().is_file() {
-                        continue;
-                    }
-                    if !matches!(
-                        entry
-                            .path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("sims3pack")
-                    ) {
-                        continue;
-                    }
-                    scan_downloads_container(entry.path(), false, &find_keys, &mut results, None, &payload.language);
-                }
+                let files = collect_scan_files(downloads_folder, &["sims3pack"]);
+                scan_files_parallel(files, &mut results, None, |path, results, saved| {
+                    scan_downloads_container(path, false, &find_keys, results, saved, &payload.language);
+                });
             }
         }
     }
@@ -7353,36 +6875,20 @@ fn verify_non_sim_ccs_legacy(
         if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
             if Path::new(dcbackup_folder).is_dir() {
                 emit_progress(app, 72, "Scanning DCBackup...");
-                for entry in WalkDir::new(dcbackup_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
-                    if !entry.path().is_file() {
-                        continue;
-                    }
-                    if !matches!(
-                        entry
-                            .path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("package")
-                    ) {
-                        continue;
-                    }
+                let files = collect_scan_files(dcbackup_folder, &["package"]);
+                scan_files_parallel(files, &mut results, None, |path, results, saved| {
                     scan_package_container(
-                        entry.path(),
+                        path,
                         "dcbackup",
                         "Packages/Packages (DCBackup)",
                         false,
                         false,
                         &find_keys,
-                        &mut results,
-                        None,
+                        results,
+                        saved,
                         &payload.language,
                     );
-                }
+                });
             }
         }
     }
@@ -7391,36 +6897,20 @@ fn verify_non_sim_ccs_legacy(
         if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
             if Path::new(dccache_folder).is_dir() {
                 emit_progress(app, 88, "Scanning DCCache...");
-                for entry in WalkDir::new(dccache_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
-                    if !entry.path().is_file() {
-                        continue;
-                    }
-                    if !matches!(
-                        entry
-                            .path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("dbc") | Some("ebc")
-                    ) {
-                        continue;
-                    }
+                let files = collect_scan_files(dccache_folder, &["dbc", "ebc"]);
+                scan_files_parallel(files, &mut results, None, |path, results, saved| {
                     scan_package_container(
-                        entry.path(),
+                        path,
                         "dccache",
                         "Packages/Packages (DCCache)",
                         true,
                         false,
                         &find_keys,
-                        &mut results,
-                        None,
+                        results,
+                        saved,
                         &payload.language,
                     );
-                }
+                });
             }
         }
     }
@@ -7458,72 +6948,40 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
 
     if let Some(mods_folder) = payload.mods_folder.as_deref() {
         emit_progress(app, 25, "Scanning Mods/Packages...");
-        for entry in WalkDir::new(mods_folder)
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
-            if !entry.path().is_file() {
-                continue;
-            }
-            if !matches!(
-                entry
-                    .path()
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.to_ascii_lowercase())
-                    .as_deref(),
-                Some("package")
-            ) {
-                continue;
-            }
+        let files = collect_scan_files(mods_folder, &["package"]);
+        scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
 
-            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), entry.path());
+            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), path);
 
             scan_package_container(
-                entry.path(),
+                path,
                 "mods",
                 &relative_dir,
                 false,
                 true,
                 &find_keys,
-                &mut results,
-                Some(&mut saved_sim_candidates),
+                results,
+                saved,
                 &payload.language,
             );
-        }
+        });
     }
 
     if source_is_enabled(payload, "downloads") {
         if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
             if Path::new(downloads_folder).is_dir() {
                 emit_progress(app, 55, "Scanning Downloads...");
-                for entry in WalkDir::new(downloads_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
-                    if !entry.path().is_file() {
-                        continue;
-                    }
-                    if !matches!(
-                        entry
-                            .path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("sims3pack")
-                    ) {
-                        continue;
-                    }
+                let files = collect_scan_files(downloads_folder, &["sims3pack"]);
+                scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
                     scan_downloads_container(
-                        entry.path(),
+                        path,
                         true,
                         &find_keys,
-                        &mut results,
-                        Some(&mut saved_sim_candidates),
+                        results,
+                        saved,
                         &payload.language,
                     );
-                }
+                });
             }
         }
     }
@@ -7532,36 +6990,20 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
             if Path::new(dcbackup_folder).is_dir() {
                 emit_progress(app, 72, "Scanning DCBackup...");
-                for entry in WalkDir::new(dcbackup_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
-                    if !entry.path().is_file() {
-                        continue;
-                    }
-                    if !matches!(
-                        entry
-                            .path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("package")
-                    ) {
-                        continue;
-                    }
+                let files = collect_scan_files(dcbackup_folder, &["package"]);
+                scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
                     scan_package_container(
-                        entry.path(),
+                        path,
                         "dcbackup",
                         "Packages/Packages (DCBackup)",
                         false,
                         true,
                         &find_keys,
-                        &mut results,
-                        Some(&mut saved_sim_candidates),
+                        results,
+                        saved,
                         &payload.language,
                     );
-                }
+                });
             }
         }
     }
@@ -7570,36 +7012,20 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
             if Path::new(dccache_folder).is_dir() {
                 emit_progress(app, 88, "Scanning DCCache...");
-                for entry in WalkDir::new(dccache_folder)
-                    .into_iter()
-                    .filter_map(|entry| entry.ok())
-                {
-                    if !entry.path().is_file() {
-                        continue;
-                    }
-                    if !matches!(
-                        entry
-                            .path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| ext.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("dbc") | Some("ebc")
-                    ) {
-                        continue;
-                    }
+                let files = collect_scan_files(dccache_folder, &["dbc", "ebc"]);
+                scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
                     scan_package_container(
-                        entry.path(),
+                        path,
                         "dccache",
                         "Packages/Packages (DCCache)",
                         true,
                         true,
                         &find_keys,
-                        &mut results,
-                        Some(&mut saved_sim_candidates),
+                        results,
+                        saved,
                         &payload.language,
                     );
-                }
+                });
             }
         }
     }
@@ -7754,9 +7180,6 @@ pub async fn get_package_preview(
     .map_err(|e| format!("Preview task failed: {e}"))?
 }
 
-fn get_package_preview_inner(payload: FoundPreviewPayload) -> Result<FoundPreviewResult, String> {
-    get_package_preview_inner_with_thumbnail_cache(payload, None)
-}
 
 fn get_package_preview_inner_with_thumbnail_cache(
     payload: FoundPreviewPayload,
@@ -8964,7 +8387,7 @@ mod tests {
         let clone_path = output
             .join("Packages")
             .join("ArtVitalex Original Chair.package");
-        let clone_bytes = read_dbpf_bytes(&clone_path.display().to_string()).unwrap();
+        let clone_bytes = read_dbpf_bytes_copy(&clone_path.display().to_string()).unwrap();
         let clone = DBPF::new(&clone_bytes).unwrap();
         assert!(clone.files.iter().any(|entry| key_string(entry) == key));
         assert!(!clone.files.iter().any(|entry| {
@@ -9020,14 +8443,14 @@ mod tests {
         let output = temp.join("Output");
         prepare_output_tree(&output, &items, None).unwrap();
 
-        let a_bytes = read_dbpf_bytes(
+        let a_bytes = read_dbpf_bytes_copy(
             &output
                 .join("Packages/Object A.package")
                 .display()
                 .to_string(),
         )
         .unwrap();
-        let b_bytes = read_dbpf_bytes(
+        let b_bytes = read_dbpf_bytes_copy(
             &output
                 .join("Packages/Object B.package")
                 .display()
@@ -9180,7 +8603,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(created.len(), 1);
 
-        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone_bytes = read_dbpf_bytes_copy(&created[0].path().display().to_string()).unwrap();
         let clone = DBPF::new(&clone_bytes).unwrap();
         assert!(clone.files.iter().any(|entry| {
             entry.resource_type == TYPE_OBJD && entry.instance == selected.instance
@@ -9332,9 +8755,9 @@ mod tests {
         write_test_package(&household_path, &[(TYPE_SIMO, 1, &simo)]);
         write_test_package(&sim_path, &[(TYPE_SIMO, 1, &simo), (TYPE_SIME, 2, b"sim")]);
 
-        let household_bytes = read_dbpf_bytes(household_path.to_str().unwrap()).unwrap();
+        let household_bytes = read_dbpf_bytes_copy(household_path.to_str().unwrap()).unwrap();
         let household = DBPF::new(&household_bytes).unwrap();
-        let sim_bytes = read_dbpf_bytes(sim_path.to_str().unwrap()).unwrap();
+        let sim_bytes = read_dbpf_bytes_copy(sim_path.to_str().unwrap()).unwrap();
         let sim = DBPF::new(&sim_bytes).unwrap();
 
         assert!(HouseholdReader::supports_sims3pack(&household));
@@ -9953,7 +9376,7 @@ mod tests {
         let temp = temporary_test_dir("installed_logical_name");
         let source = temp.join("0x123456789.package");
         write_test_package(&source, &[(TYPE_OBJD, 1, b"")]);
-        let bytes = read_dbpf_bytes(&source.to_string_lossy()).unwrap();
+        let bytes = read_dbpf_bytes_copy(&source.to_string_lossy()).unwrap();
         let package = DBPF::new(&bytes).unwrap();
         let key = format!("0x{TYPE_OBJD:08X}-0x00000000-0x0000000000000001");
         let logical_name = selection_output_stem(&package, &key);
@@ -10396,7 +9819,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(created.len(), 1);
 
-        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone_bytes = read_dbpf_bytes_copy(&created[0].path().display().to_string()).unwrap();
         let clone = DBPF::new(&clone_bytes).unwrap();
         assert!(clone.files.iter().any(|entry| {
             entry.resource_type == TYPE_PATTERN && entry.instance == pattern_a
@@ -10466,7 +9889,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(created.len(), 1);
 
-        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone_bytes = read_dbpf_bytes_copy(&created[0].path().display().to_string()).unwrap();
         let clone = DBPF::new(&clone_bytes).unwrap();
         let clone_keys = clone.files.iter().map(key_string).collect::<HashSet<_>>();
 
@@ -10533,7 +9956,7 @@ mod tests {
         assert_eq!(created.len(), 1);
         assert_ne!(created[0].file_name().to_string_lossy(), "merged.package");
 
-        let clone_bytes = read_dbpf_bytes(&created[0].path().display().to_string()).unwrap();
+        let clone_bytes = read_dbpf_bytes_copy(&created[0].path().display().to_string()).unwrap();
         let clone = DBPF::new(&clone_bytes).unwrap();
         assert!(clone.files.iter().any(|entry| entry.instance == 1));
         assert!(!clone.files.iter().any(|entry| entry.instance == 2));
@@ -10580,7 +10003,7 @@ mod tests {
             .join("Packages")
             .join("Packages (DCCache)")
             .join("Selected CC.package");
-        let clone_bytes = read_dbpf_bytes(&clone_path.display().to_string()).unwrap();
+        let clone_bytes = read_dbpf_bytes_copy(&clone_path.display().to_string()).unwrap();
         let clone = DBPF::new(&clone_bytes).unwrap();
         let clone_instances = clone
             .files
@@ -10781,7 +10204,7 @@ mod tests {
             ],
         );
 
-        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let bytes = read_dbpf_bytes_copy(&source.display().to_string()).unwrap();
         let package = DBPF::new(&bytes).unwrap();
         let selected = HashSet::from([format!(
             "0x{TYPE_CASP:08X}-0x00000000-0x{casp_instance:016X}"
@@ -10824,7 +10247,7 @@ mod tests {
             ],
         );
 
-        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let bytes = read_dbpf_bytes_copy(&source.display().to_string()).unwrap();
         let package = DBPF::new(&bytes).unwrap();
         let selected = HashSet::from([format!(
             "0x{TYPE_FACE:08X}-0x00000000-0x{face_instance:016X}"
@@ -10882,7 +10305,7 @@ mod tests {
             ],
         );
 
-        let bytes = read_dbpf_bytes(&source.display().to_string()).unwrap();
+        let bytes = read_dbpf_bytes_copy(&source.display().to_string()).unwrap();
         let package = DBPF::new(&bytes).unwrap();
         let selected = HashSet::from([format!(
             "0x{TYPE_OBJD:08X}-0x00000000-0x{object_instance:016X}"
