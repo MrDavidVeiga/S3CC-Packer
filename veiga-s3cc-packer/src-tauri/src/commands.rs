@@ -324,8 +324,26 @@ pub struct Sims3SourcesResult {
 
 fn open_package(path: &str) -> Result<Mmap, String> {
     let file = File::open(path).map_err(|e| format!("Não foi possível abrir o arquivo: {e}"))?;
-    let mmap = unsafe { Mmap::map(&file) }
-        .map_err(|e| format!("Não foi possível mapear o arquivo: {e}"))?;
+    let length = file
+        .metadata()
+        .map_err(|e| format!("Não foi possível obter o tamanho do arquivo: {e}"))?
+        .len();
+    if std::mem::size_of::<usize>() < 8 && length > usize::MAX as u64 {
+        return Err(format!(
+            "Este processo de 32 bits não consegue mapear um package de {} bytes. Use a versão x64.",
+            length
+        ));
+    }
+    let mmap = unsafe { Mmap::map(&file) }.map_err(|e| {
+        if std::mem::size_of::<usize>() < 8 && length > 512 * 1024 * 1024 {
+            format!(
+                "Não foi possível mapear o package de {} bytes em processo de 32 bits: {}. Use a versão x64.",
+                length, e
+            )
+        } else {
+            format!("Não foi possível mapear o arquivo: {e}")
+        }
+    })?;
 
     if mmap.len() < 4 {
         return Err("Arquivo inválido: muito pequeno para ser um package DBPF.".to_string());
@@ -2718,18 +2736,25 @@ fn thumbnail_cache_file_order(resource_type: u32) -> [&'static str; 3] {
 }
 
 fn thumbnail_from_cache_package(path: &Path, instance: u64) -> Option<String> {
-    if !path.is_file() {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    let package = DBPF::new(&bytes).ok()?;
-    encode_best_preview(
-        package
-            .files
-            .iter()
-            .filter(|entry| entry.instance == instance)
-            .map(|entry| (entry.data().len(), entry.data().to_vec())),
-    )
+    // Large Sims 3 thumbnail caches can be several gigabytes. Use a memory map
+    // instead of allocating a full heap copy for the automatic first preview.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !path.is_file() {
+            return None;
+        }
+        let file = File::open(path).ok()?;
+        let mmap = unsafe { Mmap::map(&file).ok()? };
+        let package = DBPF::new(&mmap[..]).ok()?;
+        encode_best_preview(
+            package
+                .files
+                .iter()
+                .filter(|entry| entry.instance == instance)
+                .map(|entry| (entry.data().len(), entry.data().to_vec())),
+        )
+    }))
+    .ok()
+    .flatten()
 }
 
 fn external_thumbnail_base64_from_dir(
@@ -2762,11 +2787,7 @@ fn selected_entry_indices(package: &DBPF<'_>, keys: &HashSet<String>) -> Vec<usi
 }
 
 fn matching_entry_index(package: &DBPF<'_>, parts: ResourceKeyParts) -> Option<usize> {
-    package.files.iter().position(|entry| {
-        entry.resource_type == parts.resource_type
-            && entry.resource_group == parts.resource_group
-            && entry.instance == parts.instance
-    })
+    package.entry_index(parts.resource_type, parts.resource_group, parts.instance)
 }
 
 fn export_folder_name(package_path: &str) -> String {
@@ -3336,29 +3357,43 @@ fn scan_existing_instances_from_bytes(
     data: &[u8],
     allowed: &[u32],
 ) -> Vec<ResourceKeyParts> {
-    let allowed_set: HashSet<u32> = allowed.iter().copied().collect();
-    let mut found = Vec::new();
-    let mut seen: HashSet<ResourceKeyParts> = HashSet::new();
+    if data.len() < 8 || allowed.is_empty() {
+        return Vec::new();
+    }
 
-    for entry in package
+    // Previous implementation searched every byte of the payload separately
+    // for each resource in the merged: O(resources * payload_length).
+    // Look up each 8-byte window in the indexed DBPF instances instead.
+    // Only actual matches are stored, so random binary data cannot trigger
+    // an unbounded allocation.
+    let mut matched_indices: HashSet<usize> = HashSet::new();
+    for window in data.windows(8) {
+        let instance = u64::from_le_bytes(window.try_into().expect("8-byte window"));
+        for &idx in package.entries_for_instance(instance).iter() {
+            if let Some(entry) = package.files.get(idx) {
+                if allowed.contains(&entry.resource_type) {
+                    matched_indices.insert(idx);
+                }
+            }
+        }
+    }
+
+    // Preserve the original resource ordering and duplicate-TGI handling.
+    let mut seen: HashSet<ResourceKeyParts> = HashSet::new();
+    package
         .files
         .iter()
-        .filter(|e| allowed_set.contains(&e.resource_type))
-    {
-        let le = entry.instance.to_le_bytes();
-        if data.windows(8).any(|w| w == le) {
+        .enumerate()
+        .filter(|(idx, _)| matched_indices.contains(idx))
+        .filter_map(|(_, entry)| {
             let parts = ResourceKeyParts {
                 resource_type: entry.resource_type,
                 resource_group: entry.resource_group,
                 instance: entry.instance,
             };
-            if seen.insert(parts) {
-                found.push(parts);
-            }
-        }
-    }
-
-    found
+            seen.insert(parts).then_some(parts)
+        })
+        .collect()
 }
 
 fn objd_direct_refs(package: &DBPF<'_>, objd: ResourceKeyParts) -> Vec<ResourceKeyParts> {
