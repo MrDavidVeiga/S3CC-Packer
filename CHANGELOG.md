@@ -8,6 +8,12 @@
 - Selected game folder, Mods/Packages, SavedSims and Save Game paths continue to resolve to the same profile. Other games (including The Sims 2 and 4) must not be mistaken for a TS3 profile.
 - Manual folder selection instructions updated in English, Portuguese and Spanish. Includes five filesystem regression tests for localized roots, OneDrive, unknown-language folder names and false-positive avoidance.
 
+### Fixed — package engine synced with Veiga's S3CC Splitter V2.0.0
+- **NMAP parsing:** no longer uses `Vec::set_len` on uninitialized `String` values. A malformed or very large NMAP could corrupt the heap and crash the app before the package was shown; entries are now read one at a time and the count is capped by the bytes available (port of Splitter `fedaa17`).
+- **DBPF reading (`sims3-core`):** truncated headers, index ranges outside the file, inconsistent index sizes and resources pointing past the end of the file now return an error instead of panicking. Adds O(1) lookups by TGI, Instance and Type (`entry_index`, `entries_for_instance`, `entries_for_type`) (port of Splitter `d93521f`).
+- **DBPF writing/validation (`sims3-pack`):** overflow-safe index-length check and validation that every resource range lies inside the file before reading/copying data (port of Splitter `fe1db7c`).
+- Public API only grows; no Packer call site needed changes. Includes the Splitter's unit tests for these cases.
+
 **Distribution note:** this is a source-code fix for the Beta 1 line. Previously published `app-v3.1.0-beta1` executables are unchanged until a new validated build/release is issued.
 
 ---
