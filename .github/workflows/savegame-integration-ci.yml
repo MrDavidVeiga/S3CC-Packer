@@ -41,7 +41,10 @@ jobs:
 
       - name: Build Windows test executable
         working-directory: veiga-s3cc-packer
-        run: npm run tauri build -- --bundles nsis
+        # Same portable build as the official releases (portable.yml / packer-beta-windows-x64.yml).
+        # The NSIS bundle cannot be built: Tauri's NSIS template quotes the binary path with
+        # single quotes, and the apostrophe in mainBinaryName "Veiga's S3CC Packer" breaks it.
+        run: npm run tauri build -- --no-bundle
 
       - name: Upload Windows test build
         uses: actions/upload-artifact@v4
@@ -49,7 +52,4 @@ jobs:
           name: Veiga-S3CC-Packer-CC-Links-Test
           if-no-files-found: error
           path: |
-            target/release/veiga-s3cc-packer.exe
-            target/release/bundle/nsis/*.exe
-            veiga-s3cc-packer/src-tauri/target/release/veiga-s3cc-packer.exe
-            veiga-s3cc-packer/src-tauri/target/release/bundle/nsis/*.exe
+            target/release/Veiga's S3CC Packer.exe
