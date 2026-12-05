@@ -1,9 +1,11 @@
-name: Packer v3.1.0 beta identity and frontend
+name: Packer V3.1.0 version identity and frontend
 on:
   push:
     branches:
-      - "beta/v3.1.0-beta1"
-      - "beta/v3.1.0-beta2"
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -19,8 +21,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify beta number, window title, Rust/npm/Tauri and release metadata
-        run: node --test veiga-s3cc-packer/src/packer-beta-identity.test.mjs
+      - name: Verify V3.1.0 window title, Rust/npm/Tauri and release metadata
+        run: node --test veiga-s3cc-packer/src/release-version.test.mjs
       - name: Install dependencies
         working-directory: veiga-s3cc-packer
         run: npm ci

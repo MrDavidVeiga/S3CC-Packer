@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+const pkg = JSON.parse(read("../package.json"));
+const npmLock = JSON.parse(read("../package-lock.json"));
+const tauri = JSON.parse(read("../src-tauri/tauri.conf.json"));
+const cargoLock = read("../../Cargo.lock");
+const html = read("../index.html");
+const portable = read("../../.github/workflows/portable.yml");
+const publish = read("../../.github/workflows/publish.yml");
+const TITLE = "Veiga's S3CC Packer V3.1.0";
+
+test("V3.1.0 is the application and Rust package version", () => {
+  assert.equal(pkg.version, "3.1.0");
+  assert.equal(npmLock.version, "3.1.0");
+  assert.equal(npmLock.packages[""].version, "3.1.0");
+  assert.equal(tauri.version, "3.1.0");
+  for (const path of [
+    "../../sims3-cli/Cargo.toml",
+    "../../sims3-core/Cargo.toml",
+    "../../sims3-pack/Cargo.toml",
+    "../src-tauri/Cargo.toml",
+  ]) {
+    assert.match(read(path), /^version = "3\.1\.0"$/m, path);
+  }
+  for (const name of ["veiga-s3cc-packer", "sims3-cli", "sims3-core", "sims3-pack"]) {
+    assert.match(cargoLock, new RegExp(`name = "${name}"\\r?\\nversion = "3\\.1\\.0"`), name);
+  }
+});
+
+test("window title, HTML title and caption show V3.1.0 without a Beta label", () => {
+  assert.equal(tauri.app.windows[0].title, TITLE);
+  assert.ok(html.includes("<title>" + TITLE + "</title>"));
+  assert.ok(html.includes("data-tauri-drag-region>" + TITLE + "</span>"));
+  assert.doesNotMatch(html, /\bBeta\b/i);
+  assert.doesNotMatch(tauri.app.windows[0].title, /\bBeta\b/i);
+});
+
+test("eight portable targets and the release use V3.1.0 names", () => {
+  assert.equal((portable.match(/artifact_name: Veigas_S3CC_Packer_V3\.1\.0_/g) || []).length, 8);
+  assert.ok(portable.includes('tag="app-v3.1.0"'));
+  assert.ok(portable.includes("--notes-file RELEASE_V3.1.0.md"));
+  assert.ok(publish.includes("tagName: app-v__VERSION__"));
+  assert.doesNotMatch(portable + publish, /\bbeta\b/i);
+});
+
+test("full-featured release keeps Library, Save Game and CC Links navigation", () => {
+  assert.match(html, /id="mode-library-btn"/);
+  assert.match(html, /id="mode-save-btn"/);
+  assert.match(html, /id="cc-links-btn"/);
+});

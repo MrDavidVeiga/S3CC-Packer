@@ -2,7 +2,7 @@ cargo-features = ["edition"]
 
 [package]
 name = "sims3-core"
-version = "0.1.0"
+version = "3.1.0"
 authors = ["Kitlith <kitlith@kitl.pw>"]
 edition = '2018'
 

@@ -1,6 +1,6 @@
 # Changelog — Veiga's S3CC Packer
 
-## [3.1.0 Beta 1] — Localized Documents profile discovery (source hotfix, unreleased)
+## [3.1.0] — Final release V3.1.0 (unreleased)
 
 ### Fixed
 - Library and Save Game detection no longer assume the game-data folder is literally named `The Sims 3`. Discover existing directories below `Documents/Electronic Arts` and redirected OneDrive Documents using actual The Sims 3 folder structure.
@@ -25,45 +25,45 @@
 - **Standard input:** button is now "Abrir arquivo ou pasta" / "Open file or folder" / "Abrir archivo o carpeta" (fits on one line) and the hint below it uses the Splitter layout: "Selecione ou arraste aqui" plus a short format line `.sim • .package • .sims3pack • .sims3`.
 - **Tooltips:** a click now closes the tooltip and an open flyout is never covered by its button's tooltip (it used to hide the first language option).
 
-**Distribution note:** this is a source-code fix for the Beta 1 line. Previously published `app-v3.1.0-beta1` executables are unchanged until a new validated build/release is issued.
+**Distribution note:** V3.1.0 drops the temporary development label from the window title, versions, artifact names (`Veigas_S3CC_Packer_V3.1.0_<platform>`) and release tag (`app-v3.1.0`). The executables of the 27/10/2026 prerelease are unchanged until the V3.1.0 release is published.
 
 ---
 
-## [3.1.0 Beta 1] — 2026-10-27
+## [3.1.0 prerelease] — 2026-10-27
 
-**Official prerelease:** [app-v3.1.0-beta1](https://github.com/MrDavidVeiga/S3CC-Packer/releases/tag/app-v3.1.0-beta1) · **Source:** `main`
+**Prerelease:** [27/10/2026 prerelease](https://github.com/MrDavidVeiga/S3CC-Packer/releases/tag/app-v3.1.0-beta1) · **Source:** `main`
 
 ### Comparison baseline
 
-This entry lists **differences only**, using the previous full-featured `release/v3.2.0` and `release/v3.3.0`–`release/v3.7.0` branches as the primary baseline. The former Standard-only Beta 1 is a **separate comparison**, not the source of claims about new functionality in the full-featured branch.
+This entry lists **differences only**, using the previous full-featured `release/v3.2.0` and `release/v3.3.0`–`release/v3.7.0` branches as the primary baseline. The archived Standard-only edition is a **separate comparison**, not the source of claims about new functionality in the full-featured branch.
 
 ### Added — compared with the previous full-featured branches
 
-- An official, versioned **3.1.0 Beta 1 prerelease** built from `main`, identified by `app-v3.1.0-beta1`.
+- An official, versioned **3.1.0 prerelease** built from `main`.
 - Release-specific CI verification for version consistency, Windows x64 build/tests, and portable artifact publishing, including **SHA-256 checksums** and explicit checks for the seven architectures included in this release.
-- Dedicated beta identity tests and version/release documentation.
+- Dedicated version identity tests and version/release documentation.
 
 **No new application features were introduced relative to the earlier full-featured 3.2.0–3.7.0 code.** In particular, Standard, Library, Save Game, CC Links, merged-CC extraction and the Fluent/WinUI 3 interface were already present in that implementation.
 
 ### Changed / improved — release and distribution
 
-- Promoted the previous **full-featured 3.1.0 Beta 2** implementation to the **official 3.1.0 Beta 1**. Synchronized the application/window title, npm/Rust/Tauri release metadata, branch convention, artifact names and prerelease tag, without changing the application's existing full-featured behavior.
+- Promoted the previous **full-featured** implementation to the **official 3.1.0 prerelease**. Synchronized the application/window title, npm/Rust/Tauri release metadata, branch convention, artifact names and prerelease tag, without changing the application's existing full-featured behavior.
 - Made the complete implementation the source of `main`, keeping the old branches available as historical references.
 - Published **seven verified CI build artifacts**: Windows x64, x86 and ARM64; Linux x64 and ARM64; macOS Intel and Apple Silicon. Each downloadable ZIP is covered by `SHA256SUMS.txt`.
 - Kept the release marked as a **prerelease** rather than presenting automated compilation as proof of complete manual compatibility.
 
 ### Removed / deprecated
 
-- **Retired the Standard-only Beta 1 as the current distribution**, preserving its source in `archive/v3.1.0-beta1-standard-20261027`. Its Standard-only navigation restriction is not part of this full-featured release.
+- **Retired the Standard-only edition as the current distribution**, preserving its source in `archive/v3.1.0-beta1-standard-20261027`. Its Standard-only navigation restriction is not part of this full-featured release.
 - **No end-user modules or processing features were removed** relative to the prior full-featured 3.2.0–3.7.0 branches.
 - **Linux x86 (i686) is not shipped:** the planned eighth target failed because the required 32-bit Linux GUI dependencies could not be provided in the CI environment. This is a missing build, **not** a claim that Linux x86 support was successfully tested or deliberately removed from the source.
 
-### What becomes available compared with the archived Standard-only Beta 1
+### What becomes available compared with the archived Standard-only edition
 
 - **Library**, **Save Game** and the complete **CC Links** workflows are available alongside Standard.
 - The complete branch's Library/Save Game analysis, catalog/export tooling and Fluent/WinUI 3 shell replace the Standard-only edition's limited interface.
 
-These capabilities **are inherited from the former full-featured Beta 2 / 3.2.0–3.7.0 implementation**; they are **not new features created for this release**.
+These capabilities **are inherited from the former full-featured 3.2.0–3.7.0 implementation**; they are **not new features created for this release**.
 
 ### Validation note
 
@@ -71,4 +71,4 @@ CI checks and published checksums confirm the automated build and artifact check
 
 ---
 
-**Historical sources:** [v3.2.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.2.0) · [v3.3.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.3.0) · [v3.4.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.4.0) · [v3.5.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.5.0) · [v3.6.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.6.0) · [v3.7.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.7.0) · [archived Standard Beta 1](https://github.com/MrDavidVeiga/S3CC-Packer/tree/archive/v3.1.0-beta1-standard-20261027)
+**Historical sources:** [v3.2.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.2.0) · [v3.3.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.3.0) · [v3.4.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.4.0) · [v3.5.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.5.0) · [v3.6.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.6.0) · [v3.7.0](https://github.com/MrDavidVeiga/S3CC-Packer/tree/release/v3.7.0) · [archived Standard-only edition](https://github.com/MrDavidVeiga/S3CC-Packer/tree/archive/v3.1.0-beta1-standard-20261027)
