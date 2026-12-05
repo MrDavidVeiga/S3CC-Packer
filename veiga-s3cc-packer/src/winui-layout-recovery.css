@@ -204,9 +204,7 @@ body.release-v1 .topbar .theme-flyout {
   max-height: min(390px, calc(100dvh - 105px));
   overscroll-behavior: contain;
 }
-body.release-v1 .topbar .theme-option[aria-checked="true"] {
-  background: var(--accent-low);
-}
+/* Selected theme: check mark only, same as Splitter (topbar-parity.css). */
 @media (max-width: 620px) {
   body.release-v1 .topbar #theme-button-label { display: none; }
   body.release-v1 .topbar .theme-button { width: 32px; padding: 0; }
@@ -219,8 +217,7 @@ body.release-v1 .topbar .theme-option[aria-checked="true"] {
 html[data-theme-choice] body.release-v1 .topbar.winui-navview .mode-btn,
 html[data-theme-choice] body.release-v1 .topbar.winui-navview .mode-btn.active,
 html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-toggle-btn,
-html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-current-code,
-html[data-theme-choice] body.release-v1 .topbar.winui-navview #lang-label {
+html[data-theme-choice] body.release-v1 .topbar.winui-navview .lang-current-code {
   color: var(--winui-text-primary) !important;
 }
 html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:not(:hover):not(:focus-visible) {

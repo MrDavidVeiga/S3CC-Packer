@@ -1,0 +1,271 @@
+/*
+ * Shared look with Veiga's S3CC Splitter V2.0.0.
+ *
+ * 1) Language (EN/PT/ES) and Theme controls — copied verbatim from
+ * Veiga's S3CC Splitter V2.0.0 (src/manager-layout-parity.css) so both
+ * tools share identical text size, arrow position/spacing and flyouts.
+ * Loads right before winui3-strict.css, the same position as in Splitter.
+ */
+html[data-theme-choice] body.release-v1 .topbar.winui-navview {
+  gap:12px;
+  padding:6px 10px 8px;
+  align-items:center;
+}
+html[data-theme-choice] body.release-v1 .topbar .language-switcher {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-left:auto;
+  color:var(--winui-text-secondary);
+  font:400 14px/20px var(--fluent-body-font);
+  white-space:nowrap;
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-label {
+  font:400 14px/20px var(--fluent-body-font);
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-toggle-btn {
+  box-sizing:border-box;
+  width:76px;
+  min-width:76px;
+  height:32px;
+  padding:0 10px;
+  justify-content:space-between;
+  gap:8px;
+  font:600 14px/20px var(--fluent-body-font);
+  border-radius:var(--fluent-radius-control);
+  background:var(--fluent-control-fill);
+  color:var(--fluent-text-primary);
+  border:1px solid var(--fluent-control-stroke);
+  border-bottom-color:var(--fluent-control-stroke-strong);
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-current-code {
+  font:600 14px/20px var(--fluent-body-font);
+  letter-spacing:normal;
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-toggle-icon {
+  font-size:12px;
+  line-height:1;
+  color:var(--fluent-text-secondary);
+}
+html[data-theme-choice] body.release-v1 .topbar .theme-control { margin-left:0; }
+html[data-theme-choice] body.release-v1 .topbar #theme-button {
+  box-sizing:border-box;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-height:32px;
+  height:32px;
+  padding:0 10px;
+  border-radius:var(--fluent-radius-control);
+  background:var(--fluent-control-fill);
+  border:1px solid var(--fluent-control-stroke);
+  border-bottom-color:var(--fluent-control-stroke-strong);
+  color:var(--fluent-text-primary);
+}
+html[data-theme-choice] body.release-v1 .topbar #theme-button svg {
+  width:16px;
+  height:16px;
+  min-width:16px;
+  fill:currentColor;
+}
+html[data-theme-choice] body.release-v1 .topbar #theme-button-label {
+  font:600 14px/20px var(--fluent-body-font);
+  white-space:nowrap;
+}
+html[data-theme-choice] body.release-v1 :is(#lang-menu,#content-filter-menu,#theme-flyout) {
+  background:var(--winui-popup);
+  color:var(--fluent-text-primary);
+  border:1px solid var(--fluent-control-stroke);
+  border-radius:var(--winui-overlay-radius);
+  box-shadow:0 12px 30px var(--winui-shadow);
+}
+html[data-theme-choice] body.release-v1 .topbar .lang-menu-item {
+  font:400 12px/18px var(--fluent-body-font);
+  border-radius:var(--fluent-radius-control);
+}
+
+
+@media(max-width:700px) {
+  html[data-theme-choice] body.release-v1 .topbar.winui-navview {gap:6px;padding-inline:6px;}
+  html[data-theme-choice] body.release-v1 #lang-label {display:none;}
+  html[data-theme-choice] body.release-v1 #theme-button-label {display:none;}
+}
+
+/* Exact centerline rules for the two Manager NavigationView commands:
+   EN/PT/ES and Theme. 16px Theme glyph, 14px captions, 12px flyout options. */
+html[data-theme-choice] body.release-v1 .topbar.winui-navview {
+  column-gap:12px;
+}
+html[data-theme-choice] body.release-v1 .topbar .language-switcher {
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:32px;
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-label {
+  display:inline-flex;
+  align-items:center;
+  margin:0;
+  padding:0;
+  font:400 14px/20px var(--fluent-body-font);
+  white-space:nowrap;
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-toggle-btn {
+  width:76px;
+  min-width:76px;
+  height:32px;
+  padding:0 10px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  font:600 14px/20px var(--fluent-body-font);
+  vertical-align:middle;
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-current-code {
+  display:inline-flex;
+  align-items:center;
+  font:600 14px/20px var(--fluent-body-font);
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-toggle-icon {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 12px;
+  width:12px;
+  height:14px;
+  font-size:12px;
+  line-height:14px;
+}
+html[data-theme-choice] body.release-v1 .topbar .theme-control {
+  display:inline-flex;
+  position:relative;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  height:32px;
+  margin:0;
+  padding:0;
+}
+html[data-theme-choice] body.release-v1 .topbar #theme-button {
+  box-sizing:border-box;
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  vertical-align:middle;
+  width:max-content;
+  min-width:32px;
+  max-width:none;
+  height:32px;
+  min-height:32px;
+  margin:0;
+  padding:0 10px;
+  gap:8px;
+  font:600 14px/20px var(--fluent-body-font);
+  text-align:center;
+  white-space:nowrap;
+}
+html[data-theme-choice] body.release-v1 .topbar #theme-button > svg {
+  display:block;
+  width:16px;
+  height:16px;
+  min-width:16px;
+  min-height:16px;
+  flex:0 0 16px;
+  fill:currentColor;
+  margin:0;
+}
+html[data-theme-choice] body.release-v1 .topbar #theme-button-label {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:20px;
+  margin:0;
+  padding:0;
+  font:600 14px/20px var(--fluent-body-font);
+  white-space:nowrap;
+}
+
+/* Language options: use Manager's 12px regular text instead of inheriting
+   Splitter's bold 14px control-label styling. Keep native listbox roles. */
+html[data-theme-choice] body.release-v1 .topbar #lang-menu {
+  min-width:76px;
+  width:76px;
+  padding:6px;
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-menu .lang-menu-item {
+  box-sizing:border-box;
+  display:inline-flex;
+  align-items:center;
+  justify-content:flex-start;
+  width:100%;
+  min-height:30px;
+  padding:10px 12px;
+  margin:0;
+  border:0;
+  border-radius:var(--winui-control-radius);
+  background:transparent;
+  color:var(--winui-text-primary);
+  text-align:left;
+  font:400 12px/18px var(--fluent-body-font);
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-menu .lang-menu-item:not(:disabled):hover,
+html[data-theme-choice] body.release-v1 .topbar #lang-menu .lang-menu-item:focus-visible {
+  background:var(--winui-control-fill-hover);
+}
+html[data-theme-choice] body.release-v1 .topbar #lang-menu .lang-menu-item.hidden {
+  display:none !important;
+}
+@media(max-width:700px) {
+  html[data-theme-choice] body.release-v1 .topbar #lang-label {display:none;}
+  html[data-theme-choice] body.release-v1 .topbar #theme-button-label {display:inline-flex;}
+}
+@media(max-width:450px) {
+  html[data-theme-choice] body.release-v1 .topbar #theme-button-label {display:none;}
+  html[data-theme-choice] body.release-v1 .topbar #theme-button {
+    width:32px;
+    min-width:32px;
+    padding:0;
+  }
+}
+
+/* 2) Drop hint under "Choose file or folder": same icon / title / format-line
+ * layout as the Splitter's drop zone (src/winui-splitter.css). */
+body.release-v1 #file-drop-zone > .drop-hint {
+ box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
+ width:100%;min-height:90px;margin:8px 0 0;padding:10px 8px;
+ border:1px dashed var(--winui-control-stroke-strong);border-radius:var(--winui-control-radius);
+ background:var(--winui-card-fill-alt);color:var(--winui-text-secondary);text-align:center;overflow-wrap:anywhere;
+ font:400 12px/17px var(--fluent-body-font);
+ transition:background-color 85ms ease,border-color 85ms ease,color 85ms ease;
+}
+body.release-v1 #file-drop-zone .drop-hint-icon {width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:inherit;}
+body.release-v1 #file-drop-zone .drop-hint-title {font-weight:600;color:inherit;}
+body.release-v1 #file-drop-zone .drop-hint-formats {color:var(--winui-text-tertiary);font:400 11px/15px var(--fluent-body-font);text-wrap:balance;}
+body.release-v1 #file-drop-zone > .drop-hint:hover {
+ border-color:var(--accent-outline);background:var(--winui-control-fill-hover);
+}
+body.release-v1 #file-drop-zone.drag-over > .drop-hint {
+ border-color:var(--accent);background:var(--accent-low);color:var(--winui-text-primary);
+ box-shadow:inset 0 0 0 1px var(--accent-outline);
+}
+
+/* 3) Action-button icons: same inline stroke SVGs as the Splitter
+ * (src/winui-splitter.css). Overrides the old PNG-mask .btn-icon rule. */
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) svg.btn-icon {
+ display:inline-block;width:18px;height:18px;flex:0 0 18px;
+ color:currentColor;fill:none;stroke:currentColor;stroke-width:1.7;
+ stroke-linecap:round;stroke-linejoin:round;
+ background:transparent;background-color:transparent;
+ -webkit-mask:none;mask:none;pointer-events:none;
+}
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) svg.btn-icon * {
+ fill:none;stroke:currentColor;
+}

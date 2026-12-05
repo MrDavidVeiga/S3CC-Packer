@@ -99,6 +99,35 @@ function accentForeground(color) {
   // Contrast against black/white: required for pale system accent colors.
   return (luminance + .05) / .05 >= 1.05 / (luminance + .05) ? "#000000" : "#ffffff";
 }
+// Manager reference dfc0dbe: show accent and actual theme surface in each sample.
+function applyThemeSwatches() {
+  const surfaceFor = (choice, mode) => {
+    if (choice === "mean-girls") return "#FEF9FD";
+    if (choice === "ea-app") return "#1D2030";
+    return mode === "dark" ? "#202020" : "#F3F3F3";
+  };
+  const palettes = [
+    [".system-swatch", "system"],
+    [".veiga-light-swatch", "veiga-light"],
+    [".veiga-dark-swatch", "veiga-dark"],
+    [".mean-girls-swatch", "mean-girls"],
+    [".ea-app-swatch", "ea-app"],
+    [".winui-light-swatch", "winui-light"],
+    [".winui-dark-swatch", "winui-dark"],
+  ];
+  const setSwatch = (selector, choice) => {
+    const palette = resolvedTheme(choice);
+    const surface = surfaceFor(choice, palette.mode);
+    const background = `linear-gradient(135deg, ${palette.base} 0 50%, ${surface} 50% 100%)`;
+    document.querySelectorAll(selector).forEach((swatch) => {
+      swatch.style.background = background;
+      swatch.style.setProperty("--swatch-light", palette.base);
+      swatch.style.setProperty("--swatch-dark", surface);
+    });
+  };
+  palettes.forEach(([selector, choice]) => setSwatch(selector, choice));
+}
+
 function applyTheme(choice,{persist=true}={}) {
   if (!VALID_THEMES.has(choice)) choice="system";
   const resolved=resolvedTheme(choice);
@@ -106,6 +135,7 @@ function applyTheme(choice,{persist=true}={}) {
   root.dataset.themeChoice=choice;
   root.dataset.resolvedMode=resolved.mode;
   applyAccent(resolved);
+  applyThemeSwatches();
   if (["system", "winui-light", "winui-dark"].includes(choice)) {
     root.style.setProperty("--fluent-accent-foreground", accentForeground(resolved.base));
   } else {
@@ -113,7 +143,6 @@ function applyTheme(choice,{persist=true}={}) {
     root.style.removeProperty("--fluent-accent-foreground");
   }
   document.querySelectorAll(".theme-option").forEach(option=>option.setAttribute("aria-checked",String(option.dataset.theme===choice)));
-  document.querySelectorAll(".system-swatch").forEach(swatch=>{ swatch.style.background=systemAccent(); });
   if (persist) try { localStorage.setItem(THEME_KEY,choice); } catch {}
 }
 function currentChoice() {
@@ -164,8 +193,8 @@ document.addEventListener("keydown", (event) => {
 
 const localizedNames = {
   en: ["System","Veiga Light","Veiga Dark","Mean Girls","EA App","WinUI Light","WinUI Dark"],
-  pt: ["Sistema","Veiga Claro","Veiga Escuro","Mean Girls","EA App","WinUI Claro","WinUI Escuro"],
-  es: ["Sistema","Veiga Claro","Veiga Oscuro","Mean Girls","EA App","WinUI Claro","WinUI Oscuro"]
+  pt: ["Sistema","Veiga Claro","Veiga Escuro","Meninas Malvadas","EA App","WinUI Claro","WinUI Escuro"],
+  es: ["Sistema","Veiga Claro","Veiga Oscuro","Chicas Malas","EA App","WinUI Claro","WinUI Oscuro"]
 };
 const captionLabels = {
   en: {minimize:"Minimize", maximize:"Maximize", restore:"Restore down", close:"Close", windowControls:"Window controls", inputMode:"Input mode"},

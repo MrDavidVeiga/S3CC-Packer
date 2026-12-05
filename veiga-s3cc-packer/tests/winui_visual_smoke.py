@@ -236,9 +236,8 @@ def run():
                     };
                     for(const [id,label] of Object.entries(labels)) {
                       const button=document.getElementById(id);
-                      button.innerHTML='<span class="btn-icon" aria-hidden="true"></span><span>'+label+'</span>';
-                      button.querySelector('.btn-icon').style.setProperty('--button-icon',
-                        'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 2 2%27%3E%3Crect width=%272%27 height=%272%27/%3E%3C/svg%3E")');
+                      // Same inline stroke SVG markup as app.js buttonIcons (Splitter set).
+                      button.innerHTML='<svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg><span>'+label+'</span>';
                     }
                 }""")
                 button_rows=page.evaluate("""() => [
@@ -253,7 +252,8 @@ def run():
                   const iconStyle=icon && getComputedStyle(icon);
                   return {id,width:box.width,height:box.height,
                     overflow:el.scrollWidth>el.clientWidth+1 || (text && text.scrollWidth>text.clientWidth+1),
-                    iconMatched:!icon || (iconStyle.backgroundColor===style.color && iconStyle.maskImage!=='none')};
+                    iconMatched:!icon || (iconStyle.stroke===style.color && iconStyle.fill==='none'
+                      && ['transparent','rgba(0, 0, 0, 0)'].includes(iconStyle.backgroundColor))};
                 }))""")
                 for group in button_rows:
                     assert max(x['width'] for x in group)-min(x['width'] for x in group)<1,(width,theme,group)

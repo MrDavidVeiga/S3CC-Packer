@@ -17,6 +17,14 @@
 - **32-bit builds:** opening a package too large to map now explains that the x64 build is needed.
 - Public API only grows; no Packer call site needed changes. Includes the Splitter's unit tests for these cases.
 
+### Changed — interface standardized with Veiga's S3CC Splitter V2.0.0
+- **Language and Theme controls:** text, sizes, EN/PT/ES trigger (76 px, 8 px gap to the arrow), language list (selected code hidden, 12 px options) and Theme flyout now match the Splitter exactly — new `src/splitter-parity.css`, copied from the Splitter's `manager-layout-parity.css`. The "Language:" label uses the secondary text color and the selected theme is marked by the check only, as in the Splitter.
+- **Theme circles:** each sample shows the theme accent and its real surface (diagonal split), same as the Splitter; Mean Girls is "Meninas Malvadas" (PT) / "Chicas Malas" (ES).
+- **Action icons:** Copy CCs, Pack CCs and Clear List use the Splitter's stroke SVG icons; CC Links gets a link icon in the same style (replaces the PNG masks).
+- **Selection buttons:** "Select All / Select None", "Selecionar Tudo / Selecionar Nenhum", "Seleccionar Todo / Deseleccionar Todo".
+- **Standard input:** button is now "Abrir arquivo ou pasta" / "Open file or folder" / "Abrir archivo o carpeta" (fits on one line) and the hint below it uses the Splitter layout: "Selecione ou arraste aqui" plus a short format line `.sim • .package • .sims3pack • .sims3`.
+- **Tooltips:** a click now closes the tooltip and an open flyout is never covered by its button's tooltip (it used to hide the first language option).
+
 **Distribution note:** this is a source-code fix for the Beta 1 line. Previously published `app-v3.1.0-beta1` executables are unchanged until a new validated build/release is issued.
 
 ---

@@ -5,10 +5,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import noPreviewImage from "./assets/no-preview.png";
-import exportIcon from "./assets/icons/export.png";
-import zipIcon from "./assets/icons/zip.png";
-import clearIcon from "./assets/icons/clear.png";
-import linkIcon from "./assets/icons/link.png";
 import { buildCcLinksExportPayload, summarizeCcLinksRows } from "./cc-links-export.js";
 import {
   CONTENT_FILTERS,
@@ -25,10 +21,19 @@ import {
   selectNoneVisible,
 } from "./selection-logic.js";
 
+// Same stroke icon set as Veiga's S3CC Splitter (src/app.js buttonIcons);
+// `link` is drawn in the same 20px / 1.7 stroke style for CC Links.
+const buttonIcons = {
+  export: `<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13V3"/><path d="m6.5 6.5 3.5-3.5 3.5 3.5"/><path d="M4 12.5v3A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg>`,
+  zip: `<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 2 7 4v8l-7 4-7-4V6l7-4Z"/><path d="m3 6 7 4 7-4"/><path d="M10 10v8"/><path d="M8.5 3.2v2M11.5 3.2v2"/></svg>`,
+  clear: `<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h8"/><path d="M4 10h8"/><path d="M4 15h5"/><path d="m14 12 4 4m0-4-4 4"/><path d="M2.5 5h.01M2.5 10h.01M2.5 15h.01"/></svg>`,
+  link: `<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1"/><path d="M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1"/></svg>`,
+};
+
 const I18N = {
   en: {
     langLabel: "Language:",
-    chooseFile: "Choose file / folder",
+    chooseFile: "Open file or folder",
     chooseFileTip: "Select .sim, .sims3pack, .package or a valid .sims3/.sims3.backup save folder",
     chooseInputPrompt: "What do you want to select?",
     chooseInputFile: "File",
@@ -100,11 +105,11 @@ const I18N = {
     verified: "Verified CCs ✔",
     none: "No CCs verified yet.",
     rightHint: "The list appears here after verification.",
-    dropHint: "Select or drag here (.sim, .sims3pack, .package, .sims3 or .sims3.backup)",
+    dropHint: "Select or drag here",
     scanning: "Scanning packages and matching compatible resources...",
     zipPreparing: "Preparing files...",
-    selectAll: "Select all",
-    selectNone: "Select none",
+    selectAll: "Select All",
+    selectNone: "Select None",
     contentFilter: "Filter",
     filterAll: "All",
     searchPlaceholder: "Search by file name, Instance ID or TGI",
@@ -181,7 +186,7 @@ const I18N = {
   },
   es: {
     langLabel: "Idioma:",
-    chooseFile: "Elegir archivo / carpeta",
+    chooseFile: "Abrir archivo o carpeta",
     chooseFileTip: "Selecciona .sim, .sims3pack, .package o una carpeta válida .sims3/.sims3.backup",
     chooseInputPrompt: "¿Qué quieres seleccionar?",
     chooseInputFile: "Archivo",
@@ -253,11 +258,11 @@ const I18N = {
     verified: "CCs Verificados ✔",
     none: "Ningún CC verificado aún.",
     rightHint: "La lista aparece aquí después de la verificación.",
-    dropHint: "Selecciona o arrastra aquí (.sim, .sims3pack, .package, .sims3 o .sims3.backup)",
+    dropHint: "Selecciona o arrastra aquí",
     scanning: "Analizando packages y cruzando recursos compatibles...",
     zipPreparing: "Preparando archivos...",
-    selectAll: "Seleccionar todo",
-    selectNone: "Seleccionar ninguno",
+    selectAll: "Seleccionar Todo",
+    selectNone: "Deseleccionar Todo",
     contentFilter: "Filtro",
     filterAll: "Todos",
     searchPlaceholder: "Buscar por nombre de archivo, Instance ID o TGI",
@@ -334,7 +339,7 @@ const I18N = {
   },
   pt: {
     langLabel: "Idioma:",
-    chooseFile: "Selecionar arquivo / pasta",
+    chooseFile: "Abrir arquivo ou pasta",
     chooseFileTip: "Selecione .sim, .sims3pack, .package ou uma pasta válida .sims3/.sims3.backup",
     chooseInputPrompt: "O que você deseja selecionar?",
     chooseInputFile: "Arquivo",
@@ -406,11 +411,11 @@ const I18N = {
     verified: "CCs Verificados ✔",
     none: "Nenhum CC verificado ainda.",
     rightHint: "A lista aparece aqui depois da verificação.",
-    dropHint: "Selecione ou arraste aqui (.sim, .sims3pack, .package, .sims3 ou .sims3.backup)",
+    dropHint: "Selecione ou arraste aqui",
     scanning: "Analisando packages e cruzando recursos compatíveis...",
     zipPreparing: "Preparando arquivos...",
-    selectAll: "Selecionar todos",
-    selectNone: "Selecionar nenhum",
+    selectAll: "Selecionar Tudo",
+    selectNone: "Selecionar Nenhum",
     contentFilter: "Filtro",
     filterAll: "Todos",
     searchPlaceholder: "Buscar por nome do arquivo, Instance ID ou TGI",
@@ -961,14 +966,10 @@ function render() {
   el.sourceDCBackupLabel.textContent = t("dcbackup");
   el.sourceDCCacheLabel.textContent = t("dccache");
   el.verifyBtn.textContent = t("verify");
-  // The icon must always match its button's computed text color in every theme
-  // and interaction state, including pressed, destructive hover and disabled.
-  // PNG assets provide alpha masks; CSS supplies the live `currentColor` fill.
-  const actionIcon = (source) => `<span class="btn-icon" aria-hidden="true" style="--button-icon:url('${source}')"></span>`;
-  el.exportBtn.innerHTML = `${actionIcon(exportIcon)}<span>${t("export")}</span>`;
-  el.zipBtn.innerHTML = `${actionIcon(zipIcon)}<span>${t("zip")}</span>`;
-  el.ccLinksBtn.innerHTML = `${actionIcon(linkIcon)}<span>${t("ccLinks")}</span>`;
-  el.clearBtn.innerHTML = `${actionIcon(clearIcon)}<span>${t("clear")}</span>`;
+  el.exportBtn.innerHTML = `${buttonIcons.export}<span>${t("export")}</span>`;
+  el.zipBtn.innerHTML = `${buttonIcons.zip}<span>${t("zip")}</span>`;
+  el.ccLinksBtn.innerHTML = `${buttonIcons.link}<span>${t("ccLinks")}</span>`;
+  el.clearBtn.innerHTML = `${buttonIcons.clear}<span>${t("clear")}</span>`;
 
   if (el.selectAllBtn) el.selectAllBtn.textContent = t("selectAll");
   if (el.selectNoneBtn) el.selectNoneBtn.textContent = t("selectNone");
@@ -977,7 +978,7 @@ function render() {
     el.searchInput.setAttribute("aria-label", t("searchPlaceholder"));
   }
 
-  el.dropHint.textContent = t("dropHint");
+  el.dropHint.querySelector(".drop-hint-title")?.replaceChildren(t("dropHint"));
   el.emptyState.innerHTML = `<div><div>${t("none")}</div><div class="state-subtitle">${t("rightHint")}</div></div>`;
   el.progressTitle.textContent = state.isZipping ? t("zip") : t("verify");
   el.progressMessage.textContent = state.isZipping
@@ -991,9 +992,8 @@ function render() {
     el.selectedCount.textContent = `${state.selectedItems.length} ${t(state.selectedItems.length === 1 ? "selectedOne" : "selected")}`;
   }
 
-  const langNames = t("languageName") || {};
   el.langCurrentCode.textContent = state.lang.toUpperCase();
-  el.langToggleBtn.title = langNames[state.lang] || state.lang.toUpperCase();
+  el.langToggleBtn.title = state.lang.toUpperCase();
   el.langToggleBtn.setAttribute("aria-expanded", String(state.isLangMenuOpen));
   el.langMenu.classList.toggle("hidden", !state.isLangMenuOpen);
   el.langToggleIcon.className = `fa-solid ${state.isLangMenuOpen ? "fa-angle-up" : "fa-angle-down"}`;
@@ -1001,7 +1001,13 @@ function render() {
   el.langMenuItems.forEach((button) => {
     const isActive = button.dataset.lang === state.lang;
     button.classList.toggle("hidden", isActive);
-    button.title = langNames[button.dataset.lang] || button.dataset.lang.toUpperCase();
+    button.classList.toggle("active", isActive);
+    // Same as Splitter/Manager: the selected abbreviation is already shown in
+    // the trigger, so its option is hidden and ARIA tracks the choice.
+    button.hidden = isActive;
+    button.setAttribute("aria-hidden", String(isActive));
+    button.setAttribute("aria-selected", String(isActive));
+    button.title = button.dataset.lang.toUpperCase();
   });
 
   el.sims3PackMenu.classList.toggle("hidden", !state.isSims3PackOpen);

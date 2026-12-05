@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="./src/ui/fluent/tooltips.css" />
     <link rel="stylesheet" href="./src/ui/fluent/button-geometry.css" />
     <link rel="stylesheet" href="./src/winui-layout-recovery.css" />
+    <link rel="stylesheet" href="./src/splitter-parity.css" />
       <link rel="stylesheet" href="./src/winui3-strict.css" />
   </head>
   <body class="release-v1">
@@ -47,24 +48,26 @@
               <i id="lang-toggle-icon" class="fa-solid fa-angle-down" aria-hidden="true"></i>
             </button>
             <div id="lang-menu" class="lang-menu hidden" role="listbox" aria-label="Language options">
-              <button class="lang-menu-item" data-lang="en" type="button" role="option">EN</button>
-              <button class="lang-menu-item" data-lang="es" type="button" role="option">ES</button>
-              <button class="lang-menu-item" data-lang="pt" type="button" role="option">PT</button>
+              <button class="lang-menu-item" data-lang="en" type="button" role="option" aria-selected="false">EN</button>
+              <button class="lang-menu-item" data-lang="es" type="button" role="option" aria-selected="false">ES</button>
+              <button class="lang-menu-item" data-lang="pt" type="button" role="option" aria-selected="false">PT</button>
             </div>
           </div>
         </div>
-      <div class="theme-control">
-          <button id="theme-button" class="theme-button" type="button" aria-haspopup="menu" aria-controls="theme-flyout" aria-expanded="false" aria-label="Theme" title="Theme"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.25a6.75 6.75 0 1 0 0 13.5V1.25Zm0 1.1v11.3a5.65 5.65 0 0 1 0-11.3Z"/></svg><span id="theme-button-label">Theme</span></button>
+        <div class="theme-control">
+          <button id="theme-button" class="theme-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.25a6.75 6.75 0 1 0 0 13.5V1.25Zm0 1.1v11.3a5.65 5.65 0 0 1 0-11.3Z"/></svg><span id="theme-button-label">Theme</span>
+          </button>
           <div id="theme-flyout" class="theme-flyout hidden" role="menu" aria-label="Theme">
             <div class="theme-flyout-title">Theme</div>
             <button class="theme-option" data-theme="system" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>System</strong></span><span class="theme-swatch system-swatch"></span></button>
-            <button class="theme-option" data-theme="veiga-light" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>Veiga Light</strong></span><span class="theme-swatch veiga-swatch"></span></button>
-            <button class="theme-option" data-theme="veiga-dark" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>Veiga Dark</strong></span><span class="theme-swatch veiga-swatch"></span></button>
+            <button class="theme-option" data-theme="veiga-light" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>Veiga Light</strong></span><span class="theme-swatch veiga-swatch veiga-light-swatch"></span></button>
+            <button class="theme-option" data-theme="veiga-dark" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>Veiga Dark</strong></span><span class="theme-swatch veiga-swatch veiga-dark-swatch"></span></button>
             <button class="theme-option" data-theme="mean-girls" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>Mean Girls</strong></span><span class="theme-swatch mean-girls-swatch"></span></button>
             <button class="theme-option" data-theme="ea-app" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>EA App</strong></span><span class="theme-swatch ea-app-swatch"></span></button>
             <div class="theme-flyout-divider"></div>
-            <button class="theme-option" data-theme="winui-light" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>WinUI Light</strong></span><span class="theme-swatch system-swatch"></span></button>
-            <button class="theme-option" data-theme="winui-dark" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>WinUI Dark</strong></span><span class="theme-swatch system-swatch"></span></button>
+            <button class="theme-option" data-theme="winui-light" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>WinUI Light</strong></span><span class="theme-swatch system-swatch winui-light-swatch"></span></button>
+            <button class="theme-option" data-theme="winui-dark" type="button" role="menuitemradio" aria-checked="false"><span class="theme-check">✓</span><span class="theme-option-copy"><strong>WinUI Dark</strong></span><span class="theme-swatch system-swatch winui-dark-swatch"></span></button>
             <div class="theme-flyout-footnote">System theme and accent are read from the operating system when supported.</div>
           </div>
         </div>
@@ -76,7 +79,7 @@
 
           <div class="control-block drag-zone" id="file-drop-zone">
             <button id="pick-file-btn" class="primary-btn"></button>
-            <div id="drop-hint" class="drop-hint"></div>
+            <div id="drop-hint" class="drop-hint" role="note"><svg class="drop-hint-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7 8m5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span class="drop-hint-title">Select or drag here</span><span class="drop-hint-formats">.sim • .package • .sims3pack • .sims3</span></div>
           </div>
           <div id="selected-file-path" class="path-label hidden"></div>
 

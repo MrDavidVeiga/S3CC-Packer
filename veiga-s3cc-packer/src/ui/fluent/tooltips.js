@@ -10,6 +10,7 @@ document.body.appendChild(tooltip);
 let current=null;
 let originalDescription=null;
 let fromKeyboard=false;
+let pointerFocus=false;
 function closeTooltip() {
   if (!current) return;
   if(!current.hasAttribute("title") && current.dataset.fluentTooltipTitle!==undefined){
@@ -28,6 +29,8 @@ function showTooltip(node,keyboard=false) {
   closeTooltip();
   const title=node.getAttribute("title");
   if(!title)return;
+  // An open menu/flyout must never be covered by its trigger's tooltip.
+  if(node.getAttribute("aria-expanded")==="true")return;
   current=node;fromKeyboard=keyboard;
   originalDescription=node.getAttribute("aria-describedby");
   node.dataset.fluentTooltipTitle=title;
@@ -53,6 +56,8 @@ document.addEventListener("pointerout",event=>{
      !current.contains(event.relatedTarget))closeTooltip();
 });
 document.addEventListener("focusin",event=>{
+  // Focus caused by a click is not keyboard focus: no tooltip.
+  if(pointerFocus)return;
   const target=event.target.closest?.("[title]");
   if(target)showTooltip(target,true);
 });
@@ -61,6 +66,10 @@ document.addEventListener("focusout",event=>{
      !current.contains(event.relatedTarget))closeTooltip();
 });
 document.addEventListener("keydown",event=>{if(event.key==="Escape")closeTooltip();});
+// Like native Windows tooltips: a click dismisses it (it would otherwise
+// stay over the language/theme flyout that the click just opened).
+document.addEventListener("pointerdown",()=>{pointerFocus=true;closeTooltip();},true);
+document.addEventListener("keydown",()=>{pointerFocus=false;},true);
 window.addEventListener("scroll",closeTooltip,true);
 window.addEventListener("blur",closeTooltip);
 export { showTooltip, closeTooltip };
