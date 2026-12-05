@@ -39,8 +39,8 @@ jobs:
           cache: npm
           cache-dependency-path: veiga-s3cc-packer/package-lock.json
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust 1.99 (Linux zbus needs the pre-1.100 never-type fallback)
+        uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
