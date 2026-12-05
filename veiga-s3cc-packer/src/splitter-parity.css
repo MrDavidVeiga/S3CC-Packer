@@ -269,3 +269,9 @@ body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) svg.btn-icon {
 body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) svg.btn-icon * {
  fill:none;stroke:currentColor;
 }
+
+/* 4) Disabled options in the content-filter and language lists ("Todos (0)"):
+ * same 0.55 opacity as the Splitter (bridge.css used 0.8). */
+body.release-v1 :is(.lang-menu-item, .content-filter-menu-item):disabled {
+  opacity:.55;
+}
