@@ -2164,19 +2164,36 @@ fn tone_group_members(
         return Vec::new();
     };
 
-    let base = tone_display_name(entry, name_map);
+    let families = tone_family_names(package, name_map);
+    let family_of = |candidate: &DBPFEntry<'_>| {
+        families
+            .get(&candidate.instance)
+            .cloned()
+            .unwrap_or_else(|| tone_display_name(candidate, name_map))
+    };
+    let base = family_of(entry);
     let mut found = HashSet::new();
 
-    let tone_instances: Vec<u64> = package
+    let family_tones: Vec<&DBPFEntry<'_>> = package
         .files
         .iter()
         .filter(|candidate| candidate.resource_type == TYPE_SKINTONE)
-        .filter(|candidate| tone_display_name(candidate, name_map).eq_ignore_ascii_case(&base))
+        .filter(|candidate| family_of(*candidate).eq_ignore_ascii_case(&base))
+        .collect();
+    let tone_instances: Vec<u64> = family_tones
+        .iter()
         .map(|candidate| {
             found.insert(key_string(candidate));
             candidate.instance
         })
         .collect();
+
+    // Textures the tones reference directly: works without names.
+    for tone in &family_tones {
+        for image in tone_referenced_images(package, tone) {
+            found.insert(key_string_from_parts(image));
+        }
+    }
 
     for candidate in package.files.iter().filter(|candidate| {
         matches!(
@@ -2436,18 +2453,175 @@ fn build_item(
 ) -> ResourceItem {
     let kind = kind_from_type(entry.resource_type).to_string();
     let key = key_string(entry);
-    let content_categories = content_categories_for_key(package, &key, name_map);
+    let mut content_categories = content_categories_for_key(package, &key, name_map);
+    let known_ea_skin_age = if entry.resource_type == TYPE_IMG && entry.resource_group == 0 {
+        known_ea_skin_texture_age(entry.instance)
+    } else {
+        None
+    };
+    let details = if let Some(age) = known_ea_skin_age {
+        if !content_categories.iter().any(|category| category == "Skins") {
+            content_categories.push("Skins".to_string());
+        }
+        format!(
+            "Type 0x{:08X} • Group 0x{:08X} • Textura de pele EA {age}: evidência de slot de substituição default",
+            entry.resource_type, entry.resource_group
+        )
+    } else {
+        format!(
+            "Type 0x{:08X} • Group 0x{:08X}",
+            entry.resource_type, entry.resource_group
+        )
+    };
     ResourceItem {
         label: object_display_label(package, entry, name_map),
         key,
         kind,
-        details: format!(
-            "Type 0x{:08X} • Group 0x{:08X}",
-            entry.resource_type, entry.resource_group
-        ),
+        details,
         usage_label: None,
         content_categories,
     }
+}
+
+fn known_ea_skin_texture_age(instance: u64) -> Option<&'static str> {
+    const ADULT: &[u64] = &[
+        0x185D7126C73DC404, 0x1D2F81CD966E8FDB, 0x21F6BAC9B048B934,
+        0x304910BE2CB17463, 0x366FB0326A0319AB, 0x40E5744B0DBFC323,
+        0x4DB46D1662895FC1, 0x4DB46D1662895FC3, 0x503C527E546E8C5F,
+        0x598325880B644F6C, 0x59A633F6FB9D4A58, 0x629E533C0262E927,
+        0x66F8047C00C00CBB, 0x68C8D239ADDB0E02, 0x6CA41C919ECE1BE0,
+        0x6F853F0E35157E24, 0x7EDD5D417BC66680, 0xB1D30A51A5ED1903,
+        0xB4CDC208D8D51BF0, 0xB4CDC208D8D51BF2, 0xDADF32123556E4CF,
+        0xE45FCF7B35AF14CB,
+    ];
+    const CHILD: &[u64] = &[
+        0x0C922BC29347CBE7, 0x0D8C9BAD0716A2E8, 0x19D137BA2DC4D6CC,
+        0x19D137BA2DC4D6CE, 0x19D137BA2DC4D6CF, 0x3A25B5F4AD0E1731, 0x4F31497B853744DF,
+        0x5A99DDFD77E6D8C6, 0x6A00EC677E971DA2, 0x75AECFABC8FE9707,
+        0x8ACF6FE36D35C202, 0xA3ADA8D8600722B8, 0xA50790B91BBD15A1,
+        0xA50790B91BBD15A3, 0xB780860913C152E6, 0xF27771ADAE43381F,
+        0xF45383776C872B5C,
+    ];
+
+    if ADULT.contains(&instance) {
+        Some("adulto")
+    } else if CHILD.contains(&instance) {
+        Some("infantil")
+    } else {
+        None
+    }
+}
+
+fn is_known_ea_skin_tone(entry: &DBPFEntry<'_>) -> bool {
+    if entry.resource_type != TYPE_SKINTONE || entry.resource_group != 0 {
+        return false;
+    }
+    const EA_TONE_INSTANCES: &[u64] = &[
+        0x15107FCE1E3B55B6, 0x262FAAF4DD56EFED, 0x2A91B8943F8375BF,
+        0x2C4A4357368204F9, 0x3A667174B5B8842D, 0x419FAADB7E084236,
+        0x4AC87CCEBDD2B1A2, 0x5ACC6BB31852D59A, 0x74CDD4F14DE5CE34,
+        0x93FF0DAF49FC1CB4, 0xB93C88CD44494517, 0xD6C2E82F80AC7338,
+        0xDC0D672E4F3DEFE8, 0xE8059D4EFFBCC3ED, 0xE8A7D5F0FEC3D90B,
+    ];
+    EA_TONE_INSTANCES.contains(&entry.instance)
+}
+
+/// Images (DDS/PNG/JPG/TGA) a skin tone references directly in its data, so the
+/// splitter can keep a skin's DDS even when the package has no names (no _KEY).
+fn tone_referenced_images(package: &DBPF<'_>, tone: &DBPFEntry<'_>) -> Vec<ResourceKeyParts> {
+    let data = tone.data();
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for window in data.windows(8) {
+        let instance = u64::from_le_bytes(window.try_into().unwrap());
+        if instance == 0 || instance == tone.instance || !seen.insert(instance) {
+            continue;
+        }
+        for &index in package.entries_for_instance(instance) {
+            let Some(candidate) = package.files.get(index) else { continue };
+            if matches!(
+                candidate.resource_type,
+                TYPE_IMG | TYPE_IMAG_JPG | TYPE_IMAG_PNG | TYPE_IMAG_TGA
+            ) {
+                found.push(ResourceKeyParts {
+                    resource_type: candidate.resource_type,
+                    resource_group: candidate.resource_group,
+                    instance: candidate.instance,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Display name shared by all tones of one skin. Besides the "_custom_N"
+/// suffix, a tone whose title is another tone's title plus a suffix
+/// ("GLAM SKIN_Alien" next to "GLAM SKIN_custom_0") belongs to that skin,
+/// as long as both use at least one common texture.
+fn tone_family_names(
+    package: &DBPF<'_>,
+    name_map: &BTreeMap<u64, String>,
+) -> HashMap<u64, String> {
+    let tones: Vec<&DBPFEntry<'_>> = package
+        .files
+        .iter()
+        .filter(|entry| entry.resource_type == TYPE_SKINTONE)
+        .collect();
+    let bases: Vec<String> = tones
+        .iter()
+        .map(|tone| tone_display_name(tone, name_map))
+        .collect();
+    let refs: Vec<HashSet<u64>> = tones
+        .iter()
+        .map(|tone| {
+            tone_referenced_images(package, tone)
+                .into_iter()
+                .map(|parts| parts.instance)
+                .collect()
+        })
+        .collect();
+
+    // For each distinct title, the longest other title it extends.
+    let mut parent: HashMap<String, String> = HashMap::new();
+    for (index, base) in bases.iter().enumerate() {
+        let lower = base.to_lowercase();
+        let mut best: Option<&String> = None;
+        for (other_index, other) in bases.iter().enumerate() {
+            let other_lower = other.to_lowercase();
+            if other_lower.is_empty() || other_lower.len() >= lower.len() {
+                continue;
+            }
+            let extends = lower.starts_with(&other_lower)
+                && matches!(lower.as_bytes()[other_lower.len()], b'_' | b' ' | b'-');
+            if !extends {
+                continue;
+            }
+            let shares_texture = refs[index].is_empty()
+                || refs[other_index].is_empty()
+                || !refs[index].is_disjoint(&refs[other_index]);
+            if shares_texture && best.map(|b| other.len() > b.len()).unwrap_or(true) {
+                best = Some(other);
+            }
+        }
+        if let Some(best) = best {
+            parent.insert(lower, best.clone());
+        }
+    }
+
+    let mut families = HashMap::new();
+    for (tone, base) in tones.iter().zip(bases.iter()) {
+        let mut family = base.clone();
+        let mut hops = 0;
+        while let Some(next) = parent.get(&family.to_lowercase()) {
+            family = next.clone();
+            hops += 1;
+            if hops > 16 {
+                break;
+            }
+        }
+        families.insert(tone.instance, family);
+    }
+    families
 }
 
 fn build_skintone_group_items(
@@ -2457,12 +2631,16 @@ fn build_skintone_group_items(
 ) -> Vec<ResourceItem> {
     let mut groups: HashMap<String, Vec<&DBPFEntry<'_>>> = HashMap::new();
 
+    let families = tone_family_names(package, name_map);
     for entry in package
         .files
         .iter()
         .filter(|entry| entry.resource_type == TYPE_SKINTONE)
     {
-        let base = tone_display_name(entry, name_map);
+        let base = families
+            .get(&entry.instance)
+            .cloned()
+            .unwrap_or_else(|| tone_display_name(entry, name_map));
         groups.entry(base).or_default().push(entry);
     }
 
@@ -2485,6 +2663,18 @@ fn build_skintone_group_items(
                 first.resource_type, first.resource_group
             )
         };
+        let ea_tone_count = entries
+            .iter()
+            .filter(|entry| is_known_ea_skin_tone(entry))
+            .count();
+        let classification = if ea_tone_count == entries.len() {
+            "Evidência: TONE usa ID EA conhecido (substituição default)"
+        } else if ea_tone_count == 0 {
+            "Evidência: TONE fora da base EA compilada (provável skin non-default)"
+        } else {
+            "IDs TONE mistos; classificação Unverified"
+        };
+        let details = format!("{details} • {classification}");
         let item = ResourceItem {
             label: base,
             key: joined_key,
@@ -7641,6 +7831,106 @@ mod tests {
             ),
             format!("{technical}.package")
         );
+    }
+
+    fn tone_data(textures: &[u64]) -> Vec<u8> {
+        let mut data = vec![1u8; 12];
+        for texture in textures {
+            data.extend_from_slice(&texture.to_le_bytes());
+            data.extend_from_slice(&[0u8; 4]);
+        }
+        data
+    }
+
+    #[test]
+    fn skin_texture_slot_ids_map_to_ea_ages() {
+        // KBPrimerSD (Skininator) default replacement: puBody_n.
+        assert_eq!(super::known_ea_skin_texture_age(0x19D1_37BA_2DC4_D6CF), Some("infantil"));
+        assert_eq!(super::known_ea_skin_texture_age(0x19D1_37BA_2DC4_D6CC), Some("infantil"));
+        assert_eq!(super::known_ea_skin_texture_age(0x70D5_AD26_3E9B_01CE), None);
+    }
+
+    #[test]
+    fn skin_tones_group_title_suffixes_and_bring_their_textures() {
+        let path = temporary_test_dir("tone_family").join("tones.package");
+        let alien = 0xF518_6921_3ED8_FB95u64;
+        let custom0 = 0xB5DD_EB51_9E2F_B3CCu64;
+        let custom1 = 0xB5DD_EB51_9E2F_B3CDu64;
+        let other = 0x0780_44C8_6D12_F451u64;
+        let shared_dds = 0x49ED_DDB5_B12B_A861u64;
+        let alien_dds = 0x77C3_AA74_2065_B9C8u64;
+        let other_dds = 0x0B34_DB49_C972_77BAu64;
+        let mut names = BTreeMap::new();
+        names.insert(alien, "GLAM SKIN_Alien".to_string());
+        names.insert(custom0, "GLAM SKIN_custom_0".to_string());
+        names.insert(custom1, "GLAM SKIN_custom_1".to_string());
+        names.insert(other, "PYXIS_custom_1".to_string());
+        let key_data = build_key_data_from_names(&names);
+        let d_alien = tone_data(&[shared_dds, alien_dds]);
+        let d_custom0 = tone_data(&[shared_dds]);
+        let d_custom1 = tone_data(&[shared_dds]);
+        let d_other = tone_data(&[other_dds]);
+        let img_shared = vec![0x44u8; 64];
+        let img_alien = vec![0x45u8; 64];
+        let img_other = vec![0x46u8; 64];
+        write_test_package_full(
+            &path,
+            &[
+                (TYPE_KEY, 0, 0, key_data.as_slice()),
+                (TYPE_SKINTONE, 0, alien, d_alien.as_slice()),
+                (TYPE_SKINTONE, 0, custom0, d_custom0.as_slice()),
+                (TYPE_SKINTONE, 0, custom1, d_custom1.as_slice()),
+                (TYPE_SKINTONE, 0, other, d_other.as_slice()),
+                (TYPE_IMG, 0, shared_dds, img_shared.as_slice()),
+                (TYPE_IMG, 0, alien_dds, img_alien.as_slice()),
+                (TYPE_IMG, 0, other_dds, img_other.as_slice()),
+            ],
+        );
+        let mmap = open_package(&path.display().to_string()).unwrap();
+        let package = DBPF::new(&mmap).unwrap();
+        let name_map = package_resource_names(&package);
+
+        // "GLAM SKIN_Alien" joins "GLAM SKIN": 2 skins, not 3.
+        let items = build_skintone_group_items(&package, "", &name_map);
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["GLAM SKIN", "PYXIS"]);
+        assert_eq!(items[0].key.split("||").count(), 3);
+
+        let tone = |instance| ResourceKeyParts {
+            resource_type: TYPE_SKINTONE,
+            resource_group: 0,
+            instance,
+        };
+        let member_key = |resource_type: u32, resource_group: u32, instance: u64| {
+            key_string_from_parts(ResourceKeyParts {
+                resource_type,
+                resource_group,
+                instance,
+            })
+        };
+        let glam: HashSet<String> = tone_group_members(&package, tone(custom0), &name_map)
+            .into_iter()
+            .map(key_string_from_parts)
+            .collect();
+        for instance in [alien, custom0, custom1] {
+            assert!(glam.contains(&member_key(TYPE_SKINTONE, 0, instance)));
+        }
+        assert!(glam.contains(&member_key(TYPE_IMG, 0, shared_dds)));
+        assert!(glam.contains(&member_key(TYPE_IMG, 0, alien_dds)));
+        assert!(!glam.contains(&member_key(TYPE_IMG, 0, other_dds)));
+
+        // Without any names the textures still come from the tone's own data.
+        let no_names = BTreeMap::new();
+        let pyxis: HashSet<String> = tone_group_members(&package, tone(other), &no_names)
+            .into_iter()
+            .map(key_string_from_parts)
+            .collect();
+        assert!(pyxis.contains(&member_key(TYPE_IMG, 0, other_dds)));
+        assert!(!pyxis.contains(&member_key(TYPE_IMG, 0, shared_dds)));
+
+        drop(package);
+        drop(mmap);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

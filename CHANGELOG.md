@@ -2,6 +2,11 @@
 
 ## [3.1.0] — Final release V3.1.0 (unreleased)
 
+### Added — skin detection synced with Veiga's S3CC Splitter V2.0.0
+- Skin tones with the same title plus a suffix are grouped as one skin: "GLAM SKIN_Alien" now joins "GLAM SKIN" instead of showing as a separate skin, as long as they share a texture.
+- A skin tone now brings the DDS/PNG textures it references in its own data, so its textures stay with it even when the package has no names (no _KEY).
+- Skin tones are classified as EA default replacements or likely non-default using the known EA tone IDs, and EA skin texture slots (including the toddler body normal map) are labeled by age (adulto/infantil).
+
 ### Fixed
 - Library and Save Game detection no longer assume the game-data folder is literally named `The Sims 3`. Discover existing directories below `Documents/Electronic Arts` and redirected OneDrive Documents using actual The Sims 3 folder structure.
 - Supports names such as `Os Sims 3`, `Los Sims 3`, `Les Sims 3`, `Die Sims 3`, `De Sims 3` and other localized names with recognizable TS3-specific `SavedSims`, `Library`, `DCCache` or `.sims3` save directories.
