@@ -1,6 +1,19 @@
 # Changelog — Veiga's S3CC Packer
 
-## [3.1.0] — Final release V3.1.0 (unreleased)
+## [3.1.0] — Final release V3.1.0 (2026-12-07)
+
+### Summary — changes since the public V3.0.1
+
+Compared with the previous public release (V3.0.1, which only fixed a verification failure when the game installation was not detected), V3.1.0 adds:
+
+- **Smarter skin handling** (ported from S3CC Splitter V2.0.0): tones with the same title plus a suffix are grouped as one skin ("GLAM SKIN_Alien" joins "GLAM SKIN"); a tone brings the textures it references even without names; tones are flagged as EA default vs. likely non-default, and EA skin texture slots are labeled by age.
+- **Game-folder detection that understands localized names** (Os Sims 3, Los Sims 3, Les Sims 3, Die Sims 3…) and OneDrive-redirected Documents, instead of requiring a folder literally named "The Sims 3".
+- **A hardened, faster package engine** (synced from the Splitter): malformed/truncated packages no longer crash the app, thumbnail caches are memory-mapped, and Verify/Export are multi-threaded with O(1) lookups.
+- **An interface standardized with the Splitter** (Language/Theme controls, icons, selection buttons, input button and hint, theme circles, tooltip behavior).
+- **Smaller, cleaner builds** (LTO, a 2.8 KB icon-font subset, ~580 lines of dead code and unused dependencies removed).
+- **All eight platform targets**, including Linux x86, which the 27/10 prerelease could not build.
+
+The sections below detail each area.
 
 ### Added — skin detection synced with Veiga's S3CC Splitter V2.0.0
 - Skin tones with the same title plus a suffix are grouped as one skin: "GLAM SKIN_Alien" now joins "GLAM SKIN" instead of showing as a separate skin, as long as they share a texture.
