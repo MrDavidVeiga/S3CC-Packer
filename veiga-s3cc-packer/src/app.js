@@ -900,7 +900,7 @@ function setLang(lang) {
   state.lang = lang;
   state.isLangMenuOpen = false;
   render();
-  if (refreshLibrary) void scanLibrary();
+  if (refreshLibrary) void scanLibrary({ preserveScroll: true });
 }
 
 function syncAnalysisResultsModal() {
@@ -940,6 +940,11 @@ function closeAnalysisResultsModal() {
 }
 
 function render() {
+  // Rebuilding a list resets its scroll position. Preserve every scrollable
+  // list across renders so selecting an item never makes the view jump up.
+  const scrollPositions = [el.packageList, el.libraryGrid, el.saveList, el.ccLinksList]
+    .filter(Boolean)
+    .map((node) => [node, node.scrollTop, node.scrollLeft]);
   const onCcLinksPage = state.currentPage === "cc-links";
   el.packerPage?.classList.toggle("hidden", onCcLinksPage || state.mainTab !== "standard");
   el.libraryPage?.classList.toggle("hidden", onCcLinksPage || state.mainTab !== "library");
@@ -1088,6 +1093,10 @@ function render() {
   renderAuxResults();
   renderCcLinks();
   syncAnalysisResultsModal();
+  for (const [node, scrollTop, scrollLeft] of scrollPositions) {
+    node.scrollTop = scrollTop;
+    node.scrollLeft = scrollLeft;
+  }
 }
 
 function setPathLabel(node, value) {
@@ -1660,6 +1669,7 @@ async function loadCcCatalog() {
       },
     });
     state.ccLinks.rows = result.rows || [];
+    if (typeof el !== "undefined" && el.ccLinksList) el.ccLinksList.scrollTop = 0;
     state.ccLinks.masterEntries = Number(result.masterEntries || 0);
     state.ccLinks.creatorProfiles = Array.isArray(result.creatorProfiles) ? result.creatorProfiles : [];
     state.ccLinks.isDirty = false;
@@ -2034,6 +2044,7 @@ async function verify(options = {}) {
     });
 
     state.foundItems = result.items || [];
+    if (typeof el !== "undefined" && el.packageList) el.packageList.scrollTop = 0;
     state.verifyStats = result.stats || null;
     state.selectedItems = initialSelectedItems();
 
@@ -2383,7 +2394,7 @@ async function selectMissingSims3Root(error) {
   }
 }
 
-async function scanLibrary() {
+async function scanLibrary({ preserveScroll = false } = {}) {
   if (state.library.loading) return;
   state.library.loading = true;
   render();
@@ -2404,6 +2415,7 @@ async function scanLibrary() {
     }
     if (state.lang !== requestedLang) return;
     state.library.items = Array.isArray(result.items) ? result.items : [];
+    if (!preserveScroll && typeof el !== "undefined" && el.libraryGrid) el.libraryGrid.scrollTop = 0;
     const visible = state.library.items.filter(item => item.kind === state.library.kind);
     if (!visible.some(item => item.id === state.library.selectedId)) {
       state.library.selectedId = visible[0]?.id || "";
@@ -2435,6 +2447,7 @@ async function scanSaveGames() {
       result = await invoke("scan_save_games", { rootHint: selectedRoot });
     }
     state.saves.items = Array.isArray(result.items) ? result.items : [];
+    if (typeof el !== "undefined" && el.saveList) el.saveList.scrollTop = 0;
     if (!state.saves.items.some(item => item.id === state.saves.selectedId)) {
       state.saves.selectedId = state.saves.items[0]?.id || "";
     }

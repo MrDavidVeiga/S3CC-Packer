@@ -1,24 +1,38 @@
-What's new in Veiga's S3CC Packer V3.1.0
-Release branch: `main`. Version: `3.1.0` across the Tauri app and the Rust workspace.
-Earlier development labels and branches remain in Git history only (see `VERSION_HISTORY.md`).
-See `CHANGELOG.md` for the changes and known limitations.
+Veiga's S3CC Packer V3.1.0
 
-- Standard, Library, Save Game and CC Links are consolidated in the current application.
-- Library reads supported SavedSims/Library content with thumbnails, structured Sim/Lot metadata, localized Store names, search and CC analysis.
-- Save Game browsing includes search, thumbnails, world/household information and verified CC analysis with usage context.
-- CC previews can fall back to The Sims 3 thumbnail cache packages when no usable embedded preview is available.
-- Library Copy/ZIP exports can include the original .sim or Library .package together with the detected Packages tree.
-- Verification supports content filters, file name / Instance ID / TGI search, multiple selection, Shift + click and visible-set Select All / Select None.
-- Source scanning supports Mods/Packages together with configured Downloads, DCBackup and DCCache sources, including duplicate suppression.
-- Merged extraction supports CASP, FACE/sliders, objects, SkinTone/TONE, custom Patterns and supported Veiga Merge Manifest metadata.
-- CC Links supports localized Creator / Converter aliases, editable Type metadata, Creator ↔ Tumblr Handle suggestions, inline previews, shared-URL warnings/collabs and automatic or per-row saving.
-- CC Links includes Standard and Compact export modes, Save As, export-health summaries, structured Missing CC Links reports and responsive localized HTML.
-- Windows builds are configured to use Veiga's S3CC Packer.exe.
-- The interface is available in English, Portuguese and Spanish.
+Desktop tool for identifying, verifying, extracting and exporting The Sims 3 custom content.
+
+Detailed change history, known issues and contributor credits: see CHANGELOG.md in this branch.
+
+What's included in V3.1.0
+
+- Standard, Library, Save Game and CC Links modes are available in the same application.
+- Results can be filtered and searched by file name, Instance ID or TGI, with multiple selection, Shift + click, and Select All / Select None limited to the visible result set.
+- Preview, themed dialogs, and the responsive EN/PT/ES interface are integrated into the current workflow.
+- Verification can use Mods/Packages together with configured Downloads, DCBackup and DCCache sources.
+- Duplicate candidates are suppressed using source priority and resource/content identity rules, so the same custom content is not listed or copied more than once.
+- Supported merged-package reconstruction includes CASP, FACE/sliders, objects, SkinTone/TONE, custom Patterns and supported Veiga Merge Manifest/resource-name metadata.
+- Library exports can include the selected source .sim or Library .package together with the detected Packages tree.
+- The portable build workflow covers Windows x64, Windows x86, Windows ARM64, Linux x64, Linux x86, Linux ARM64, macOS Intel, and macOS Apple Silicon.
+
+Additional capabilities included in V3.1.0
+
+Skin detection
+
+- Skin detection was brought over from Veiga's S3CC Splitter V2.0.0.
+- Tones whose title is another tone's title plus a suffix, such as "GLAM SKIN_Alien" beside "GLAM SKIN", are grouped as a single skin when they share textures.
+- Each skintone brings the DDS/PNG textures referenced in its own data, so textures stay with the skin even without names (no _KEY).
+- Skintones are classified as Default Replacement or likely Non-default based on known EA tone IDs, and EA skin texture slots are labeled by age (adult/toddler), including the toddler body normal map.
+
+External thumbnail-cache fallback
+
+- If detected custom content has no usable embedded preview, Packer can check The Sims 3 thumbnail cache packages.
+- It checks CASThumbnails.package, ObjectThumbnails.package, and DownloadsThumbnails.package.
+- A preview embedded in the source package takes priority. If no matching cache entry exists, the preview can remain unavailable.
 
 What this tool does
 
-S3CC Packer mode
+Standard mode
 
 Choose a supported Sim, Household/Lot package, Sims3Pack, or other supported input, choose the CC source locations, verify the referenced custom content, select the results you want, and export or pack those files into an output location.
 
@@ -26,9 +40,17 @@ The result list exposes Source information and supports filtering, search, multi
 
 When custom content is stored inside a supported merged package, the Packer can rebuild the selected logical content instead of requiring the whole merged container. Logical names can be recovered from package resource-name metadata when available, and Veiga Merge Manifest data is used when present.
 
+Library mode
+
+Library browses SavedSims/Library content with thumbnails, structured metadata, localized Store names, search and CC analysis.
+
+Library Copy/ZIP exports can include the original .sim or Library .package together with the detected Packages tree.
+
 Save Game mode
 
-Save Game mode reads a recognized save-game folder and associates discovered CC with usage contexts such as:
+Save Game mode browses supported saves with thumbnails and search, then analyzes CC while preserving usage context.
+
+Discovered CC can be associated with usage contexts such as:
 
 - Sim
 - Household Objects
@@ -39,9 +61,11 @@ Save Game mode reads a recognized save-game folder and associates discovered CC 
 
 Save Game analysis keeps usage context and places organized exports into usage-based output folders.
 
-CC Links
+CC Links mode
 
-CC Links matches selected results against a catalog and can work with master catalogs in:
+CC Links matches selected CC against a personal master catalog and exports link lists in Standard or Compact mode.
+
+Supported master formats:
 
 - CSV
 - XLSX
@@ -49,21 +73,9 @@ CC Links matches selected results against a catalog and can work with master cat
 - XLSB
 - ODS
 
-CSV and XLSX master catalogs can be edited and saved by the application. A backup is created before saving. XLS, XLSB, and ODS catalogs are read-only.
+CSV and XLSX can be edited by the Packer. XLS, XLSB and ODS remain read-only for matching. Header detection supports localized English, Portuguese and Spanish aliases, including Creator / Converter, and writable catalogs preserve Type.
 
-CC Links export formats currently supported:
-
-- XLSX
-- CSV
-- Markdown
-- TXT
-- Tumblr text
-- Mod The Sims text
-- Simblr text
-- Blogspot text
-- HTML
-
-HTML export uses localized labels for English, Portuguese, and Spanish.
+CC Links also supports Creator / Tumblr Handle suggestions, inline previews, shared-URL/collaboration handling, autosave or per-row saving, Standard/Compact exports, structured Missing CC Links reports and responsive localized HTML.
 
 Supported content
 
@@ -86,14 +98,18 @@ Important notes
 - Organize by Usage is a Save Game mode option.
 - CSV and XLSX CC Links catalogs are writable; XLS, XLSB, and ODS remain read-only.
 - A result found inside a supported merged package may be rebuilt from the resources associated with that logical item rather than copied as the entire container.
-- The interface is available in English, Portuguese, and Spanish.
+- The Packer interface is available in English, Portuguese, and Spanish.
 
 Cross-platform support
 
 Validated application targets:
 
-- Windows
-- Linux
+- Windows x64
+- Windows x86
+- Windows ARM64
+- Linux x64
+- Linux x86
+- Linux ARM64
 - macOS Intel
 - macOS Apple Silicon
 

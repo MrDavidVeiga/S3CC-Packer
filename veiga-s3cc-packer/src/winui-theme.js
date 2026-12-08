@@ -183,7 +183,7 @@ document.querySelectorAll(".theme-option").forEach((option) => {
   option.addEventListener("click", () => {
     applyTheme(option.dataset.theme || "system");
     closeThemeFlyout();
-    themeButton?.focus();
+    themeButton?.focus({ preventScroll: true });
   });
 });
 document.addEventListener("click", closeThemeFlyout);

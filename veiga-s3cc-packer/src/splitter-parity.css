@@ -295,3 +295,27 @@ body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn) svg.btn-icon * {
 body.release-v1 :is(.lang-menu-item, .content-filter-menu-item):disabled {
   opacity:.55;
 }
+
+/* 5) Main buttons: same geometry as the Splitter's sidebar CTAs
+ * (#pick-package-btn/#scan-btn/#merger-add-packages-btn in
+ * src/winui-splitter.css) and results footer actions. */
+body.release-v1 #packer-page :is(#pick-file-btn,#pick-mods-btn,#pick-sims3pack-btn,#verify-btn) {
+ box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+ width:100%;max-width:100%;min-width:0;min-height:52px;height:auto;padding:12px 14px;margin:0;
+ font:600 14px/20px var(--fluent-body-font);text-align:center;
+ border-radius:var(--fluent-radius-control);white-space:normal;overflow-wrap:anywhere;
+}
+body.release-v1 #results-state .results-selection-controls > .secondary-btn {
+ min-height:36px;height:36px;min-width:0;padding:7px 10px;
+ font:600 13px/20px var(--fluent-body-font);white-space:nowrap;
+}
+body.release-v1 #results-state > .footer-actions > :is(.primary-btn,.secondary-btn,.danger-btn),
+body.release-v1 .aux-footer-actions > :is(.primary-btn,.secondary-btn,.danger-btn) {
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;
+ box-sizing:border-box;width:100%;min-width:0;max-width:none;height:auto;min-height:36px;
+ margin:0;padding:6px 8px;white-space:normal;overflow-wrap:anywhere;text-align:center;
+ font:600 13px/20px var(--fluent-body-font);
+}
+body.release-v1 :is(.primary-btn,.secondary-btn,.danger-btn):disabled {
+ opacity:.45;cursor:default;
+}
