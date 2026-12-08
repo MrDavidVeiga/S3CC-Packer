@@ -271,10 +271,10 @@ jobs:
           set -euo pipefail
           tag="app-v3.1.0"
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release tag already exists. Manual inspection needed; refusing overwrite."
-            exit 1
+            gh release upload "$tag" release_assets/*.zip release_assets/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" release_assets/*.zip release_assets/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "Veiga's S3CC Packer V3.1.0" \
+              --notes-file RELEASE_V3.1.0.md
           fi
-          gh release create "$tag" release_assets/*.zip release_assets/SHA256SUMS.txt \
-            --target "$GITHUB_SHA" \
-            --title "Veiga's S3CC Packer V3.1.0" \
-            --notes-file RELEASE_V3.1.0.md
