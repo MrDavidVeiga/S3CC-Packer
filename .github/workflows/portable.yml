@@ -193,21 +193,38 @@ jobs:
 
           echo "artifact_path=$file_path" >> "$GITHUB_OUTPUT"
 
+      - name: Stage Windows portable
+        if: startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifact_stage | Out-Null
+          Copy-Item "${{ steps.locate_windows.outputs.artifact_path }}" artifact_stage/
+          Copy-Item README.txt artifact_stage/
+          Copy-Item LICENSE.txt artifact_stage/
+
       - name: Upload Windows portable
         if: startsWith(matrix.platform, 'windows')
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
-          path: ${{ steps.locate_windows.outputs.artifact_path }}
+          path: artifact_stage/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Stage Unix portable
+        if: ${{ !startsWith(matrix.platform, 'windows') }}
+        shell: bash
+        run: |
+          mkdir -p artifact_stage
+          cp "${{ steps.locate_unix.outputs.artifact_path }}" artifact_stage/
+          cp README.txt LICENSE.txt artifact_stage/
 
       - name: Upload Unix portable
         if: ${{ !startsWith(matrix.platform, 'windows') }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
-          path: ${{ steps.locate_unix.outputs.artifact_path }}
+          path: artifact_stage/*
           if-no-files-found: error
           retention-days: 30
 
