@@ -1780,3 +1780,6 @@ body {
     border-radius: 18px;
   }
 }
+
+/* Shared S3CC row geometry: 72px min-height, 12px 10px padding, 12px radius. */
+.package-row { min-height: 72px; box-sizing: border-box; }
