@@ -2087,3 +2087,16 @@ body :is(.preview-thumb, .preview-thumb-wrap img, .aux-preview-thumb-wrap img) {
   object-fit: cover !important; object-position: center !important;
   display: block;
 }
+
+/* Library/Save grid thumbs stay inside their cards. */
+body .library-thumb-card {
+  height: auto !important; min-height: 0 !important;
+  overflow: hidden; border-radius: 8px !important;
+}
+body .library-thumb-card img {
+  width: 100% !important; height: auto !important;
+  aspect-ratio: 1 / 1; object-fit: cover !important;
+  border-radius: 4px !important; display: block;
+}
+body .save-game-row { height: auto !important; min-height: 72px; overflow: hidden; border-radius: 4px !important; }
+body .save-game-row img { width: 70px !important; height: 70px !important; object-fit: cover !important; }
