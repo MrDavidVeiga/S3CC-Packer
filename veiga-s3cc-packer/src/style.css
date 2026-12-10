@@ -1787,3 +1787,9 @@ body {
 /* WinUI 3 ListView item: 4px ControlCornerRadius, transparent until
    hover/selection, accent selection indicator. */
 .package-row { border-radius: 4px; }
+
+/* WinUI 3 list box and item states, matching the Manager. */
+.list-card, .preview-card { border-radius: 8px; }
+.package-row { border-color: transparent; background: transparent; }
+.package-row:hover { background: rgba(255,255,255,.06); }
+.package-row.active { background: rgba(255,255,255,.08); box-shadow: inset 3px 0 0 var(--green, #618422); }
