@@ -285,3 +285,29 @@ body :is(input[type="search"], input[type="text"], .text-input, select):focus {
     forced-color-adjust: auto;
   }
 }
+
+/* Manager standard, applied last: tabs without strip, flat list rows, 8px boxes. */
+html body .topbar, html body .winui-navview, html body .topbar-mode-switcher,
+html body .input-mode-switch, html body .mode-switcher {
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+html body .package-list, html body .list-card, html body .preview-card,
+html body .library-grid, html body .cc-links-list {
+  border: 1px solid rgba(128,128,128,.28) !important;
+  border-radius: 8px !important; box-sizing: border-box;
+}
+html body .package-row, html body .resource-row, html body .cc-row,
+html body .library-item, html body .save-item, html body .cc-links-master-row {
+  border: 0 !important; border-color: transparent !important;
+  border-radius: 4px !important; background: transparent !important;
+  box-shadow: none !important; min-height: 72px; padding: 12px 10px;
+}
+html body .package-row:hover, html body .resource-row:hover, html body .cc-row:hover {
+  background: rgba(128,128,128,.10) !important;
+}
+html body .package-row.active, html body .package-row.selected,
+html body .resource-row.active, html body .cc-row.active {
+  background: rgba(128,128,128,.14) !important;
+  box-shadow: inset 3px 0 0 var(--accent, #4cc2ff) !important;
+}
