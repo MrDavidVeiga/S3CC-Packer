@@ -322,3 +322,12 @@ html body .cc-links-list-header {
     width: calc(100% - clamp(185px, 24vw, 360px) - 16px) !important;
   }
 }
+html body .library-thumb-card {
+  height: auto !important; min-height: 0 !important; overflow: hidden !important;
+  display: block !important;
+}
+html body .library-thumb-card img {
+  width: 100% !important; height: auto !important; aspect-ratio: 1/1 !important;
+  object-fit: cover !important; display: block !important;
+}
+html body .library-grid { align-items: start !important; }
