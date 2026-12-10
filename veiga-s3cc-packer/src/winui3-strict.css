@@ -331,3 +331,21 @@ html body .library-thumb-card img {
   object-fit: cover !important; display: block !important;
 }
 html body .library-grid { align-items: start !important; }
+
+/* Audit correction: outer list box only, no double inner border. */
+html body .list-card {
+  border: 1px solid rgba(128,128,128,.28) !important;
+  border-radius: 8px !important; box-sizing: border-box; overflow: hidden;
+}
+html body .list-card .package-list {
+  border: 0 !important; border-radius: 0 !important;
+}
+@media (min-width: 1400px) {
+  html body .footer-actions, html body .aux-footer-actions {
+    width: calc(100% - clamp(185px, 24vw, 360px) - clamp(8px, 1.1vw, 16px)) !important;
+  }
+}
+html body .library-grid {
+  grid-auto-rows: auto !important; align-content: start !important;
+}
+html body .library-thumb-card { max-height: none !important; }
