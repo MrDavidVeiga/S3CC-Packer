@@ -311,3 +311,9 @@ html body .resource-row.active, html body .cc-row.active {
   background: rgba(128,128,128,.14) !important;
   box-shadow: inset 3px 0 0 var(--accent, #4cc2ff) !important;
 }
+html body .list-header, html body .resource-list-header, html body .package-list-header,
+html body .cc-links-list-header {
+  min-height: 32px; padding: 6px 10px; box-sizing: border-box;
+  border-bottom: 1px solid rgba(128,128,128,.28) !important;
+  background: transparent !important;
+}
