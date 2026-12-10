@@ -1793,3 +1793,16 @@ body {
 .package-row { border-color: transparent; background: transparent; }
 .package-row:hover { background: rgba(255,255,255,.06); }
 .package-row.active { background: rgba(255,255,255,.08); box-shadow: inset 3px 0 0 var(--green, #618422); }
+
+/* WinUI 3 pass: Segoe UI Variable, Fluent radii, focus ring, field underline. */
+html, body, button, input, select, textarea {
+  font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif !important;
+}
+h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif !important; }
+button, input, select, textarea, .card, section, article { border-radius: 4px !important; }
+[role="dialog"], .modal, .popup, .menu, .dropdown-menu { border-radius: 8px !important; }
+:focus-visible { outline: 2px solid #000 !important; outline-offset: 1px; box-shadow: 0 0 0 4px #fff !important; }
+input[type="text"], input[type="search"], select, textarea {
+  border-bottom: 1px solid rgba(128,128,128,.55) !important;
+}
+input[type="checkbox"], input[type="radio"] { accent-color: #618422; width: 16px; height: 16px; }
