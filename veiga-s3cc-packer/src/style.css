@@ -2100,3 +2100,25 @@ body .library-thumb-card img {
 }
 body .save-game-row { height: auto !important; min-height: 72px; overflow: hidden; border-radius: 4px !important; }
 body .save-game-row img { width: 70px !important; height: 70px !important; object-fit: cover !important; }
+
+/* Packer list box, rows and preview sidebar match Manager Organize. */
+body :is(.list-card, .preview-card) {
+  border: 1px solid rgba(128,128,128,.25) !important;
+  border-radius: 8px !important;
+  padding: 8px !important;
+  box-sizing: border-box;
+}
+body .preview-card { padding: 12px !important; }
+body :is(.package-row, .cc-row, .result-row) {
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  box-shadow: none;
+}
+body :is(.package-row, .cc-row, .result-row):hover {
+  background: rgba(128,128,128,.10) !important;
+}
+body :is(.package-row, .cc-row, .result-row).active {
+  background: rgba(128,128,128,.14) !important;
+  box-shadow: inset 3px 0 0 var(--accent, #4cc2ff) !important;
+}
