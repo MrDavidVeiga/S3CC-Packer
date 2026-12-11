@@ -1193,3 +1193,23 @@ html[data-theme-choice] body.release-v1 :is(#library-page, #save-page) > .left-p
     height: calc(100% - clamp(18px, 1.5vw, 26px) - 83px);
   }
 }
+
+/* Social row pinned to the sidebar end, Manager pattern (David,
+   2026-12-11, same as Splitter): the left sidebar runs the full
+   layout height like the Manager's, padding 20px 12px 14px with
+   margin-top:auto on the social footer, so the divider/icons sit
+   14px above the sidebar bottom and never move when a list loads,
+   on Standard, Library and Save Game alike. This supersedes the
+   shortened-sidebar height above, which left the social row
+   floating above the window bottom on the empty Standard screen;
+   the footer buttons live in the right panel, so a full-height
+   sidebar cannot overlap them or "Verificar CCs". */
+html[data-theme-choice] body.release-v1 :is(#packer-page, #library-page, #save-page) > .left-panel {
+  align-self: stretch;
+  height: 100% !important;
+  padding-bottom: 14px !important;
+}
+html[data-theme-choice] body.release-v1 .left-panel .winui-social-footer {
+  margin-top: auto !important;
+  flex: 0 0 auto;
+}

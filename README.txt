@@ -1,10 +1,10 @@
-Veiga's S3CC Packer V3.1.0
+Veiga's S3CC Packer V3.1.1
 
 Desktop tool for identifying, verifying, extracting and exporting The Sims 3 custom content.
 
 Detailed change history, known issues and contributor credits: see CHANGELOG.md in this branch.
 
-What's included in V3.1.0
+What's included in V3.1.1
 
 - Standard, Library, Save Game and CC Links modes are available in the same application.
 - Results can be filtered and searched by file name, Instance ID or TGI, with multiple selection, Shift + click, and Select All / Select None limited to the visible result set.
@@ -15,7 +15,7 @@ What's included in V3.1.0
 - Library exports can include the selected source .sim or Library .package together with the detected Packages tree.
 - The portable build workflow covers Windows x64, Windows x86, Windows ARM64, Linux x64, Linux x86, Linux ARM64, macOS Intel, and macOS Apple Silicon.
 
-Additional capabilities included in V3.1.0
+Additional capabilities included in V3.1.1
 
 Skin detection
 

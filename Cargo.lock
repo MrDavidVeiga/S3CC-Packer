@@ -5594,7 +5594,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "sims3-cli"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "eframe",
  "egui",
@@ -5611,7 +5611,7 @@ dependencies = [
 
 [[package]]
 name = "sims3-core"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -5631,7 +5631,7 @@ dependencies = [
 
 [[package]]
 name = "sims3-pack"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -6983,7 +6983,7 @@ checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 
 [[package]]
 name = "veiga-s3cc-packer"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "base64 0.22.1",
  "calamine",
