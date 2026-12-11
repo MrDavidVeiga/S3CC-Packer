@@ -1213,3 +1213,18 @@ html[data-theme-choice] body.release-v1 .left-panel .winui-social-footer {
   margin-top: auto !important;
   flex: 0 0 auto;
 }
+
+/* Version below the social icons, Manager pattern (David,
+   2026-12-11): small build marker on its own line under the social
+   row, centered, tertiary text, 11px/14px. */
+html[data-theme-choice] body.release-v1 .winui-social-footer { flex-wrap: wrap; }
+html[data-theme-choice] body.release-v1 .build-id {
+  flex: 0 0 100%;
+  width: 100%;
+  margin-top: 6px;
+  text-align: center;
+  color: var(--winui-text-tertiary);
+  font: 400 11px/14px "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  letter-spacing: .01em;
+  user-select: text;
+}

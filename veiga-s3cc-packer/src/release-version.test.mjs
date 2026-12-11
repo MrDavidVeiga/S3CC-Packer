@@ -34,6 +34,7 @@ test("window title, HTML title and caption show V3.1.1 without a Beta label", ()
   assert.equal(tauri.app.windows[0].title, TITLE);
   assert.ok(html.includes("<title>" + TITLE + "</title>"));
   assert.ok(html.includes("data-tauri-drag-region>" + TITLE + "</span>"));
+  assert.equal((html.match(/<span class="build-id"[^>]*>V3\.1\.1<\/span>/g) || []).length, 3);
   assert.doesNotMatch(html, /\bBeta\b/i);
   assert.doesNotMatch(tauri.app.windows[0].title, /\bBeta\b/i);
 });
