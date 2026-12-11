@@ -64,8 +64,10 @@ test("sidebar bottom aligns with list box, footer never under sidebar", () => {
   // David 2026-12-11: base layout is build #52; only the sidebar height
   // changes, ending at the list box bottom. No footer extension under
   // the sidebar (the build #53 span was reverted).
-  assert.match(css, /#packer-page:has\(#results-state:not\(\.hidden\)\) > \.left-panel \{\s*align-self: start;\s*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 42px\);/);
-  assert.match(css, /@media \(max-width: 860px\) \{[\s\S]*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 82px\);/);
+  // Always reserved (not only with results) so the social row never moves.
+  assert.match(css, /#packer-page > \.left-panel,\s*html\[data-theme-choice\] body\.release-v1 #packer-page:has\(#results-state:not\(\.hidden\)\) > \.left-panel \{\s*align-self: start;\s*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 43px\);/);
+  assert.match(css, /:is\(#library-page, #save-page\) > \.left-panel \{\s*align-self: start;\s*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\)\);/);
+  assert.match(css, /@media \(max-width: 860px\) \{[\s\S]*#packer-page:has\(#results-state:not\(\.hidden\)\) > \.left-panel \{\s*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 83px\);/);
   assert.doesNotMatch(css, /#results-state > \.footer-actions \{[^}]*margin-left: calc\(-1/);
 });
 
@@ -73,4 +75,18 @@ test("results modal fills its area with footer seated at modal bottom", () => {
   assert.match(css, /\.analysis-results-overlay \{\s*\/\*[\s\S]*?\*\/\s*top: 80px;\s*padding: 16px;\s*background: rgba\(0, 0, 0, \.72\);/);
   assert.match(css, /\.analysis-results-modal \{\s*width: 100%;\s*height: 100%;\s*max-width: none;\s*max-height: none;/);
   assert.match(css, /\.analysis-results-body > #results-state > \.footer-actions \{\s*width: calc\(100% - clamp\(185px, 24vw, 360px\) - clamp\(8px, 1\.1vw, 16px\)\);/);
+});
+
+test("audit divergences match Manager computed values", () => {
+  assert.match(css, /:is\(\.preview-card, \.library-preview, \.aux-preview-card\) \{\s*border-color: rgba\(128,128,128,\.25\) !important;/);
+  assert.match(css, /input\.text-input[^}]*height: 32px !important/);
+  assert.match(css, /\*::-webkit-scrollbar-thumb \{\s*border-radius: 999px !important/);
+  assert.match(css, /:is\(\.left-panel, \.sidebar\) \{\s*font-size: 12\.8px; line-height: 20px;/);
+  assert.match(css, /\.winui-caption-buttons button \{\s*font-size: 14px !important; line-height: 20px !important;/);
+  assert.match(css, /\.primary-btn \{\s*border-color: var\(--accent-dark-1\) !important;/);
+  assert.match(css, /\.operation-dialog \{\s*min-height: 250px; justify-content: center; border-radius: 8px !important;/);
+  assert.match(css, /#app-modal \{\s*background: var\(--winui-popup\) !important;/);
+  assert.match(css, /\.list-card > \.list-header \{\s*grid-template-columns: 28px minmax\(0, 1fr\) auto;/);
+  assert.ok(html.includes('id="package-list-header-package"'));
+  assert.ok(html.includes('id="package-list-header-category"'));
 });

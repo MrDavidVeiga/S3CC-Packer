@@ -113,6 +113,7 @@ const I18N = {
     filterAll: "All",
     searchPlaceholder: "Search by file name, Instance ID or TGI",
     categoryLabel: "Category",
+    packageHeader: "Package",
     sourceLabel: "Source",
     instanceLabel: "Instance",
     tgiLabel: "TGI",
@@ -266,6 +267,7 @@ const I18N = {
     filterAll: "Todos",
     searchPlaceholder: "Buscar por nombre de archivo, Instance ID o TGI",
     categoryLabel: "Categoría",
+    packageHeader: "Paquete",
     sourceLabel: "Fuente",
     instanceLabel: "Instance",
     tgiLabel: "TGI",
@@ -419,6 +421,7 @@ const I18N = {
     filterAll: "Todos",
     searchPlaceholder: "Buscar por nome do arquivo, Instance ID ou TGI",
     categoryLabel: "Categoria",
+    packageHeader: "Package",
     sourceLabel: "Fonte",
     instanceLabel: "Instance",
     tgiLabel: "TGI",
@@ -701,6 +704,8 @@ const el = {
   missingKeysSummary: document.querySelector("#missing-keys-summary"),
   missingKeysList: document.querySelector("#missing-keys-list"),
   packageList: document.querySelector("#package-list"),
+  packageListHeaderPackage: document.querySelector("#package-list-header-package"),
+  packageListHeaderCategory: document.querySelector("#package-list-header-category"),
   previewTitle: document.querySelector("#preview-title"),
   previewThumb: document.querySelector("#preview-thumb"),
   previewEmpty: document.querySelector("#preview-empty"),
@@ -1011,6 +1016,8 @@ function render() {
     ? (state.zipMessage || t("zipPreparing"))
     : (state.verifyMessage || t("scanning"));
   el.resultsTitle.textContent = t("verified");
+  if (el.packageListHeaderPackage) el.packageListHeaderPackage.textContent = t("packageHeader");
+  if (el.packageListHeaderCategory) el.packageListHeaderCategory.textContent = t("categoryLabel");
   el.previewTitle.textContent = t("preview");
   el.previewEmpty.textContent = t("previewEmpty");
 

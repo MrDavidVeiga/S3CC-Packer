@@ -4907,14 +4907,18 @@ fn uncovered_objn_catalog_keys(
         .collect()
 }
 
-/// CAS keys from OBJS (serialized script state) and INV (inventory) are
-/// evidence of actual use: they are the parts the Sims in the save are
-/// wearing/carrying. CAS keys from the world REFS reference store are a
-/// cache of everything ever loaded (in a normal save it lists thousands
-/// of CASP/FACE keys against a few hundred in the real outfits), so they
-/// only seed a save when no outfit/script-state CAS key exists at all.
+/// CAS keys from the world REFS reference store and INV (inventory) are
+/// evidence of actual use. Verified against a real CAS save and the same
+/// Sims exported to the Library: the world REFS CAS set matched the
+/// Library outfits' CASP/FACE/SKINTONE keys 106/107, while the OBJS
+/// script-state table named CAS parts none of the Sims wear (its table
+/// lists resources script objects reference, e.g. mod parts; in a normal
+/// save only 11 of its 80 CAS keys were in the real outfits). So OBJS CAS
+/// keys only seed a save when REFS/INV named no CAS part at all. In a
+/// played town the world REFS also accumulates dead CAS keys, which is
+/// why container CAS keys are only used when no outfit could be read.
 fn container_cas_is_evidence_of_use(entry_type: u32) -> bool {
-    matches!(entry_type, TYPE_OBJS | TYPE_INV)
+    matches!(entry_type, TYPE_REFS | TYPE_INV)
 }
 
 fn is_cas_seed_key(key: &str) -> bool {
@@ -5263,7 +5267,7 @@ fn collect_save_rescue_keys(
 ) -> HashSet<String> {
     let mut keys = HashSet::new();
     let mut evidence_cas_keys = HashSet::new();
-    let mut refs_cas_keys = HashSet::new();
+    let mut script_cas_keys = HashSet::new();
     for file in files {
         if !matches!(
             path_extension_lower(file).as_deref(),
@@ -5299,7 +5303,7 @@ fn collect_save_rescue_keys(
                                 if container_cas_is_evidence_of_use(entry.resource_type) {
                                     evidence_cas_keys.insert(key);
                                 } else {
-                                    refs_cas_keys.insert(key);
+                                    script_cas_keys.insert(key);
                                 }
                             } else {
                                 keys.insert(key);
@@ -5313,14 +5317,15 @@ fn collect_save_rescue_keys(
         covered.extend(objd_instances_in_keys(&keys));
         keys.extend(uncovered_objn_catalog_keys(&objn_instances, &covered));
     }
-    // World REFS CAS keys are a load cache, not usage: only fall back to
-    // them when neither outfits nor script state named any CAS part.
-    let has_evidence_cas = !evidence_cas_keys.is_empty()
-        || keys.iter().any(|key| is_cas_seed_key(key));
-    if has_evidence_cas {
-        keys.extend(evidence_cas_keys);
-    } else {
-        keys.extend(refs_cas_keys);
+    // Outfits are the truth when readable; otherwise world REFS/INV CAS
+    // keys are the worn parts and OBJS script-state CAS keys are only a
+    // last resort (see container_cas_is_evidence_of_use).
+    if !keys.iter().any(|key| is_cas_seed_key(key)) {
+        if evidence_cas_keys.is_empty() {
+            keys.extend(script_cas_keys);
+        } else {
+            keys.extend(evidence_cas_keys);
+        }
     }
     keys
 }
@@ -5415,7 +5420,7 @@ impl SaveGameReader {
 
         let mut world_container_keys = HashSet::new();
         let mut evidence_cas_container_keys = HashSet::new();
-        let mut refs_cas_container_keys = HashSet::new();
+        let mut script_cas_container_keys = HashSet::new();
         let mut objn_instances = Vec::new();
         for nhd in files
             .iter()
@@ -5428,19 +5433,19 @@ impl SaveGameReader {
                 if let Some(container_keys) = save_container_entry_keys(entry) {
                     // A normal save's reference stores list the CAS keys of
                     // every Sim in town; those are already collected via
-                    // the referenced outfits, so container CAS keys are
-                    // only used when no referenced outfit could be read
-                    // (e.g. a CAS save with no ExportDB/Sim records). Even
-                    // then, script-state (OBJS) CAS keys are the parts the
-                    // Sims actually wear, while the world REFS store is a
-                    // cache of everything ever loaded: REFS CAS keys only
-                    // seed the save when OBJS named no CAS part at all.
+                    // the outfits, so container CAS keys are only used
+                    // when no outfit could be read at all (e.g. a CAS save
+                    // with no ExportDB/Sim records). Then the world REFS
+                    // store names the worn parts (verified against the
+                    // same Sims in the Library); OBJS script-state CAS
+                    // keys are resources script objects reference, not
+                    // worn parts, and only seed as a last resort.
                     for key in container_keys {
                         if is_cas_seed_key(&key) {
                             if container_cas_is_evidence_of_use(entry.resource_type) {
                                 evidence_cas_container_keys.insert(key);
                             } else {
-                                refs_cas_container_keys.insert(key);
+                                script_cas_container_keys.insert(key);
                             }
                         } else {
                             world_container_keys.insert(key.clone());
@@ -5457,9 +5462,9 @@ impl SaveGameReader {
                 }
             }
         }
-        if referenced_simo_count == 0 {
+        if referenced_simo_count == 0 && !keys.iter().any(|key| is_cas_seed_key(key)) {
             let cas_container_keys = if evidence_cas_container_keys.is_empty() {
-                refs_cas_container_keys
+                script_cas_container_keys
             } else {
                 evidence_cas_container_keys
             };
@@ -5616,7 +5621,7 @@ impl SaveGameReader {
         let pre_world_keys = all_keys.clone();
         let mut world_container_keys = HashSet::new();
         let mut evidence_cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
-        let mut refs_cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
+        let mut script_cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
         let mut attributed_container_keys = HashSet::new();
         let mut objn_catalog: Vec<(u64, UsageContext)> = Vec::new();
         for nhd in files
@@ -5645,7 +5650,7 @@ impl SaveGameReader {
                                         evidence_cas_container_keys
                                             .push((key.clone(), context.clone()));
                                     } else {
-                                        refs_cas_container_keys
+                                        script_cas_container_keys
                                             .push((key.clone(), context.clone()));
                                     }
                                     false
@@ -5709,11 +5714,12 @@ impl SaveGameReader {
                 }
             }
         }
-        if referenced_simo_count == 0 {
-            // Same rule as resource_keys: script-state CAS keys are usage,
-            // world REFS CAS keys are a load cache used only as fallback.
+        if referenced_simo_count == 0 && !all_keys.iter().any(|key| is_cas_seed_key(key)) {
+            // Same rule as resource_keys: world REFS/INV CAS keys are the
+            // worn parts when no outfit could be read; OBJS script-state
+            // CAS keys only seed as a last resort.
             let cas_container_keys = if evidence_cas_container_keys.is_empty() {
-                refs_cas_container_keys
+                script_cas_container_keys
             } else {
                 evidence_cas_container_keys
             };
@@ -9276,12 +9282,11 @@ mod tests {
     fn save_without_sims_collects_lot_object_and_script_references() {
         // Regression profile from a real CAS save: TravelDB present but
         // empty, no ExportDB, no Sim records and no outfits at all, yet
-        // the world database references CC. The Sims live in the OBJS
-        // script state, whose CASP keys are the parts they wear; the
-        // world REFS reference store is a load cache (in the real CAS
-        // save its CASP/FACE set was disjoint from the OBJS set, and in
-        // a normal save it lists thousands of dead CAS keys), so REFS
-        // CAS keys must not seed the save while OBJS names CAS parts.
+        // the world database references CC. Verified against the same
+        // Sims exported to the Library: the world REFS CASP/FACE/SKINTONE
+        // set matched the Library outfits 106/107, while the OBJS
+        // script-state table named CAS parts none of the Sims wear, so
+        // REFS CAS keys seed the save and OBJS CAS keys must not.
         // Lot objects are OBJD keys in REFS (catalog IDs in OBJN).
         let temp = temporary_test_dir("save_no_sims_lot_objects");
         let save = temp.join("Sunset Valley.sims3");
@@ -9345,9 +9350,9 @@ mod tests {
         let keys = SaveGameReader::resource_keys(&save).unwrap();
         assert!(keys.contains(&objd_of(refs_object)), "{keys:?}");
         assert!(keys.contains(&key_string_from_parts(wall)), "{keys:?}");
-        assert!(!keys.contains(&key_string_from_parts(refs_casp)), "{keys:?}");
-        assert!(!keys.contains(&key_string_from_parts(refs_face)), "{keys:?}");
-        assert!(!keys.contains(&key_string_from_parts(refs_skin)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_casp)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_face)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_skin)), "{keys:?}");
         assert!(
             keys.contains(&objd_of(ResourceKeyParts {
                 resource_type: TYPE_OBJK,
@@ -9356,7 +9361,7 @@ mod tests {
             })),
             "{keys:?}"
         );
-        assert!(keys.contains(&key_string_from_parts(script_casp)), "{keys:?}");
+        assert!(!keys.contains(&key_string_from_parts(script_casp)), "{keys:?}");
         assert!(keys.contains(&objd_of(script_object)), "{keys:?}");
         assert!(
             !keys.iter().any(|key| key.starts_with("0x02DC343F")),
@@ -9373,11 +9378,11 @@ mod tests {
     }
 
     #[test]
-    fn save_without_script_cas_falls_back_to_refs_cas_keys() {
-        // No outfits and no script-state CAS parts: the world REFS
-        // reference store is the only place CAS references can live, so
-        // its CAS keys seed the save instead of reporting no CC.
-        let temp = temporary_test_dir("save_refs_cas_fallback");
+    fn save_without_refs_cas_falls_back_to_script_cas_keys() {
+        // No outfits and no REFS/INV CAS parts: OBJS script-state CAS
+        // keys are the last resort so the save is not reported as
+        // having no CC at all.
+        let temp = temporary_test_dir("save_script_cas_fallback");
         let save = temp.join("CAS.sims3");
         create_dir_all(&save).unwrap();
         let refs_casp = ResourceKeyParts {
@@ -9399,8 +9404,8 @@ mod tests {
         write_test_package(
             &save.join("CAS.nhd"),
             &[
-                (TYPE_REFS, 1, &refs_fixture(&[refs_casp, refs_face], true)),
-                (TYPE_OBJS, 3, &objs_fixture(&[script_object])),
+                (TYPE_REFS, 1, &refs_fixture(&[script_object], true)),
+                (TYPE_OBJS, 3, &objs_fixture(&[refs_casp, refs_face])),
             ],
         );
 

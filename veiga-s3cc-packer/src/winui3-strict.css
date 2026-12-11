@@ -1104,3 +1104,92 @@ html[data-theme-choice] body.release-v1 .analysis-results-modal {
 html[data-theme-choice] body.release-v1 .analysis-results-body > #results-state > .footer-actions {
   width: calc(100% - clamp(185px, 24vw, 360px) - clamp(8px, 1.1vw, 16px));
 }
+
+/* Audit divergences vs Manager single-analysis (David, 2026-12-11).
+   Values below are the Manager's computed values, not approximations:
+   preview border rgba(128,128,128,.25), fields 32px, scrollbar thumb
+   radius 999px, sidebar font 12.8px/20px, caption 14px/20px, primary
+   border = accent-dark-1 (rgb(111,152,39) in the default theme). */
+html[data-theme-choice] body.release-v1 :is(.preview-card, .library-preview, .aux-preview-card) {
+  border-color: rgba(128,128,128,.25) !important;
+}
+html[data-theme-choice] body.release-v1 :is(input.text-input, textarea.text-input, select.text-input, .results-search-input) {
+  height: 32px !important; min-height: 32px !important;
+  padding-top: 5px !important; padding-bottom: 5px !important;
+}
+html[data-theme-choice] body.release-v1::-webkit-scrollbar,
+html[data-theme-choice] body.release-v1 *::-webkit-scrollbar { width: 10px; height: 10px; }
+html[data-theme-choice] body.release-v1::-webkit-scrollbar-thumb,
+html[data-theme-choice] body.release-v1 *::-webkit-scrollbar-thumb {
+  border-radius: 999px !important; border: 2px solid transparent;
+  background: rgba(128,128,128,.45); background-clip: padding-box;
+}
+html[data-theme-choice] body.release-v1 :is(.left-panel, .sidebar) {
+  font-size: 12.8px; line-height: 20px;
+}
+html[data-theme-choice] body.release-v1 .winui-caption-buttons button {
+  font-size: 14px !important; line-height: 20px !important; font-weight: 400;
+}
+html[data-theme-choice] body.release-v1 .primary-btn {
+  border-color: var(--accent-dark-1) !important;
+  border-bottom-color: var(--accent-dark-1) !important;
+}
+/* Footer primaries are standard buttons (Manager weight 400); only the
+   sidebar CTAs keep 600, exactly like the Manager sidebar primary. */
+html[data-theme-choice] body.release-v1 :is(.footer-actions, .results-footer-actions,
+  .aux-footer-actions) > .primary-btn { font-weight: 400 !important; }
+html[data-theme-choice] body.release-v1 .left-panel :is(#pick-file-btn, #pick-mods-btn,
+  #pick-sims3pack-btn, #verify-btn) { font-weight: 600 !important; }
+
+/* List header columns (Manager Organize: checkbox, Package, right label).
+   The single empty span truncated the header to one column. */
+html[data-theme-choice] body.release-v1 .list-card > .list-header {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+}
+html[data-theme-choice] body.release-v1 .list-header-category { text-align: right; }
+
+/* Small operation popup at the Manager size: 520x250, radius 8.
+   The Packer backend emits only percent + message (ProgressPayload has
+   no current/total and there is no cancel command), so the counter and
+   Cancel rows of the Manager cannot be reproduced without inventing
+   data; the dialog keeps the Manager box and centers its content. */
+html[data-theme-choice] body.release-v1 .operation-dialog {
+  min-height: 250px; justify-content: center; border-radius: 8px !important;
+}
+
+/* Dialog panel solid again (baseline rgb(43,43,43) = --winui-popup).
+   The overlay dim belongs to .modal-overlay only; .app-modal is the
+   panel itself and must not inherit the translucent backdrop color.
+   Okay/Close-only dialogs still show no X (modal.js). */
+html[data-theme-choice] body.release-v1 :is(.modal-overlay, .modal-backdrop) {
+  background: rgba(0,0,0,.48);
+}
+html[data-theme-choice] body.release-v1 #app-modal {
+  background: var(--winui-popup) !important;
+  border: 1px solid var(--winui-control-stroke) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 22px 56px var(--winui-shadow);
+}
+
+/* Sidebar bottom = list box bottom on every screen, before AND after
+   loading, so the social divider never moves. Standard reserves the
+   right-panel bottom padding + footer margin (10px) + footer height
+   (33px; two rows 73px at <=860px) at all times, not only when results
+   are visible (that made the social row jump up on load). Library/Save
+   reserve only the right-panel bottom padding, matching the grid box
+   bottom (was 19-26px below it). */
+html[data-theme-choice] body.release-v1 #packer-page > .left-panel,
+html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
+  align-self: start;
+  height: calc(100% - clamp(18px, 1.5vw, 26px) - 43px);
+}
+html[data-theme-choice] body.release-v1 :is(#library-page, #save-page) > .left-panel {
+  align-self: start;
+  height: calc(100% - clamp(18px, 1.5vw, 26px));
+}
+@media (max-width: 860px) {
+  html[data-theme-choice] body.release-v1 #packer-page > .left-panel,
+  html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
+    height: calc(100% - clamp(18px, 1.5vw, 26px) - 83px);
+  }
+}
