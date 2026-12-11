@@ -4907,6 +4907,16 @@ fn uncovered_objn_catalog_keys(
         .collect()
 }
 
+/// CAS keys from OBJS (serialized script state) and INV (inventory) are
+/// evidence of actual use: they are the parts the Sims in the save are
+/// wearing/carrying. CAS keys from the world REFS reference store are a
+/// cache of everything ever loaded (in a normal save it lists thousands
+/// of CASP/FACE keys against a few hundred in the real outfits), so they
+/// only seed a save when no outfit/script-state CAS key exists at all.
+fn container_cas_is_evidence_of_use(entry_type: u32) -> bool {
+    matches!(entry_type, TYPE_OBJS | TYPE_INV)
+}
+
 fn is_cas_seed_key(key: &str) -> bool {
     parse_key(key)
         .map(|parts| {
@@ -5252,6 +5262,8 @@ fn collect_save_rescue_keys(
     covered_objd_instances: &HashSet<u64>,
 ) -> HashSet<String> {
     let mut keys = HashSet::new();
+    let mut evidence_cas_keys = HashSet::new();
+    let mut refs_cas_keys = HashSet::new();
     for file in files {
         if !matches!(
             path_extension_lower(file).as_deref(),
@@ -5282,7 +5294,17 @@ fn collect_save_rescue_keys(
                 }
                 _ => {
                     if let Some(container_keys) = save_container_entry_keys(entry) {
-                        keys.extend(container_keys);
+                        for key in container_keys {
+                            if is_cas_seed_key(&key) {
+                                if container_cas_is_evidence_of_use(entry.resource_type) {
+                                    evidence_cas_keys.insert(key);
+                                } else {
+                                    refs_cas_keys.insert(key);
+                                }
+                            } else {
+                                keys.insert(key);
+                            }
+                        }
                     }
                 }
             }
@@ -5290,6 +5312,15 @@ fn collect_save_rescue_keys(
         let mut covered = covered_objd_instances.clone();
         covered.extend(objd_instances_in_keys(&keys));
         keys.extend(uncovered_objn_catalog_keys(&objn_instances, &covered));
+    }
+    // World REFS CAS keys are a load cache, not usage: only fall back to
+    // them when neither outfits nor script state named any CAS part.
+    let has_evidence_cas = !evidence_cas_keys.is_empty()
+        || keys.iter().any(|key| is_cas_seed_key(key));
+    if has_evidence_cas {
+        keys.extend(evidence_cas_keys);
+    } else {
+        keys.extend(refs_cas_keys);
     }
     keys
 }
@@ -5383,7 +5414,8 @@ impl SaveGameReader {
         }
 
         let mut world_container_keys = HashSet::new();
-        let mut cas_container_keys = HashSet::new();
+        let mut evidence_cas_container_keys = HashSet::new();
+        let mut refs_cas_container_keys = HashSet::new();
         let mut objn_instances = Vec::new();
         for nhd in files
             .iter()
@@ -5398,10 +5430,18 @@ impl SaveGameReader {
                     // every Sim in town; those are already collected via
                     // the referenced outfits, so container CAS keys are
                     // only used when no referenced outfit could be read
-                    // (e.g. a CAS save with no ExportDB/Sim records).
+                    // (e.g. a CAS save with no ExportDB/Sim records). Even
+                    // then, script-state (OBJS) CAS keys are the parts the
+                    // Sims actually wear, while the world REFS store is a
+                    // cache of everything ever loaded: REFS CAS keys only
+                    // seed the save when OBJS named no CAS part at all.
                     for key in container_keys {
                         if is_cas_seed_key(&key) {
-                            cas_container_keys.insert(key);
+                            if container_cas_is_evidence_of_use(entry.resource_type) {
+                                evidence_cas_container_keys.insert(key);
+                            } else {
+                                refs_cas_container_keys.insert(key);
+                            }
                         } else {
                             world_container_keys.insert(key.clone());
                             keys.insert(key);
@@ -5418,6 +5458,11 @@ impl SaveGameReader {
             }
         }
         if referenced_simo_count == 0 {
+            let cas_container_keys = if evidence_cas_container_keys.is_empty() {
+                refs_cas_container_keys
+            } else {
+                evidence_cas_container_keys
+            };
             world_container_keys.extend(cas_container_keys.iter().cloned());
             keys.extend(cas_container_keys);
         }
@@ -5570,7 +5615,8 @@ impl SaveGameReader {
         // usage on top would regroup a Sim's CC as shared/world CC.
         let pre_world_keys = all_keys.clone();
         let mut world_container_keys = HashSet::new();
-        let mut cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
+        let mut evidence_cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
+        let mut refs_cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
         let mut attributed_container_keys = HashSet::new();
         let mut objn_catalog: Vec<(u64, UsageContext)> = Vec::new();
         for nhd in files
@@ -5590,11 +5636,18 @@ impl SaveGameReader {
                     if let Some(container_keys) = save_container_entry_keys(entry) {
                         // See resource_keys: container CAS keys are only
                         // used when no referenced outfit could be read.
+                        let entry_type = entry.resource_type;
                         let container_keys = container_keys
                             .into_iter()
                             .filter(|key| {
                                 if is_cas_seed_key(key) {
-                                    cas_container_keys.push((key.clone(), context.clone()));
+                                    if container_cas_is_evidence_of_use(entry_type) {
+                                        evidence_cas_container_keys
+                                            .push((key.clone(), context.clone()));
+                                    } else {
+                                        refs_cas_container_keys
+                                            .push((key.clone(), context.clone()));
+                                    }
                                     false
                                 } else {
                                     true
@@ -5657,6 +5710,13 @@ impl SaveGameReader {
             }
         }
         if referenced_simo_count == 0 {
+            // Same rule as resource_keys: script-state CAS keys are usage,
+            // world REFS CAS keys are a load cache used only as fallback.
+            let cas_container_keys = if evidence_cas_container_keys.is_empty() {
+                refs_cas_container_keys
+            } else {
+                evidence_cas_container_keys
+            };
             for (key, object_context) in cas_container_keys {
                 world_container_keys.insert(key.clone());
                 all_keys.insert(key.clone());
@@ -6808,15 +6868,48 @@ fn deduplicate_detected_candidates(candidates: Vec<DetectedCandidate>) -> Vec<Fo
     );
 
     let mut seen_ids = HashSet::new();
-    let mut items = candidates
+    let items = candidates
         .into_iter()
         .enumerate()
         .filter(|(idx, _)| selected_indices.contains(idx))
         .map(|(_, candidate)| candidate.found)
         .filter(|found| seen_ids.insert(found.id.clone()))
         .collect::<Vec<_>>();
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    items
+
+    // One package can match through several CASP variants (age/gender)
+    // that share the same display name and category, which listed the
+    // same CC repeatedly (e.g. "UnderwearAccessories" three times from
+    // one package). Merge those rows into one item carrying every
+    // matched key, so the package is listed and copied once.
+    let mut merged: Vec<FoundPackage> = Vec::new();
+    let mut merged_index: HashMap<String, usize> = HashMap::new();
+    for item in items {
+        let group_key = format!(
+            "{}|{}|{}|{}|{}|{}",
+            item.source_type,
+            normalized_path_key(Path::new(&item.path)),
+            item.name.to_lowercase(),
+            item.output_mode,
+            item.output_rel_dir,
+            item.content_categories.join(",")
+        );
+        match merged_index.get(&group_key).copied() {
+            Some(index) => {
+                let existing = &mut merged[index];
+                for key in item.selected_keys {
+                    if !existing.selected_keys.contains(&key) {
+                        existing.selected_keys.push(key);
+                    }
+                }
+            }
+            None => {
+                merged_index.insert(group_key, merged.len());
+                merged.push(item);
+            }
+        }
+    }
+    merged.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    merged
 }
 
 fn scan_package_container(
@@ -9184,9 +9277,12 @@ mod tests {
         // Regression profile from a real CAS save: TravelDB present but
         // empty, no ExportDB, no Sim records and no outfits at all, yet
         // the world database references CC. The Sims live in the OBJS
-        // script state and the world REFS reference store lists their
-        // CASP/FACE/SKINTONE keys directly; lot objects are OBJD keys in
-        // REFS (catalog IDs in OBJN).
+        // script state, whose CASP keys are the parts they wear; the
+        // world REFS reference store is a load cache (in the real CAS
+        // save its CASP/FACE set was disjoint from the OBJS set, and in
+        // a normal save it lists thousands of dead CAS keys), so REFS
+        // CAS keys must not seed the save while OBJS names CAS parts.
+        // Lot objects are OBJD keys in REFS (catalog IDs in OBJN).
         let temp = temporary_test_dir("save_no_sims_lot_objects");
         let save = temp.join("Sunset Valley.sims3");
         create_dir_all(&save).unwrap();
@@ -9249,9 +9345,9 @@ mod tests {
         let keys = SaveGameReader::resource_keys(&save).unwrap();
         assert!(keys.contains(&objd_of(refs_object)), "{keys:?}");
         assert!(keys.contains(&key_string_from_parts(wall)), "{keys:?}");
-        assert!(keys.contains(&key_string_from_parts(refs_casp)), "{keys:?}");
-        assert!(keys.contains(&key_string_from_parts(refs_face)), "{keys:?}");
-        assert!(keys.contains(&key_string_from_parts(refs_skin)), "{keys:?}");
+        assert!(!keys.contains(&key_string_from_parts(refs_casp)), "{keys:?}");
+        assert!(!keys.contains(&key_string_from_parts(refs_face)), "{keys:?}");
+        assert!(!keys.contains(&key_string_from_parts(refs_skin)), "{keys:?}");
         assert!(
             keys.contains(&objd_of(ResourceKeyParts {
                 resource_type: TYPE_OBJK,
@@ -9274,6 +9370,73 @@ mod tests {
                 && matches!(reference.context, UsageContext::World { .. })
         }));
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_without_script_cas_falls_back_to_refs_cas_keys() {
+        // No outfits and no script-state CAS parts: the world REFS
+        // reference store is the only place CAS references can live, so
+        // its CAS keys seed the save instead of reporting no CC.
+        let temp = temporary_test_dir("save_refs_cas_fallback");
+        let save = temp.join("CAS.sims3");
+        create_dir_all(&save).unwrap();
+        let refs_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xD001,
+        };
+        let refs_face = ResourceKeyParts {
+            resource_type: TYPE_FACE,
+            resource_group: 0,
+            instance: 0xD002,
+        };
+        let script_object = ResourceKeyParts {
+            resource_type: TYPE_OBJK,
+            resource_group: 0,
+            instance: 0xD003,
+        };
+        write_test_package(&save.join("TravelDB.package"), &[(TYPE_REFS, 1, b"")]);
+        write_test_package(
+            &save.join("CAS.nhd"),
+            &[
+                (TYPE_REFS, 1, &refs_fixture(&[refs_casp, refs_face], true)),
+                (TYPE_OBJS, 3, &objs_fixture(&[script_object])),
+            ],
+        );
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&key_string_from_parts(refs_casp)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_face)), "{keys:?}");
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        assert_eq!(usage.all_keys, keys);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn duplicate_package_rows_merge_into_one_item() {
+        // One package matching through several CASP variants with the
+        // same display name/category must list once, carrying all keys.
+        let make = |key: &str| {
+            let mut found = test_found(
+                "UnderwearAccessories",
+                "C:/Mods/UnderwearAccessories.package",
+                vec![key],
+            );
+            found.id = format!("mods|underwear|clone|{key}");
+            found.output_mode = "clone".to_string();
+            DetectedCandidate {
+                found,
+                logical_identities: logical_identities_for_key(key),
+                content_fingerprint: None,
+            }
+        };
+        let items = deduplicate_detected_candidates(vec![
+            make("0x034AEECB-0x00000000-0x000000000000E001"),
+            make("0x034AEECB-0x00000000-0x000000000000E002"),
+            make("0x034AEECB-0x00000000-0x000000000000E003"),
+        ]);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].selected_keys.len(), 3);
     }
 
     #[test]
@@ -11670,4 +11833,5 @@ mod tests {
         )));
         std::fs::remove_dir_all(temp).unwrap();
     }
+
 }

@@ -1083,6 +1083,11 @@ html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hid
    dialog fills the overlay padding box at every size and the backdrop
    is the original 72% dim. */
 html[data-theme-choice] body.release-v1 .analysis-results-overlay {
+  /* Contained below the titlebar (32px) + nav topbar (48px): filling
+     the whole window put the modal title under the mode tabs, its X
+     over the theme button and the selected pill over the topbar
+     (David, build #55 screenshot). */
+  top: 80px;
   padding: 16px;
   background: rgba(0, 0, 0, .72);
 }
