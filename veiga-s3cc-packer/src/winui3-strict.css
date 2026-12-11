@@ -516,7 +516,7 @@ html[data-theme-choice] body.release-v1 :is(.primary-btn, .secondary-btn, .dange
   opacity: .45; cursor: default; box-shadow: none;
 }
 /* Sidebar calls to action: Manager left-panel CTA geometry (52px). */
-html[data-theme-choice] body.release-v1 .left-panel :is(.primary-btn, .secondary-btn) {
+html[data-theme-choice] body.release-v1 .left-panel :is(#pick-file-btn, #pick-mods-btn, #pick-sims3pack-btn, #verify-btn) {
   width: 100%; min-width: 0; min-height: 52px; height: auto;
   padding: 12px 14px; margin: 0; box-shadow: none;
 }
@@ -664,14 +664,24 @@ html[data-theme-choice] body.release-v1 :is(.preview-thumb, .library-preview-thu
 
 /* Packer Library / Save Game thumbs: Manager card standard.
    Card = list-box surface (8px, control stroke, card-fill-alt);
-   thumb fills the card width square, 4px radius, contained. */
+   thumb fills the card width square, 4px radius, contained.
+   Layout restored from the original grid (577d4a7, first Library/Save
+   commit): same columns/gap, cards stretch to their row. Rows MUST be
+   max-content: with grid-auto-rows:auto + align-items:start +
+   min-height:0 + overflow:hidden on the cards, the automatic minimum
+   size collapses to 0 and the auto rows shrink to fit the definite
+   container height (height:100% from winui-layout-recovery.css),
+   stacking the cards on top of each other. Measured 2026-12-11:
+   rows 106px vs cards 193px, 34 overlapping pairs; max-content rows
+   measure row == card height, zero overlaps. */
 html[data-theme-choice] body.release-v1 .library-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 10px; align-content: start; align-items: start; grid-auto-rows: auto;
+  gap: 10px; align-content: start; align-items: stretch !important;
+  grid-auto-rows: max-content !important;
   overflow: auto; min-height: 0;
 }
 html[data-theme-choice] body.release-v1 .library-thumb-card {
-  min-width: 0; height: auto !important; min-height: 0 !important; max-height: none !important;
+  min-width: 0; height: auto !important; min-height: auto !important; max-height: none !important;
   padding: 8px; overflow: hidden; display: block; text-align: left;
   border: 1px solid var(--winui-control-stroke) !important;
   border-radius: 8px !important;
@@ -710,16 +720,31 @@ html[data-theme-choice] body.release-v1 :is(.library-kind-pill, .selected-pill, 
   border-radius: 999px !important; font-size: 12px; line-height: 16px; white-space: nowrap;
 }
 
-/* Library subtabs follow the Manager subtab/mode pattern. */
-html[data-theme-choice] body.release-v1 .library-tab {
-  min-height: 32px !important; padding: 5px 12px 6px !important; border-radius: 4px !important;
-  font-size: 14px; line-height: 20px; font-weight: 400; white-space: nowrap;
+/* Library subtabs are navigation, not sidebar CTAs: Manager Tools
+   subtab pattern (36px, left-aligned, borderless/transparent at rest,
+   400; active 600 + hover fill + 3px accent bar). They must not inherit
+   the 52px CTA geometry — that rule is scoped by ID above. */
+html[data-theme-choice] body.release-v1 .library-sidebar .library-subtabs .library-tab {
+  width: 100%; min-width: 0; height: 36px; min-height: 36px !important;
+  padding: 0 12px !important; border-radius: 4px !important;
+  border-color: transparent !important; background: transparent !important;
+  box-shadow: none;
+  display: inline-flex; align-items: center; justify-content: flex-start;
+  text-align: left; white-space: normal; overflow-wrap: anywhere;
+  font-size: 14px; line-height: 20px; font-weight: 400 !important;
   color: var(--winui-text-secondary);
 }
-html[data-theme-choice] body.release-v1 .library-tab:hover { background: var(--winui-control-fill); color: var(--winui-text-primary); }
-html[data-theme-choice] body.release-v1 .library-tab.active {
-  background: var(--winui-control-fill-hover); color: var(--winui-text-primary);
-  box-shadow: inset 3px 0 0 var(--accent); font-weight: 400;
+html[data-theme-choice] body.release-v1 .library-sidebar .library-subtabs .library-tab:hover {
+  background: var(--winui-control-fill) !important; color: var(--winui-text-primary);
+}
+html[data-theme-choice] body.release-v1 .library-sidebar .library-subtabs .library-tab.active {
+  background: var(--winui-control-fill-hover) !important; color: var(--winui-text-primary);
+  box-shadow: inset 3px 0 0 var(--accent); font-weight: 600 !important;
+}
+/* Refresh is a standard secondary button (Manager 32px), full width. */
+html[data-theme-choice] body.release-v1 :is(.library-sidebar, .save-sidebar) :is(#library-refresh-btn, #save-refresh-btn) {
+  width: 100%; height: auto !important; min-height: 32px !important; padding: 5px 12px 6px !important;
+  font-size: 14px; line-height: 20px; font-weight: 400 !important;
 }
 
 /* Menus / flyouts / dialogs: Manager overlay radius + popup surface. */
@@ -922,7 +947,7 @@ html[data-theme-choice="ea-app"] body.release-v1 :is(input.text-input, select.te
 }
 
 /* Cascade winners over ID/context rules in parity layers. */
-html[data-theme-choice] body.release-v1 .left-panel :is(.primary-btn, .secondary-btn) {
+html[data-theme-choice] body.release-v1 .left-panel :is(#pick-file-btn, #pick-mods-btn, #pick-sims3pack-btn, #verify-btn) {
   min-height: 52px !important; padding: 12px 14px !important; font-weight: 600 !important;
 }
 html[data-theme-choice] body.release-v1 :is(#search-input, .results-search-input) {
@@ -942,13 +967,31 @@ html[data-theme-choice] body.release-v1 :is(.footer-actions, .results-footer-act
   height: auto !important; font-size: 14px !important; font-weight: 400 !important;
 }
 
-/* Theme button is icon-only (palette), 32px titlebar standard. */
+/* Theme button: Manager palette icon (single-analysis ed6b9de).
+   Icon-only, 32px tall, width fits icon + 10px side padding (~38px).
+   The fill rules keep the palette outline hollow and its three dots
+   filled, immune to older fill:currentColor rules. */
 html[data-theme-choice] body.release-v1 .topbar #theme-button {
-  width: 32px;
+  width: max-content;
   min-width: 32px;
-  padding: 0;
-  gap: 0;
+  padding: 0 10px;
+  gap: 8px;
 }
 html[data-theme-choice] body.release-v1 .topbar #theme-button > svg {
-  fill: none;
+  fill: none !important;
+}
+html[data-theme-choice] body.release-v1 .topbar #theme-button > svg circle {
+  fill: currentColor !important;
+  stroke: none !important;
+}
+/* Flyouts opaque above content (Manager ed6b9de). */
+html[data-theme-choice] body.release-v1 .topbar {
+  position: relative;
+  z-index: 2500;
+}
+html[data-theme-choice] body.release-v1 :is(.theme-flyout, .lang-menu, .content-filter-menu) {
+  background: var(--winui-popup) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: 3000 !important;
 }

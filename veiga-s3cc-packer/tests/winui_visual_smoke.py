@@ -352,16 +352,24 @@ def run():
                     assert social and social["y"] >= sidebar["y"] and social["y"]+social["height"] <= sidebar["y"]+sidebar["height"]+2, (width,mode,social)
                     assert page.locator(f"#{mode}-page .library-toolbar").count() == 1
                 if mode=="standard":
+                    # Splitter presentation: open button unboxed on top,
+                    # dashed drop zone as its own box below it.
                     file_btn=rect(page,"#pick-file-btn")
                     mods_btn=rect(page,"#pick-mods-btn")
+                    hint=rect(page,"#file-drop-zone > .drop-hint")
                     sidebar=rect(page,"#packer-page .left-panel")
-                    assert file_btn and mods_btn and sidebar
+                    assert file_btn and mods_btn and hint and sidebar
                     assert abs(file_btn["width"]-mods_btn["width"])<1, (width,file_btn,mods_btn)
-                    assert 100 <= file_btn["width"] <= 180, (width,file_btn)
-                    assert file_btn["width"] < sidebar["width"]-30, (width,file_btn,sidebar)
+                    assert abs(file_btn["width"]-(sidebar["width"]-24))<2, (width,file_btn,sidebar)
                     for button in (file_btn,mods_btn):
-                        assert button["height"]>=34 and button["height"]<=60, (width,button)
+                        assert abs(button["height"]-52)<2, (width,button)
                         assert button["x"]>=sidebar["x"] and button["x"]+button["width"]<=sidebar["x"]+sidebar["width"]
+                    assert hint["y"]>=file_btn["y"]+file_btn["height"], (width,file_btn,hint)
+                    assert hint["height"]>=90, (width,hint)
+                    assert abs(hint["width"]-file_btn["width"])<1, (width,file_btn,hint)
+                    dashed=page.locator("#file-drop-zone > .drop-hint").first.evaluate(
+                        "el => getComputedStyle(el).borderTopStyle")
+                    assert dashed=="dashed", (width,dashed)
                 if mode=="results":
                     footer=rect(page,"#results-state > .footer-actions")
                     assert footer and footer["height"]>=32, (width,footer)

@@ -256,7 +256,17 @@ html[data-theme-choice] body.release-v1 .topbar #lang-toggle-icon {
   color:inherit;
 }
 
-/* 2) Drop hint under "Choose file or folder": same icon / title / format-line
+/* 2) Open button + drop hint, unboxed like the Splitter: the button sits
+ * on its own above, the dashed drop zone is its own box below — no
+ * decorative card coupling the two (mirror of S/src/winui-splitter.css
+ * container rule, which the parity copy had missed). The Mods/Sims3Pack
+ * blocks are unboxed too so all sidebar buttons share one width. */
+body.release-v1 #packer-page .left-panel .control-block {
+ display:flex;flex-direction:column;min-width:0;box-sizing:border-box;
+ border:0;border-radius:0;box-shadow:none;background:transparent;padding:0;margin:0;
+}
+body.release-v1 #file-drop-zone.drag-over { background:transparent;outline:0; }
+/* Drop hint under "Choose file or folder": same icon / title / format-line
  * layout as the Splitter's drop zone (src/winui-splitter.css). */
 body.release-v1 #file-drop-zone > .drop-hint {
  box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
