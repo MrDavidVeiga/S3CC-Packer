@@ -127,7 +127,7 @@ def run():
                 "winui-light":("light","#f3f3f3","#7FAD2D"),
                 "winui-dark":("dark","#202020","#7FAD2D"),
             }
-            assert page.locator("#theme-button-label").inner_text() in ("Theme","Tema")
+            assert page.locator("#theme-button").get_attribute("aria-label") in ("Theme","Tema")
             assert page.locator(".theme-option").count()==7
             for theme,expected in [
                 ("system","dark"),("veiga-light","light"),("veiga-dark","dark"),
@@ -187,7 +187,7 @@ def run():
                   }
                   const selectors=[
                     "#mode-standard-btn","#mode-library-btn","#mode-save-btn",
-                    "#lang-toggle-btn","#theme-button-label",
+                    "#lang-toggle-btn","#theme-button",
                     "#packer-page .winui-social-footer .social-icons-list a"
                   ];
                   return selectors.map(selector=>{
