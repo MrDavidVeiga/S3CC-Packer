@@ -1005,3 +1005,77 @@ html[data-theme-choice] body.release-v1 :is(.theme-flyout, .lang-menu, .content-
   -webkit-backdrop-filter: none !important;
   z-index: 3000 !important;
 }
+
+/* Small Manager operation popup (single-analysis ed6b9de): shown while
+   verifying/zipping; the larger results popup opens only after it closes. */
+html[data-theme-choice] body.release-v1 .operation-modal {
+  position: fixed; inset: 0; z-index: 2000;
+  display: grid; place-items: center; padding: 16px;
+  box-sizing: border-box;
+}
+html[data-theme-choice] body.release-v1 .operation-modal.hidden { display: none !important; }
+html[data-theme-choice] body.release-v1 .operation-dialog {
+  box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
+  width: min(92vw, 520px); max-width: 100%; max-height: 100%;
+  padding: 28px 28px 30px; margin: 0;
+  border: 1px solid var(--winui-control-stroke);
+  border-radius: var(--winui-overlay-radius, 8px);
+  background: var(--winui-popup); color: var(--winui-text-primary);
+  box-shadow: 0 22px 56px var(--winui-shadow); text-align: center;
+}
+html[data-theme-choice] body.release-v1 .operation-dialog .busy-title {
+  color: var(--winui-text-primary);
+  font: 600 20px/28px "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  overflow-wrap: anywhere;
+}
+html[data-theme-choice] body.release-v1 .operation-progress-card {
+  box-sizing: border-box; width: 100%; margin: 18px 0 0; padding: 12px 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  border: 1px solid var(--winui-control-stroke); border-radius: 8px;
+  background: var(--winui-card-fill, transparent); text-align: left;
+}
+html[data-theme-choice] body.release-v1 .operation-progress-topline {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+html[data-theme-choice] body.release-v1 .operation-progress-text {
+  min-width: 0; color: var(--winui-text-secondary);
+  font-size: 12px; font-weight: 600; line-height: 16px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+html[data-theme-choice] body.release-v1 .operation-progress-percent {
+  flex: 0 0 auto; color: var(--winui-text-primary); font-size: 13px; line-height: 16px;
+}
+html[data-theme-choice] body.release-v1 .operation-progress-track {
+  height: 8px; overflow: hidden; border-radius: 999px;
+  background: rgba(128,128,128,.22);
+}
+html[data-theme-choice] body.release-v1 .operation-progress-track > span {
+  display: block; height: 100%; width: 0; border-radius: inherit;
+  background: var(--accent); transition: width .16s linear;
+}
+
+/* Footer row rule (David): not maximized, the results footer sits below
+   BOTH the sidebar and the list box; maximized (>=1400px proxy, as before)
+   it sits only below the list, sidebar space left empty. The span is
+   achieved without invading the sidebar content: the sidebar reserves the
+   footer row height (social block stays above it, at the sidebar end)
+   and the right panel lets the row extend left over that reserved strip. */
+@media (max-width: 1399.98px) {
+  html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
+    padding-bottom: 58px;
+  }
+  html[data-theme-choice] body.release-v1 #packer-page > .right-panel {
+    overflow: visible;
+  }
+  html[data-theme-choice] body.release-v1 #packer-page #results-state > .footer-actions {
+    position: relative; z-index: 1;
+    margin-left: calc(-1 * (var(--sidebar-width) + clamp(18px, 1.5vw, 26px) - 12px));
+    width: calc(100% - clamp(185px, 24vw, 360px) - clamp(8px, 1.1vw, 16px)
+      + var(--sidebar-width) + clamp(18px, 1.5vw, 26px) - 12px);
+  }
+}
+@media (max-width: 860px) {
+  html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
+    padding-bottom: 98px;
+  }
+}

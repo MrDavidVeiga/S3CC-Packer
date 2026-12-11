@@ -689,6 +689,12 @@ const el = {
   progressMessage: document.querySelector("#progress-message"),
   progressBar: document.querySelector("#progress-bar"),
   progressValue: document.querySelector("#progress-value"),
+  operationProgress: document.querySelector("#operation-progress"),
+  operationProgressTitle: document.querySelector("#operation-progress-title"),
+  operationProgressText: document.querySelector("#operation-progress-text"),
+  operationProgressPercent: document.querySelector("#operation-progress-percent"),
+  operationProgressTrack: document.querySelector("#operation-progress-track"),
+  operationProgressBar: document.querySelector("#operation-progress-bar"),
   resultsTitle: document.querySelector("#results-title"),
   resultsSummary: document.querySelector("#results-summary"),
   missingKeysDetails: document.querySelector("#missing-keys-details"),
@@ -907,8 +913,10 @@ function syncAnalysisResultsModal() {
   const ownerIsOpen =
     (state.analysisOwner === "library" && state.libraryResultsModalOpen) ||
     (state.analysisOwner === "save" && state.saveResultsModalOpen);
+  const busy = state.isVerifying || state.isZipping;
   const shouldOpen =
     ownerIsOpen &&
+    !busy &&
     state.currentPage === "packer" &&
     state.mainTab === state.analysisOwner;
 
@@ -937,6 +945,20 @@ function closeAnalysisResultsModal() {
   if (state.analysisOwner === "save") state.saveResultsModalOpen = false;
   closeMenus();
   render();
+}
+
+function syncOperationProgress(busy = state.isVerifying || state.isZipping) {
+  if (!el.operationProgress) return;
+  const value = Math.max(0, Math.min(100, Number(state.isZipping ? state.zipProgress : state.verifyProgress) || 0));
+  el.operationProgressTitle.textContent = state.isZipping ? t("zip") : t("verify");
+  el.operationProgressText.textContent = state.isZipping
+    ? (state.zipMessage || t("zipPreparing"))
+    : (state.verifyMessage || t("scanning"));
+  el.operationProgressPercent.textContent = `${value}%`;
+  el.operationProgressBar.style.width = `${value}%`;
+  el.operationProgressTrack.setAttribute("aria-valuenow", String(value));
+  el.operationProgress.classList.toggle("hidden", !busy);
+  el.operationProgress.setAttribute("aria-hidden", String(!busy));
 }
 
 function render() {
@@ -1043,7 +1065,8 @@ function render() {
 
   const hasVerificationResult = state.foundItems.length > 0 || !!state.verifyStats;
   el.emptyState.classList.toggle("hidden", busy || hasVerificationResult);
-  el.progressState.classList.toggle("hidden", !busy);
+  el.progressState.classList.add("hidden");
+  syncOperationProgress(busy);
   el.resultsState.classList.toggle("hidden", busy || !hasVerificationResult);
 
   const currentProgress = state.isZipping ? state.zipProgress : state.verifyProgress;
@@ -1869,6 +1892,7 @@ function updateProgressUi(progress, message) {
   el.progressBar.style.width = `${value}%`;
   el.progressValue.textContent = `${value}%`;
   if (message) el.progressMessage.textContent = message;
+  syncOperationProgress();
 }
 
 async function revealLibrarySelection() {
@@ -2053,6 +2077,8 @@ async function verify(options = {}) {
     }
   } catch (error) {
     console.error(error);
+    state.isVerifying = false;
+    renderPreservingAnalysisScroll(owner);
     await showError(`${t("verify")}\n${String(error)}`);
     if (owner === "library") state.libraryResultsModalOpen = false;
     if (owner === "save") state.saveResultsModalOpen = false;
@@ -2208,6 +2234,8 @@ async function zipSelected() {
     rememberExportFolder(destinationFolder);
   } catch (error) {
     console.error(error);
+    state.isZipping = false;
+    renderPreservingAnalysisScroll(state.analysisOwner);
     await showError(`${t("zip")}\n${String(error)}`);
     return;
   } finally {

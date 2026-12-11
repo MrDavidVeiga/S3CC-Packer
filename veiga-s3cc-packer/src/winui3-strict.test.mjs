@@ -49,3 +49,18 @@ test("search box reserves room for magnifier and clear button", () => {
 test("social footer is pinned to the sidebar bottom", () => {
   assert.match(css, /\.winui-social-footer \{\s*(?:\/\*[\s\S]*?\*\/\s*)?width: 100%; margin-top: auto;/);
 });
+
+test("small Manager operation popup precedes the larger results popup", () => {
+  const app = read("./app.js");
+  assert.ok(html.includes('id="operation-progress"'));
+  assert.ok(html.includes('class="busy-dialog operation-dialog"'));
+  assert.match(css, /\.operation-dialog \{[^}]*width: min\(92vw, 520px\)/);
+  assert.match(app, /function syncOperationProgress/);
+  // Large Library/Save results modal stays closed while busy.
+  assert.match(app, /ownerIsOpen &&\s*!busy &&/);
+});
+
+test("footer spans sidebar and list only when not maximized", () => {
+  assert.match(css, /@media \(max-width: 1399\.98px\) \{[\s\S]*#packer-page #results-state > \.footer-actions \{[^}]*margin-left: calc\(-1 \* \(var\(--sidebar-width\)/);
+  assert.match(css, /#packer-page:has\(#results-state:not\(\.hidden\)\) > \.left-panel \{\s*padding-bottom: 58px;/);
+});

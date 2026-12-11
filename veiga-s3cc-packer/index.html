@@ -468,6 +468,21 @@
         </section>
       </div>
 
+      <!-- Small Manager-style operation popup: shown while verifying/zipping,
+           before the larger results popup (Library/Save) opens. -->
+      <div id="operation-progress" class="modal-overlay operation-modal hidden" aria-hidden="true">
+        <section class="busy-dialog operation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="operation-progress-title" aria-describedby="operation-progress-text">
+          <div id="operation-progress-title" class="busy-title"></div>
+          <div class="operation-progress operation-progress-card">
+            <div class="operation-progress-topline">
+              <span id="operation-progress-text" class="operation-progress-text" aria-live="polite"></span>
+              <strong id="operation-progress-percent" class="operation-progress-percent">0%</strong>
+            </div>
+            <div id="operation-progress-track" class="operation-progress-track" role="progressbar" aria-labelledby="operation-progress-title" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="operation-progress-bar"></span></div>
+          </div>
+        </section>
+      </div>
+
       <div id="app-modal-overlay" class="modal-overlay hidden" aria-hidden="true">
         <section
           id="app-modal"
