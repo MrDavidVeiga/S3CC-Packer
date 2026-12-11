@@ -38,6 +38,12 @@ const TYPE_SIME: u32 = 0x04F88964;
 const TYPE_FAMD: u32 = 0x062853A8;
 const TYPE_REFS: u32 = 0x05ED1226;
 const TYPE_INV: u32 = 0xB4DD716B;
+const TYPE_OBJN: u32 = 0x4D1A5589;
+const TYPE_OBJS: u32 = 0x06B981ED;
+const TYPE_CPRX: u32 = 0x04AC5D93;
+const TYPE_CTTL: u32 = 0x04B30669;
+const TYPE_CWAT: u32 = 0x060B390C;
+const TYPE_CCFP: u32 = 0x0A36F07A;
 const TYPE_PATTERN: u32 = 0xD4D9FBE5;
 const TYPE_XML: u32 = 0x0333406C;
 const TYPE_THUM_SMALL: u32 = 0x626F60CC;
@@ -100,13 +106,13 @@ fn is_save_seed_type(resource_type: u32) -> bool {
             | TYPE_CWST
             | TYPE_CRST
             | TYPE_CRMT
+            | TYPE_CPRX
+            | TYPE_CTTL
+            | TYPE_CWAT
+            | TYPE_CCFP
     )
 }
 
-const SAVE_WORLD_SEED_TYPES: &[u32] = &[
-    TYPE_OBJD, TYPE_PATTERN, TYPE_CWAL, TYPE_CFEN, TYPE_CFND, TYPE_CFIR,
-    TYPE_CRAL, TYPE_CSTR, TYPE_CTPT, TYPE_CWST, TYPE_CRST, TYPE_CRMT,
-];
 
 
 fn default_scan_resource_type() -> String {
@@ -491,6 +497,10 @@ fn kind_from_type(resource_type: u32) -> &'static str {
         TYPE_CWST => "CWST",
         TYPE_CRST => "CRST",
         TYPE_CRMT => "CRMT",
+        TYPE_CPRX => "CPRX",
+        TYPE_CTTL => "CTTL",
+        TYPE_CWAT => "CWAT",
+        TYPE_CCFP => "CCFP",
         _ => "Resource",
     }
 }
@@ -536,6 +546,10 @@ fn extension_from_type(resource_type: u32) -> &'static str {
         TYPE_CWST => "cwst",
         TYPE_CRST => "crst",
         TYPE_CRMT => "crmt",
+        TYPE_CPRX => "cprx",
+        TYPE_CTTL => "cttl",
+        TYPE_CWAT => "cwat",
+        TYPE_CCFP => "ccfp",
         _ => "bin",
     }
 }
@@ -4721,12 +4735,216 @@ fn collect_type_first_reference_keys_for_types(
     keys
 }
 
-fn collect_household_object_keys(package: &DBPF<'_>) -> HashSet<String> {
-    package
-        .files
-        .iter()
-        .flat_map(|entry| collect_type_first_reference_keys(entry.data(), TYPE_OBJD))
+/// Normalize a reference found in a save container to a seed key. Lot and
+/// inventory objects are normally referenced by OBJD, but the catalog key
+/// type (OBJK, the type named in the OBJN header) denotes the same object
+/// with the same group/instance, so it is folded onto the OBJD seed that
+/// the rest of the pipeline (logical items, official filter) understands.
+fn normalize_save_reference_parts(parts: ResourceKeyParts) -> Option<String> {
+    if is_null_resource_key(parts) || parts.instance == 0 {
+        return None;
+    }
+    if parts.resource_type == TYPE_OBJK {
+        return Some(key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            ..parts
+        }));
+    }
+    is_save_seed_type(parts.resource_type).then(|| key_string_from_parts(parts))
+}
+
+fn collect_save_reference_keys_from_data(data: &[u8]) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for window in data.windows(16) {
+        let parts = ResourceKeyParts {
+            resource_type: u32::from_le_bytes(window[0..4].try_into().unwrap()),
+            resource_group: u32::from_le_bytes(window[4..8].try_into().unwrap()),
+            instance: u64::from_le_bytes(window[8..16].try_into().unwrap()),
+        };
+        if let Some(key) = normalize_save_reference_parts(parts) {
+            keys.insert(key);
+        }
+    }
+    keys
+}
+
+/// REFS (reference store) entries are TGI keys each followed by a word, or
+/// by a dword when the flag byte after the version is set. Parsing the
+/// table at its real alignment matters: a CAS/world reference store lists
+/// CASP/FACE/SKINTONE keys directly (in a CAS save with no ExportDB or
+/// Sim records those are the only outfit references), and a free window
+/// scan invents shifted keys from instance bytes. Falls back to a window
+/// scan for layouts that do not parse.
+fn collect_refs_reference_keys(data: &[u8]) -> HashSet<String> {
+    let parsed = (|| {
+        let version = u16::from_le_bytes(data.get(0..2)?.try_into().ok()?);
+        if version < 3 {
+            return None;
+        }
+        let wide = *data.get(2)? != 0;
+        let count = read_le_u32(data, 3)? as usize;
+        let entry_size = if wide { 20 } else { 18 };
+        let table_end = 7usize.checked_add(count.checked_mul(entry_size)?)?;
+        // After the table there is a second count (and that many words).
+        let tail = data.get(table_end..)?;
+        if tail.len() < 4 {
+            return None;
+        }
+        let tail_count = read_le_u32(tail, 0)? as usize;
+        if tail.len() != 4 + tail_count.checked_mul(2)? {
+            return None;
+        }
+        let mut keys = HashSet::new();
+        for index in 0..count {
+            let offset = 7 + index * entry_size;
+            let parts = ResourceKeyParts {
+                resource_type: read_le_u32(data, offset)?,
+                resource_group: read_le_u32(data, offset + 4)?,
+                instance: read_le_u64(data, offset + 8)?,
+            };
+            if let Some(key) = normalize_save_reference_parts(parts) {
+                keys.insert(key);
+            }
+        }
+        Some(keys)
+    })();
+    parsed.unwrap_or_else(|| collect_save_reference_keys_from_data(data))
+}
+
+/// OBJS (serialized script state) ends with a TGI table of the resource
+/// keys the script objects reference (outfit CASP/SKINTONE keys included).
+/// In a CAS save the Sims exist only as script state, so this table and
+/// the world REFS are where their CC is referenced from.
+fn collect_objs_reference_keys(data: &[u8]) -> HashSet<String> {
+    let parsed = (|| {
+        let version = read_le_u32(data, 0)?;
+        if version < 0x500 || data.get(4..8)? != b"OBJS" {
+            return None;
+        }
+        let table_offset = read_le_u32(data, 24)? as usize;
+        let count = read_le_u32(data, table_offset)? as usize;
+        let table_end = table_offset
+            .checked_add(4)?
+            .checked_add(count.checked_mul(16)?)?;
+        if table_end > data.len() {
+            return None;
+        }
+        let mut keys = HashSet::new();
+        for index in 0..count {
+            let offset = table_offset + 4 + index * 16;
+            let parts = ResourceKeyParts {
+                resource_type: read_le_u32(data, offset)?,
+                resource_group: read_le_u32(data, offset + 4)?,
+                instance: read_le_u64(data, offset + 8)?,
+            };
+            if let Some(key) = normalize_save_reference_parts(parts) {
+                keys.insert(key);
+            }
+        }
+        Some(keys)
+    })();
+    parsed.unwrap_or_else(|| collect_save_reference_keys_from_data(data))
+}
+
+/// Seed keys referenced by one save container resource, if it is one.
+/// OBJN is handled separately: its catalog IDs duplicate the REFS OBJD
+/// entries (without their group), so they only add anything for objects
+/// REFS does not already cover.
+fn save_container_entry_keys(entry: &DBPFEntry<'_>) -> Option<HashSet<String>> {
+    match entry.resource_type {
+        TYPE_REFS => Some(collect_refs_reference_keys(entry.data())),
+        TYPE_OBJS => Some(collect_objs_reference_keys(entry.data())),
+        TYPE_INV => Some(collect_save_reference_keys_from_data(entry.data())),
+        _ => None,
+    }
+}
+
+fn collect_objn_catalog_instances(data: &[u8]) -> Vec<u64> {
+    let Some(count) = read_le_u32(data, 12).map(|count| count as usize) else {
+        return Vec::new();
+    };
+    if read_le_u32(data, 8) != Some(TYPE_OBJK) {
+        return Vec::new();
+    }
+    let Some(table_end) = 16usize.checked_add(count.saturating_mul(12)) else {
+        return Vec::new();
+    };
+    if table_end > data.len() {
+        return Vec::new();
+    }
+    (0..count)
+        .filter_map(|index| read_le_u64(data, 16 + index * 12))
+        .filter(|instance| *instance != 0)
         .collect()
+}
+
+fn objd_instances_in_keys(keys: &HashSet<String>) -> HashSet<u64> {
+    keys.iter()
+        .filter_map(|key| parse_key(key).ok())
+        .filter(|parts| parts.resource_type == TYPE_OBJD)
+        .map(|parts| parts.instance)
+        .collect()
+}
+
+/// Add OBJN catalog objects that no OBJD reference already covers. The
+/// catalog ID carries no group, so emitting it for a covered object would
+/// invent a group-0 twin of e.g. a group-flagged official object and
+/// survive the official filter as phantom CC.
+fn uncovered_objn_catalog_keys(
+    instances: &[u64],
+    covered_instances: &HashSet<u64>,
+) -> HashSet<String> {
+    instances
+        .iter()
+        .filter(|instance| !covered_instances.contains(instance))
+        .map(|instance| {
+            key_string_from_parts(ResourceKeyParts {
+                resource_type: TYPE_OBJD,
+                resource_group: 0,
+                instance: *instance,
+            })
+        })
+        .collect()
+}
+
+fn is_cas_seed_key(key: &str) -> bool {
+    parse_key(key)
+        .map(|parts| {
+            matches!(
+                parts.resource_type,
+                TYPE_CASP | TYPE_FACE | TYPE_SKINTONE
+            )
+        })
+        .unwrap_or(false)
+}
+
+fn collect_household_object_keys(package: &DBPF<'_>) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    let mut objn_instances = Vec::new();
+    for entry in &package.files {
+        if let Some(container_keys) = save_container_entry_keys(entry) {
+            // CAS keys come from the household's SIMO outfits; reference
+            // stores would only duplicate them or resurrect stale parts.
+            keys.extend(
+                container_keys
+                    .into_iter()
+                    .filter(|key| !is_cas_seed_key(key)),
+            );
+        } else if entry.resource_type == TYPE_OBJN {
+            objn_instances.extend(collect_objn_catalog_instances(entry.data()));
+        } else {
+            keys.extend(collect_type_first_reference_keys(entry.data(), TYPE_OBJD));
+            keys.extend(
+                collect_type_first_reference_keys(entry.data(), TYPE_OBJK)
+                    .iter()
+                    .filter_map(|key| parse_key(key).ok())
+                    .filter_map(normalize_save_reference_parts),
+            );
+        }
+    }
+    let covered = objd_instances_in_keys(&keys);
+    keys.extend(uncovered_objn_catalog_keys(&objn_instances, &covered));
+    keys
 }
 
 fn collect_sime_save_references(
@@ -4978,6 +5196,7 @@ struct SaveScanStats {
     simos_failed: usize,
     simos_referenced: usize,
     fallback_keys: usize,
+    world_container_keys: usize,
     keys_before_official: usize,
     official_removed: usize,
 }
@@ -5005,7 +5224,7 @@ impl SaveScanStats {
 
     fn describe(&self) -> String {
         format!(
-            "Scan details: TravelDB {}, {} ExportDB, {} world database(s), {} Sim record(s), {} readable outfit(s), {} unreadable outfit(s), {} outfit(s) referenced by TravelDB, {} key(s) in unreferenced outfits, {} key(s) extracted, {} removed as official game resources.",
+            "Scan details: TravelDB {}, {} ExportDB, {} world database(s), {} Sim record(s), {} readable outfit(s), {} unreadable outfit(s), {} outfit(s) referenced by TravelDB, {} key(s) in unreferenced outfits, {} key(s) in world reference/script containers, {} key(s) extracted, {} removed as official game resources.",
             if self.travel_db { "present" } else { "missing" },
             self.export_dbs,
             self.nhds,
@@ -5014,6 +5233,7 @@ impl SaveScanStats {
             self.simos_failed,
             self.simos_referenced,
             self.fallback_keys,
+            self.world_container_keys,
             self.keys_before_official,
             self.official_removed,
         )
@@ -5022,8 +5242,15 @@ impl SaveScanStats {
 
 /// Last-resort key collection for saves whose referenced Sims yield no CC:
 /// outfits (SIMO) and Sim records (SIME) can also live outside the ExportDB
-/// (TravelDB, world databases), especially in cleaned or partial saves.
-fn collect_save_rescue_keys(files: &[PathBuf]) -> HashSet<String> {
+/// (TravelDB, world databases), especially in cleaned or partial saves, and
+/// reference/script containers (REFS/OBJS/INV/OBJN) in any save file list
+/// the CAS/object keys directly. `covered_objd_instances` are the objects
+/// the main scan already found, so OBJN catalog IDs do not resurrect
+/// official objects under a group-0 twin key.
+fn collect_save_rescue_keys(
+    files: &[PathBuf],
+    covered_objd_instances: &HashSet<u64>,
+) -> HashSet<String> {
     let mut keys = HashSet::new();
     for file in files {
         if !matches!(
@@ -5038,6 +5265,7 @@ fn collect_save_rescue_keys(files: &[PathBuf]) -> HashSet<String> {
         let Ok(package) = DBPF::new(&bytes) else {
             continue;
         };
+        let mut objn_instances = Vec::new();
         for entry in &package.files {
             match entry.resource_type {
                 TYPE_SIMO => {
@@ -5049,9 +5277,19 @@ fn collect_save_rescue_keys(files: &[PathBuf]) -> HashSet<String> {
                     let mut ignored_refs = HashSet::new();
                     collect_sime_save_references(entry.data(), &mut ignored_refs, &mut keys);
                 }
-                _ => {}
+                TYPE_OBJN => {
+                    objn_instances.extend(collect_objn_catalog_instances(entry.data()));
+                }
+                _ => {
+                    if let Some(container_keys) = save_container_entry_keys(entry) {
+                        keys.extend(container_keys);
+                    }
+                }
             }
         }
+        let mut covered = covered_objd_instances.clone();
+        covered.extend(objd_instances_in_keys(&keys));
+        keys.extend(uncovered_objn_catalog_keys(&objn_instances, &covered));
     }
     keys
 }
@@ -5144,6 +5382,9 @@ impl SaveGameReader {
             keys.extend(fallback_simo_keys.iter().cloned());
         }
 
+        let mut world_container_keys = HashSet::new();
+        let mut cas_container_keys = HashSet::new();
+        let mut objn_instances = Vec::new();
         for nhd in files
             .iter()
             .filter(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")))
@@ -5152,27 +5393,43 @@ impl SaveGameReader {
             let package = DBPF::new(&bytes)
                 .map_err(|e| format!("Invalid NHD world database {}: {e:?}", nhd.display()))?;
             for entry in &package.files {
-                match entry.resource_type {
-                    TYPE_REFS | TYPE_INV => keys.extend(
-                        collect_type_first_reference_keys_for_types(
-                            entry.data(),
-                            SAVE_WORLD_SEED_TYPES,
-                        ),
-                    ),
-                    resource_type if is_save_seed_type(resource_type) => {
-                        let key = key_string(entry);
-                        if !is_null_key_string(&key) {
+                if let Some(container_keys) = save_container_entry_keys(entry) {
+                    // A normal save's reference stores list the CAS keys of
+                    // every Sim in town; those are already collected via
+                    // the referenced outfits, so container CAS keys are
+                    // only used when no referenced outfit could be read
+                    // (e.g. a CAS save with no ExportDB/Sim records).
+                    for key in container_keys {
+                        if is_cas_seed_key(&key) {
+                            cas_container_keys.insert(key);
+                        } else {
+                            world_container_keys.insert(key.clone());
                             keys.insert(key);
                         }
                     }
-                    _ => {}
+                } else if entry.resource_type == TYPE_OBJN {
+                    objn_instances.extend(collect_objn_catalog_instances(entry.data()));
+                } else if is_save_seed_type(entry.resource_type) {
+                    let key = key_string(entry);
+                    if !is_null_key_string(&key) {
+                        keys.insert(key);
+                    }
                 }
             }
         }
+        if referenced_simo_count == 0 {
+            world_container_keys.extend(cas_container_keys.iter().cloned());
+            keys.extend(cas_container_keys);
+        }
+        let covered_objd_instances = objd_instances_in_keys(&keys);
+        let objn_keys = uncovered_objn_catalog_keys(&objn_instances, &covered_objd_instances);
+        world_container_keys.extend(objn_keys.iter().cloned());
+        keys.extend(objn_keys);
 
         stats.simos_readable = readable_simo_count;
         stats.simos_referenced = referenced_simo_count;
         stats.fallback_keys = fallback_simo_keys.len();
+        stats.world_container_keys = world_container_keys.len();
         stats.keys_before_official = keys.len();
         stats.official_removed = remove_official_game_keys(&mut keys)?;
         if keys.is_empty() {
@@ -5181,7 +5438,7 @@ impl SaveGameReader {
             // outfits and from SIMO/SIME records in the other save files
             // instead of reporting a save with CC as having none.
             let mut rescued = fallback_simo_keys.clone();
-            rescued.extend(collect_save_rescue_keys(&files));
+            rescued.extend(collect_save_rescue_keys(&files, &covered_objd_instances));
             remove_official_game_keys(&mut rescued)?;
             keys = rescued;
         }
@@ -5308,6 +5565,14 @@ impl SaveGameReader {
             }
         }
 
+        // Keys already attributed to a Sim/household keep that context:
+        // the world reference store also lists them, and adding a World
+        // usage on top would regroup a Sim's CC as shared/world CC.
+        let pre_world_keys = all_keys.clone();
+        let mut world_container_keys = HashSet::new();
+        let mut cas_container_keys: Vec<(String, UsageContext)> = Vec::new();
+        let mut attributed_container_keys = HashSet::new();
+        let mut objn_catalog: Vec<(u64, UsageContext)> = Vec::new();
         for nhd in files
             .iter()
             .filter(|file| matches!(path_extension_lower(file).as_deref(), Some("nhd")))
@@ -5321,43 +5586,56 @@ impl SaveGameReader {
             let package = DBPF::new(&bytes)
                 .map_err(|e| format!("Invalid NHD world database {}: {e:?}", nhd.display()))?;
             for entry in &package.files {
-                let (object_keys, object_context) = match entry.resource_type {
-                    TYPE_REFS => (
-                        collect_type_first_reference_keys_for_types(
-                            entry.data(),
-                            SAVE_WORLD_SEED_TYPES,
-                        ),
-                        context.clone(),
-                    ),
-                    TYPE_INV => {
-                        let object_keys = collect_type_first_reference_keys_for_types(
-                            entry.data(),
-                            SAVE_WORLD_SEED_TYPES,
+                let (object_keys, object_context) =
+                    if let Some(container_keys) = save_container_entry_keys(entry) {
+                        // See resource_keys: container CAS keys are only
+                        // used when no referenced outfit could be read.
+                        let container_keys = container_keys
+                            .into_iter()
+                            .filter(|key| {
+                                if is_cas_seed_key(key) {
+                                    cas_container_keys.push((key.clone(), context.clone()));
+                                    false
+                                } else {
+                                    true
+                                }
+                            })
+                            .collect::<HashSet<_>>();
+                        world_container_keys.extend(container_keys.iter().cloned());
+                        let object_context = if entry.resource_type == TYPE_INV {
+                            households_by_id
+                                .get(&entry.instance)
+                                .map(|household_name| UsageContext::HouseholdObjects {
+                                    household_id: entry.instance,
+                                    household_name: household_name.clone(),
+                                    lot_id: None,
+                                    lot_name: None,
+                                })
+                                .or_else(|| {
+                                    inferred_households.get(&entry.instance).map(
+                                        |(household_id, household_name)| {
+                                            UsageContext::HouseholdObjects {
+                                                household_id: *household_id,
+                                                household_name: household_name.clone(),
+                                                lot_id: None,
+                                                lot_name: None,
+                                            }
+                                        },
+                                    )
+                                })
+                                .unwrap_or_else(|| context.clone())
+                        } else {
+                            context.clone()
+                        };
+                        (container_keys, object_context)
+                    } else if entry.resource_type == TYPE_OBJN {
+                        objn_catalog.extend(
+                            collect_objn_catalog_instances(entry.data())
+                                .into_iter()
+                                .map(|instance| (instance, context.clone())),
                         );
-                        let object_context = households_by_id
-                            .get(&entry.instance)
-                            .map(|household_name| UsageContext::HouseholdObjects {
-                                household_id: entry.instance,
-                                household_name: household_name.clone(),
-                                lot_id: None,
-                                lot_name: None,
-                            })
-                            .or_else(|| {
-                                inferred_households.get(&entry.instance).map(
-                                    |(household_id, household_name)| {
-                                        UsageContext::HouseholdObjects {
-                                            household_id: *household_id,
-                                            household_name: household_name.clone(),
-                                            lot_id: None,
-                                            lot_name: None,
-                                        }
-                                    },
-                                )
-                            })
-                            .unwrap_or_else(|| context.clone());
-                        (object_keys, object_context)
-                    }
-                    resource_type if is_save_seed_type(resource_type) => {
+                        (HashSet::new(), context.clone())
+                    } else if is_save_seed_type(entry.resource_type) {
                         let key = key_string(entry);
                         let keys = if is_null_key_string(&key) {
                             HashSet::new()
@@ -5365,19 +5643,51 @@ impl SaveGameReader {
                             HashSet::from([key])
                         };
                         (keys, context.clone())
-                    }
-                    _ => (HashSet::new(), context.clone()),
-                };
+                    } else {
+                        (HashSet::new(), context.clone())
+                    };
                 for key in object_keys {
                     all_keys.insert(key.clone());
-                    add_usage_reference(&mut usage, key, object_context.clone());
+                    if !pre_world_keys.contains(&key)
+                        && attributed_container_keys.insert(key.clone())
+                    {
+                        add_usage_reference(&mut usage, key, object_context.clone());
+                    }
                 }
+            }
+        }
+        if referenced_simo_count == 0 {
+            for (key, object_context) in cas_container_keys {
+                world_container_keys.insert(key.clone());
+                all_keys.insert(key.clone());
+                if !pre_world_keys.contains(&key)
+                    && attributed_container_keys.insert(key.clone())
+                {
+                    add_usage_reference(&mut usage, key, object_context);
+                }
+            }
+        }
+        let covered_objd_instances = objd_instances_in_keys(&all_keys);
+        for (instance, object_context) in objn_catalog {
+            if covered_objd_instances.contains(&instance) {
+                continue;
+            }
+            let key = key_string_from_parts(ResourceKeyParts {
+                resource_type: TYPE_OBJD,
+                resource_group: 0,
+                instance,
+            });
+            world_container_keys.insert(key.clone());
+            all_keys.insert(key.clone());
+            if !pre_world_keys.contains(&key) && attributed_container_keys.insert(key.clone()) {
+                add_usage_reference(&mut usage, key, object_context);
             }
         }
 
         stats.simos_readable = readable_simo_count;
         stats.simos_referenced = referenced_simo_count;
         stats.fallback_keys = fallback_simo_keys.len();
+        stats.world_container_keys = world_container_keys.len();
         stats.keys_before_official = all_keys.len();
         let mut filtered = all_keys.clone();
         stats.official_removed = remove_official_game_keys(&mut filtered)?;
@@ -5386,7 +5696,7 @@ impl SaveGameReader {
             // must not hide CC sitting in unreferenced outfits or in
             // SIMO/SIME records outside the ExportDB.
             let mut rescued = fallback_simo_keys.clone();
-            rescued.extend(collect_save_rescue_keys(&files));
+            rescued.extend(collect_save_rescue_keys(&files, &covered_objd_instances));
             remove_official_game_keys(&mut rescued)?;
             for key in rescued {
                 all_keys.insert(key.clone());
@@ -5595,7 +5905,10 @@ fn collect_official_game_resource_keys(root: &Path) -> HashSet<String> {
                 package
                     .files
                     .iter()
-                    .filter(|entry| is_save_seed_type(entry.resource_type))
+                    .filter(|entry| {
+                        is_save_seed_type(entry.resource_type)
+                            || entry.resource_type == TYPE_OBJK
+                    })
                     .map(key_string)
                     .filter(|key| !is_null_key_string(key)),
             );
@@ -5609,7 +5922,26 @@ fn remove_keys_present_in_official_set(
     official_keys: &HashSet<String>,
 ) -> usize {
     let before = keys.len();
-    keys.retain(|key| !official_keys.contains(key));
+    keys.retain(|key| {
+        if official_keys.contains(key) {
+            return false;
+        }
+        // An official object referenced by its OBJK catalog key is
+        // normalized to the OBJD seed during collection; remove it via
+        // its OBJK counterpart even if no official OBJD entry was indexed.
+        let Ok(parts) = parse_key(key) else {
+            return true;
+        };
+        let counterpart_type = match parts.resource_type {
+            TYPE_OBJD => TYPE_OBJK,
+            TYPE_OBJK => TYPE_OBJD,
+            _ => return true,
+        };
+        !official_keys.contains(&key_string_from_parts(ResourceKeyParts {
+            resource_type: counterpart_type,
+            ..parts
+        }))
+    });
     before - keys.len()
 }
 
@@ -8791,6 +9123,324 @@ mod tests {
         let keys = SaveGameReader::resource_keys(&save).unwrap();
         assert!(keys.contains(&key_string_from_parts(pattern)));
         assert!(keys.contains(&key_string_from_parts(wall)));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    fn objn_fixture(catalog_ids: &[u64]) -> Vec<u8> {
+        // OBJN header: version, unknown, OBJK type, count, then
+        // (catalog instance, unknown) pairs for the lot objects.
+        let mut data = Vec::new();
+        data.extend(0x14u32.to_le_bytes());
+        data.extend(1u32.to_le_bytes());
+        data.extend(TYPE_OBJK.to_le_bytes());
+        data.extend((catalog_ids.len() as u32).to_le_bytes());
+        for instance in catalog_ids {
+            data.extend(instance.to_le_bytes());
+            data.extend(0u32.to_le_bytes());
+        }
+        data
+    }
+
+    fn refs_fixture(parts: &[ResourceKeyParts], wide: bool) -> Vec<u8> {
+        // REFS v3: version word, flag byte, count, then TGI entries each
+        // followed by a word (flag clear) or dword (flag set), and a
+        // trailing zero count.
+        let mut data = Vec::new();
+        data.extend(3u16.to_le_bytes());
+        data.push(u8::from(wide));
+        data.extend((parts.len() as u32).to_le_bytes());
+        for part in parts {
+            data.extend(part.resource_type.to_le_bytes());
+            data.extend(part.resource_group.to_le_bytes());
+            data.extend(part.instance.to_le_bytes());
+            if wide {
+                data.extend(0u32.to_le_bytes());
+            } else {
+                data.extend(0u16.to_le_bytes());
+            }
+        }
+        data.extend(0u32.to_le_bytes());
+        data
+    }
+
+    fn objs_fixture(parts: &[ResourceKeyParts]) -> Vec<u8> {
+        // OBJS header (28 bytes) pointing at a TGI table of standard-order
+        // type/group/instance entries.
+        let mut data = Vec::new();
+        data.extend(0x500u32.to_le_bytes());
+        data.extend(b"OBJS");
+        data.extend(0u32.to_le_bytes());
+        data.extend(0u32.to_le_bytes());
+        data.extend(28u32.to_le_bytes());
+        data.extend(28u32.to_le_bytes());
+        data.extend(28u32.to_le_bytes());
+        data.extend((parts.len() as u32).to_le_bytes());
+        data.extend(type_first_tgi_fixture(parts));
+        data
+    }
+
+    #[test]
+    fn save_without_sims_collects_lot_object_and_script_references() {
+        // Regression profile from a real CAS save: TravelDB present but
+        // empty, no ExportDB, no Sim records and no outfits at all, yet
+        // the world database references CC. The Sims live in the OBJS
+        // script state and the world REFS reference store lists their
+        // CASP/FACE/SKINTONE keys directly; lot objects are OBJD keys in
+        // REFS (catalog IDs in OBJN).
+        let temp = temporary_test_dir("save_no_sims_lot_objects");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let refs_object = ResourceKeyParts {
+            resource_type: TYPE_OBJK,
+            resource_group: 0,
+            instance: 0xC001,
+        };
+        let wall = ResourceKeyParts {
+            resource_type: TYPE_CWAL,
+            resource_group: 0,
+            instance: 0xC002,
+        };
+        let refs_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xC006,
+        };
+        let refs_face = ResourceKeyParts {
+            resource_type: TYPE_FACE,
+            resource_group: 0,
+            instance: 0xC007,
+        };
+        let refs_skin = ResourceKeyParts {
+            resource_type: TYPE_SKINTONE,
+            resource_group: 0,
+            instance: 0xC008,
+        };
+        let script_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xC003,
+        };
+        let script_object = ResourceKeyParts {
+            resource_type: TYPE_OBJK,
+            resource_group: 0,
+            instance: 0xC004,
+        };
+        let objd_of = |parts: ResourceKeyParts| {
+            key_string_from_parts(ResourceKeyParts {
+                resource_type: TYPE_OBJD,
+                ..parts
+            })
+        };
+
+        write_test_package(&save.join("TravelDB.package"), &[(TYPE_REFS, 1, b"")]);
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[
+                (TYPE_REFS, 1, &refs_fixture(&[refs_object, wall, refs_casp, refs_face, refs_skin], true)),
+                (TYPE_OBJN, 2, &objn_fixture(&[0xC005])),
+                (
+                    TYPE_OBJS,
+                    3,
+                    &objs_fixture(&[script_casp, script_object]),
+                ),
+            ],
+        );
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&objd_of(refs_object)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(wall)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_casp)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_face)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(refs_skin)), "{keys:?}");
+        assert!(
+            keys.contains(&objd_of(ResourceKeyParts {
+                resource_type: TYPE_OBJK,
+                resource_group: 0,
+                instance: 0xC005,
+            })),
+            "{keys:?}"
+        );
+        assert!(keys.contains(&key_string_from_parts(script_casp)), "{keys:?}");
+        assert!(keys.contains(&objd_of(script_object)), "{keys:?}");
+        assert!(
+            !keys.iter().any(|key| key.starts_with("0x02DC343F")),
+            "OBJK references must be normalized to OBJD seeds: {keys:?}"
+        );
+
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        assert_eq!(usage.all_keys, keys);
+        assert!(usage.usage.iter().any(|reference| {
+            reference.key == objd_of(refs_object)
+                && matches!(reference.context, UsageContext::World { .. })
+        }));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_with_referenced_outfits_ignores_container_cas_keys() {
+        // Control-save behavior: a normal save's world reference store
+        // lists CAS keys for the whole town. When referenced outfits were
+        // read, those must not add extra CC beyond the Sims' outfits.
+        let temp = temporary_test_dir("save_container_cas_gated");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x100,
+        };
+        let outfit_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xA001,
+        };
+        let townie_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xA002,
+        };
+        let lot_object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xA003,
+        };
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[(TYPE_SIME, 1, &tgi_sime_fixture(&[simo]))],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[(TYPE_SIMO, simo.instance, &simo_fixture(&[outfit_casp]))],
+        );
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[(
+                TYPE_REFS,
+                1,
+                &refs_fixture(&[townie_casp, lot_object], false),
+            )],
+        );
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&key_string_from_parts(outfit_casp)), "{keys:?}");
+        assert!(keys.contains(&key_string_from_parts(lot_object)), "{keys:?}");
+        assert!(
+            !keys.contains(&key_string_from_parts(townie_casp)),
+            "{keys:?}"
+        );
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        assert_eq!(usage.all_keys, keys);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn refs_aligned_parse_does_not_invent_shifted_keys() {
+        // An instance whose bytes contain a CASP type pattern must not
+        // produce a shifted phantom key when the REFS table parses.
+        let object = ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0x0000_0000_034A_EECB,
+        };
+        let keys = collect_refs_reference_keys(&refs_fixture(&[object], false));
+        assert_eq!(keys, HashSet::from([key_string_from_parts(object)]));
+    }
+
+    #[test]
+    fn save_collects_remaining_catalog_seed_types() {
+        let temp = temporary_test_dir("save_catalog_seeds");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let catalog = [TYPE_CPRX, TYPE_CTTL, TYPE_CWAT, TYPE_CCFP]
+            .iter()
+            .enumerate()
+            .map(|(index, resource_type)| ResourceKeyParts {
+                resource_type: *resource_type,
+                resource_group: 0,
+                instance: 0xD000 + index as u64,
+            })
+            .collect::<Vec<_>>();
+        write_test_package(&save.join("TravelDB.package"), &[(TYPE_REFS, 1, b"")]);
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[(TYPE_REFS, 1, &type_first_tgi_fixture(&catalog))],
+        );
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        for parts in &catalog {
+            assert!(keys.contains(&key_string_from_parts(*parts)), "{keys:?}");
+        }
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        assert_eq!(usage.all_keys, keys);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn official_objk_counterpart_removes_translated_objd() {
+        // An official lot object is referenced by OBJK and normalized to
+        // the OBJD seed; the official filter must still remove it even
+        // when only the OBJK entry is present in the game packages.
+        let temp = temporary_test_dir("official_objk_counterpart");
+        let packages = temp.join("GameData/Shared/Packages");
+        create_dir_all(&packages).unwrap();
+        write_test_package(
+            &packages.join("FullBuild0.package"),
+            &[(TYPE_OBJK, 0xE001, b"")],
+        );
+        let official_keys = collect_official_game_resource_keys(&temp);
+        let translated_official = key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xE001,
+        });
+        let custom = key_string_from_parts(ResourceKeyParts {
+            resource_type: TYPE_OBJD,
+            resource_group: 0,
+            instance: 0xE002,
+        });
+        let mut keys = HashSet::from([translated_official, custom.clone()]);
+        assert_eq!(
+            remove_keys_present_in_official_set(&mut keys, &official_keys),
+            1
+        );
+        assert_eq!(keys, HashSet::from([custom]));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn household_reader_translates_objk_object_references() {
+        let temp = temporary_test_dir("household_objk");
+        let household_path = temp.join("Household.package");
+        let casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xF001,
+        };
+        let object = ResourceKeyParts {
+            resource_type: TYPE_OBJK,
+            resource_group: 0,
+            instance: 0xF002,
+        };
+        write_test_package(
+            &household_path,
+            &[
+                (TYPE_SIMO, 1, &simo_fixture(&[casp])),
+                (TYPE_INV, 2, &type_first_tgi_fixture(&[object])),
+            ],
+        );
+        let keys = input_match_keys(household_path.to_str().unwrap()).unwrap();
+        assert!(keys.contains(&key_string_from_parts(casp)), "{keys:?}");
+        assert!(
+            keys.contains(&key_string_from_parts(ResourceKeyParts {
+                resource_type: TYPE_OBJD,
+                ..object
+            })),
+            "{keys:?}"
+        );
+        assert!(
+            !keys.contains(&key_string_from_parts(object)),
+            "{keys:?}"
+        );
         std::fs::remove_dir_all(temp).unwrap();
     }
 

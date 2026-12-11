@@ -68,3 +68,9 @@ test("sidebar bottom aligns with list box, footer never under sidebar", () => {
   assert.match(css, /@media \(max-width: 860px\) \{[\s\S]*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 82px\);/);
   assert.doesNotMatch(css, /#results-state > \.footer-actions \{[^}]*margin-left: calc\(-1/);
 });
+
+test("results modal fills its area with footer seated at modal bottom", () => {
+  assert.match(css, /\.analysis-results-overlay \{\s*padding: 16px;\s*background: rgba\(0, 0, 0, \.72\);/);
+  assert.match(css, /\.analysis-results-modal \{\s*width: 100%;\s*height: 100%;\s*max-width: none;\s*max-height: none;/);
+  assert.match(css, /\.analysis-results-body > #results-state > \.footer-actions \{\s*width: calc\(100% - clamp\(185px, 24vw, 360px\) - clamp\(8px, 1\.1vw, 16px\)\);/);
+});

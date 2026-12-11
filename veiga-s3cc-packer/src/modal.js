@@ -96,6 +96,9 @@ export function createModalManager({ adapter, getLanguage = () => "en" }) {
       closeText: options.closeText || labels.close,
       dangerous: Boolean(options.dangerous),
       isConfirm,
+      // David: a dialog whose only action is Okay/OK or Close/Fechar gets no X close
+      // button; confirmations (Cancel + OK) keep it.
+      showClose: isConfirm,
       variant: options.variant === "file-folder-choice" ? "file-folder-choice" : "",
       initialFocus: isConfirm ? "cancel" : "confirm",
     };
@@ -141,7 +144,10 @@ export function createDomModalAdapter(rootDocument = document) {
   let keydownHandler = null;
   let closeHandler = null;
 
-  const focusableButtons = () => [closeButton, ...actions.querySelectorAll("button:not([disabled])")];
+  const focusableButtons = () => [
+    ...(closeButton.classList.contains("hidden") ? [] : [closeButton]),
+    ...actions.querySelectorAll("button:not([disabled])"),
+  ];
 
   return {
     open(config, handlers) {
@@ -150,6 +156,7 @@ export function createDomModalAdapter(rootDocument = document) {
       dialog.dataset.modalVariant = config.variant;
       title.textContent = config.title;
       message.textContent = config.message;
+      closeButton.classList.toggle("hidden", !config.showClose);
       closeButton.setAttribute("aria-label", config.closeText);
       closeButton.title = config.closeText;
       actions.innerHTML = "";

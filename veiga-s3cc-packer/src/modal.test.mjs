@@ -122,3 +122,18 @@ test("File/Folder chooser has an isolated popup variant and preserves File/Folde
   state.handlers.escape();
   assert.equal(await otherConfirmation, false);
 });
+
+test("single-action (OK/Close) dialogs have no X; confirmations keep it", async () => {
+  for (const show of ["showInfo", "showSuccess", "showWarning", "showError"]) {
+    const { manager, state } = harness();
+    const result = manager[show]("Body");
+    assert.equal(state.config.showClose, false, show);
+    state.handlers.confirm();
+    assert.equal(await result, true);
+  }
+  const { manager, state } = harness();
+  const result = manager.showConfirm("Continue?");
+  assert.equal(state.config.showClose, true);
+  state.handlers.cancel();
+  assert.equal(await result, false);
+});

@@ -1072,3 +1072,30 @@ html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hid
     height: calc(100% - clamp(18px, 1.5vw, 26px) - 82px);
   }
 }
+
+/* Results modal presentation (David, 2026-12-11): the large "CCs
+   Verificados" popup must occupy its area like the Manager's large
+   popup — buttons seated at the modal footer, aligned with the list
+   box, and no strip of the page behind leaking below/around it. The
+   old 1220x820 cap centered the dialog and left 51-130px bands where
+   the Save Game page showed through the 48% backdrop, and at low
+   window heights the dialog overflowed past the bottom edge. Now the
+   dialog fills the overlay padding box at every size and the backdrop
+   is the original 72% dim. */
+html[data-theme-choice] body.release-v1 .analysis-results-overlay {
+  padding: 16px;
+  background: rgba(0, 0, 0, .72);
+}
+html[data-theme-choice] body.release-v1 .analysis-results-modal {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--winui-control-stroke);
+  border-radius: var(--winui-overlay-radius, 8px);
+  background: var(--winui-popup);
+  box-shadow: 0 22px 56px var(--winui-shadow);
+}
+html[data-theme-choice] body.release-v1 .analysis-results-body > #results-state > .footer-actions {
+  width: calc(100% - clamp(185px, 24vw, 360px) - clamp(8px, 1.1vw, 16px));
+}
