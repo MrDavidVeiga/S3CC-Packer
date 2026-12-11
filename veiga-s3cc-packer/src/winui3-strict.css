@@ -1228,3 +1228,18 @@ html[data-theme-choice] body.release-v1 .build-id {
   letter-spacing: .01em;
   user-select: text;
 }
+
+/* List popup covers the top menu like the Manager (David,
+   2026-12-11): the overlay starts right below the 32px titlebar
+   (caption buttons stay usable) and covers menu + content with
+   the Manager modal backdrop (rgba(0,0,0,.48) + blur(1.5px)),
+   blocking clicks behind it. Equal 16px vertical margins above
+   and below the popup. */
+html[data-theme-choice] body.release-v1 .analysis-results-overlay {
+  top: 32px;
+  padding: 16px;
+  background: rgba(0, 0, 0, .48);
+  backdrop-filter: blur(1.5px);
+  -webkit-backdrop-filter: blur(1.5px);
+  z-index: 2500;
+}

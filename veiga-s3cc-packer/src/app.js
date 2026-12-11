@@ -941,8 +941,10 @@ function syncAnalysisResultsModal() {
     }
   }
 
+  const wasOpen = el.analysisResultsOverlay && !el.analysisResultsOverlay.classList.contains("hidden");
   el.analysisResultsOverlay?.classList.toggle("hidden", !shouldOpen);
   el.analysisResultsOverlay?.setAttribute("aria-hidden", String(!shouldOpen));
+  if (shouldOpen && !wasOpen) el.analysisResultsModal?.focus();
 }
 
 function closeAnalysisResultsModal() {
@@ -2799,7 +2801,8 @@ function setupEvents() {
       ccLinksAutosaveTimer = setTimeout(() => saveCcCatalog(true), 150);
     }
     render();
-  });
+  });
+
   el.ccLinksFilterButtons.forEach((button) => {
     button.addEventListener("click", () => {
       state.ccLinks.filter = button.dataset.ccFilter || "matched";
@@ -2852,6 +2855,19 @@ function setupEvents() {
   el.libraryRefreshBtn?.addEventListener("click", scanLibrary);
   el.libraryAnalyzeBtn?.addEventListener("click", analyzeLibrarySelection);
   el.analysisResultsClose?.addEventListener("click", closeAnalysisResultsModal);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || !el.analysisResultsOverlay || el.analysisResultsOverlay.classList.contains("hidden")) return;
+    const focusable = [...el.analysisResultsModal.querySelectorAll("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")]
+      .filter((node) => !node.disabled && node.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !el.analysisResultsModal.contains(document.activeElement))) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !el.analysisResultsModal.contains(document.activeElement))) {
+      event.preventDefault(); first.focus();
+    }
+  });
   el.analysisResultsOverlay?.addEventListener("click", (event) => {
     if (event.target === el.analysisResultsOverlay) closeAnalysisResultsModal();
   });
