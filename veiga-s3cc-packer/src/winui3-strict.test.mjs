@@ -60,7 +60,11 @@ test("small Manager operation popup precedes the larger results popup", () => {
   assert.match(app, /ownerIsOpen &&\s*!busy &&/);
 });
 
-test("footer spans sidebar and list only when not maximized", () => {
-  assert.match(css, /@media \(max-width: 1399\.98px\) \{[\s\S]*#packer-page #results-state > \.footer-actions \{[^}]*margin-left: calc\(-1 \* \(var\(--sidebar-width\)/);
-  assert.match(css, /#packer-page:has\(#results-state:not\(\.hidden\)\) > \.left-panel \{\s*padding-bottom: 58px;/);
+test("sidebar bottom aligns with list box, footer never under sidebar", () => {
+  // David 2026-12-11: base layout is build #52; only the sidebar height
+  // changes, ending at the list box bottom. No footer extension under
+  // the sidebar (the build #53 span was reverted).
+  assert.match(css, /#packer-page:has\(#results-state:not\(\.hidden\)\) > \.left-panel \{\s*align-self: start;\s*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 42px\);/);
+  assert.match(css, /@media \(max-width: 860px\) \{[\s\S]*height: calc\(100% - clamp\(18px, 1\.5vw, 26px\) - 82px\);/);
+  assert.doesNotMatch(css, /#results-state > \.footer-actions \{[^}]*margin-left: calc\(-1/);
 });

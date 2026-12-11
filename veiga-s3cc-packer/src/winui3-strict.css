@@ -1054,28 +1054,21 @@ html[data-theme-choice] body.release-v1 .operation-progress-track > span {
   background: var(--accent); transition: width .16s linear;
 }
 
-/* Footer row rule (David): not maximized, the results footer sits below
-   BOTH the sidebar and the list box; maximized (>=1400px proxy, as before)
-   it sits only below the list, sidebar space left empty. The span is
-   achieved without invading the sidebar content: the sidebar reserves the
-   footer row height (social block stays above it, at the sidebar end)
-   and the right panel lets the row extend left over that reserved strip. */
-@media (max-width: 1399.98px) {
-  html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
-    padding-bottom: 58px;
-  }
-  html[data-theme-choice] body.release-v1 #packer-page > .right-panel {
-    overflow: visible;
-  }
-  html[data-theme-choice] body.release-v1 #packer-page #results-state > .footer-actions {
-    position: relative; z-index: 1;
-    margin-left: calc(-1 * (var(--sidebar-width) + clamp(18px, 1.5vw, 26px) - 12px));
-    width: calc(100% - clamp(185px, 24vw, 360px) - clamp(8px, 1.1vw, 16px)
-      + var(--sidebar-width) + clamp(18px, 1.5vw, 26px) - 12px);
-  }
+/* Sidebar height rule (David, 2026-12-11): layout stays as before the
+   footer-row restructuring (build #52) — footer buttons keep their
+   original position below the list box only, never extending under the
+   sidebar. The only change is the sidebar height: its bottom edge ends
+   exactly where the list box ends, so the footer row below that line
+   cannot overlap the sidebar or "Verificar CCs", and the social block
+   stays at the sidebar's inner bottom. Reserve = right-panel bottom
+   padding + footer margin (10px) + footer height (32px; two rows,
+   72px, at <=860px). */
+html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
+  align-self: start;
+  height: calc(100% - clamp(18px, 1.5vw, 26px) - 42px);
 }
 @media (max-width: 860px) {
   html[data-theme-choice] body.release-v1 #packer-page:has(#results-state:not(.hidden)) > .left-panel {
-    padding-bottom: 98px;
+    height: calc(100% - clamp(18px, 1.5vw, 26px) - 82px);
   }
 }
