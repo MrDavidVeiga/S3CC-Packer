@@ -38,3 +38,14 @@ test("navigation, themed controls, dialogs and WebView2 scrollbars retain Fluent
   assert.match(css, /@media \(forced-colors: active\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
+
+test("search box reserves room for magnifier and clear button", () => {
+  // The Manager has no .fluent-search-box wrapper; its plain input padding
+  // must not override the Packer search affordance in the last stylesheet.
+  assert.match(css, /\.fluent-search-box > input\.text-input \{\s*padding-inline-start: 34px !important;\s*padding-inline-end: 32px !important;/);
+  assert.match(css, /\.fluent-search-box::before \{ z-index: 1; \}/);
+});
+
+test("social footer is pinned to the sidebar bottom", () => {
+  assert.match(css, /\.winui-social-footer \{\s*(?:\/\*[\s\S]*?\*\/\s*)?width: 100%; margin-top: auto;/);
+});

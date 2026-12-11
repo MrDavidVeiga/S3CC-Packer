@@ -535,6 +535,14 @@ html[data-theme-choice] body.release-v1 :is(input.text-input, textarea.text-inpu
   font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   font-size: 14px; line-height: 20px;
 }
+/* SearchBox affordance (Packer-only wrapper from fields.js): reserve room for
+   the magnifier on the left and the clear button on the right. The Manager
+   has no wrapper, so its plain 5px 10px padding above must not win here. */
+html[data-theme-choice] body.release-v1 .fluent-search-box > input.text-input {
+  padding-inline-start: 34px !important;
+  padding-inline-end: 32px !important;
+}
+html[data-theme-choice] body.release-v1 .fluent-search-box::before { z-index: 1; }
 html[data-theme-choice] body.release-v1 :is(input.text-input, textarea.text-input)::placeholder { color: var(--winui-text-tertiary); opacity: 1; }
 html[data-theme-choice] body.release-v1 :is(input.text-input, select.text-input):not(:disabled):hover { background: var(--winui-control-fill-hover); }
 html[data-theme-choice] body.release-v1 :is(input.text-input, textarea.text-input, select.text-input):focus {
@@ -543,7 +551,7 @@ html[data-theme-choice] body.release-v1 :is(input.text-input, textarea.text-inpu
   background: var(--winui-control-fill-hover); box-shadow: none; outline: none;
 }
 html[data-theme-choice] body.release-v1 select.text-input {
-  appearance: none; -webkit-appearance: none; padding-right: 36px; cursor: pointer;
+  appearance: none; -webkit-appearance: none; padding-right: 36px !important; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 10px center; background-size: 16px 16px;
 }
@@ -803,7 +811,9 @@ html[data-theme-choice] body.release-v1 .path-label {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 html[data-theme-choice] body.release-v1 .winui-social-footer {
-  width: 100%; margin-top: 4px; padding: 10px 4px 0;
+  /* Pin to the sidebar bottom: the Manager's 4px relies on its .sidebar-note
+     spacer with margin-top:auto, which the Packer does not have. */
+  width: 100%; margin-top: auto; padding: 10px 4px 0;
   border-top: 1px solid var(--winui-divider);
 }
 html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list {

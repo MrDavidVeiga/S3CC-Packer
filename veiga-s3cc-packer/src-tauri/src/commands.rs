@@ -67,6 +67,46 @@ const TYPE_FTPT: u32 = 0xD382BF57;
 const TYPE_LITE: u32 = 0x03B4C61D;
 const TYPE_RIG: u32 = 0x8EAF13DE;
 const TYPE_ICON: u32 = 0x2E75C765;
+const TYPE_CWAL: u32 = 0x515CA4CD;
+const TYPE_CFEN: u32 = 0x0418FE2A;
+const TYPE_CFND: u32 = 0x316C78F2;
+const TYPE_CFIR: u32 = 0x04F3CC01;
+const TYPE_CRAL: u32 = 0x04C58103;
+const TYPE_CSTR: u32 = 0x049CA4CD;
+const TYPE_CTPT: u32 = 0x04ED4BB2;
+const TYPE_CWST: u32 = 0x9151E6BC;
+const TYPE_CRST: u32 = 0x91EDBD3E;
+const TYPE_CRMT: u32 = 0xF1EDBD86;
+
+/// Resource types that can seed a referenced-CC key from a save game or
+/// household: CAS parts, patterns, objects and build-mode catalog entries.
+/// A save whose only CC is a pattern or a wall/fence/stair catalog entry
+/// must not look like it references no custom content at all.
+fn is_save_seed_type(resource_type: u32) -> bool {
+    matches!(
+        resource_type,
+        TYPE_CASP
+            | TYPE_FACE
+            | TYPE_SKINTONE
+            | TYPE_PATTERN
+            | TYPE_OBJD
+            | TYPE_CWAL
+            | TYPE_CFEN
+            | TYPE_CFND
+            | TYPE_CFIR
+            | TYPE_CRAL
+            | TYPE_CSTR
+            | TYPE_CTPT
+            | TYPE_CWST
+            | TYPE_CRST
+            | TYPE_CRMT
+    )
+}
+
+const SAVE_WORLD_SEED_TYPES: &[u32] = &[
+    TYPE_OBJD, TYPE_PATTERN, TYPE_CWAL, TYPE_CFEN, TYPE_CFND, TYPE_CFIR,
+    TYPE_CRAL, TYPE_CSTR, TYPE_CTPT, TYPE_CWST, TYPE_CRST, TYPE_CRMT,
+];
 
 
 fn default_scan_resource_type() -> String {
@@ -441,6 +481,16 @@ fn kind_from_type(resource_type: u32) -> &'static str {
         TYPE_LITE => "LITE",
         TYPE_RIG => "RIG",
         TYPE_ICON => "ICON",
+        TYPE_CWAL => "CWAL",
+        TYPE_CFEN => "CFEN",
+        TYPE_CFND => "CFND",
+        TYPE_CFIR => "CFIR",
+        TYPE_CRAL => "CRAL",
+        TYPE_CSTR => "CSTR",
+        TYPE_CTPT => "CTPT",
+        TYPE_CWST => "CWST",
+        TYPE_CRST => "CRST",
+        TYPE_CRMT => "CRMT",
         _ => "Resource",
     }
 }
@@ -476,6 +526,16 @@ fn extension_from_type(resource_type: u32) -> &'static str {
         TYPE_LITE => "light",
         TYPE_RIG => "grannyrig",
         TYPE_ICON => "png",
+        TYPE_CWAL => "cwal",
+        TYPE_CFEN => "cfen",
+        TYPE_CFND => "cfnd",
+        TYPE_CFIR => "cfir",
+        TYPE_CRAL => "cral",
+        TYPE_CSTR => "cstr",
+        TYPE_CTPT => "ctpt",
+        TYPE_CWST => "cwst",
+        TYPE_CRST => "crst",
+        TYPE_CRMT => "crmt",
         _ => "bin",
     }
 }
@@ -4507,52 +4567,90 @@ impl SimReader {
     }
 }
 
-fn read_simo_resource_keys(data: &[u8]) -> Result<HashSet<String>, String> {
-    let table_offset = read_le_u32(data, 4)
-        .and_then(|offset| (offset as usize).checked_add(8))
-        .ok_or_else(|| "Invalid SIMO resource table offset.".to_string())?;
-    let count_bytes = data
-        .get(table_offset..table_offset + 2)
-        .ok_or_else(|| "Truncated SIMO resource table count.".to_string())?;
-    let count = u16::from_le_bytes(count_bytes.try_into().unwrap()) as usize;
-    let table_end = table_offset
-        .checked_add(2)
-        .and_then(|offset| {
-            count
-                .checked_mul(16)
-                .and_then(|size| offset.checked_add(size))
-        })
-        .ok_or_else(|| "Invalid SIMO resource table size.".to_string())?;
+fn simo_table_keys(data: &[u8], table_offset: usize, header: usize) -> Option<HashSet<String>> {
+    let count = if header == 2 {
+        u16::from_le_bytes(data.get(table_offset..table_offset + 2)?.try_into().ok()?) as usize
+    } else {
+        *data.get(table_offset)? as usize
+    };
+    let entries_start = table_offset.checked_add(header)?;
+    let table_end = entries_start.checked_add(count.checked_mul(16)?)?;
     if table_end > data.len() {
-        return Err("Truncated SIMO resource table.".to_string());
+        return None;
     }
-
     let mut keys = HashSet::new();
     for index in 0..count {
-        let offset = table_offset + 2 + index * 16;
-        let Some(instance) = read_le_u64(data, offset) else {
-            continue;
-        };
-        let Some(resource_group) = read_le_u32(data, offset + 8) else {
-            continue;
-        };
-        let Some(resource_type) = read_le_u32(data, offset + 12) else {
-            continue;
-        };
-        if !matches!(resource_type, TYPE_CASP | TYPE_FACE | TYPE_SKINTONE) {
-            continue;
-        }
-
+        let offset = entries_start + index * 16;
         let parts = ResourceKeyParts {
-            resource_type,
-            resource_group,
-            instance,
+            instance: read_le_u64(data, offset)?,
+            resource_group: read_le_u32(data, offset + 8)?,
+            resource_type: read_le_u32(data, offset + 12)?,
         };
-        if !is_null_resource_key(parts) {
+        if matches!(
+            parts.resource_type,
+            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN
+        ) && !is_null_resource_key(parts)
+        {
             keys.insert(key_string_from_parts(parts));
         }
     }
-    Ok(keys)
+    Some(keys)
+}
+
+fn scan_simo_legacy_keys(data: &[u8]) -> HashSet<String> {
+    // Pre-0x08 SIMO resources have no offset table: CASP keys are stored
+    // inline type-first, skin/hair keys instance-first. Scan both orders;
+    // a 32-bit type match inside outfit data is a strong signal on its own.
+    let mut keys = collect_type_first_reference_keys_for_types(
+        data,
+        &[TYPE_CASP, TYPE_FACE, TYPE_SKINTONE, TYPE_PATTERN],
+    );
+    for window in data.windows(16) {
+        let resource_type = u32::from_le_bytes(window[12..16].try_into().unwrap());
+        if !matches!(
+            resource_type,
+            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN
+        ) {
+            continue;
+        }
+        let parts = ResourceKeyParts {
+            resource_type,
+            resource_group: u32::from_le_bytes(window[8..12].try_into().unwrap()),
+            instance: u64::from_le_bytes(window[0..8].try_into().unwrap()),
+        };
+        if !is_null_resource_key(parts) && parts.instance != 0 {
+            keys.insert(key_string_from_parts(parts));
+        }
+    }
+    keys
+}
+
+fn read_simo_resource_keys(data: &[u8]) -> Result<HashSet<String>, String> {
+    // SIMO format: the TGI table count is a BYTE before version 0x15
+    // (Island Paradise) and a WORD from 0x15 on. Reading a pre-0x15 table
+    // as WORD inflates the count with the first instance byte, the table
+    // no longer fits, and the outfit used to be skipped silently.
+    let version = read_le_u32(data, 0).unwrap_or(0);
+    if version < 0x08 {
+        return Ok(scan_simo_legacy_keys(data));
+    }
+    let table_offset = read_le_u32(data, 4)
+        .and_then(|offset| (offset as usize).checked_add(8))
+        .ok_or_else(|| "Invalid SIMO resource table offset.".to_string())?;
+    let primary_header = if version >= 0x15 { 2 } else { 1 };
+    if let Some(keys) = simo_table_keys(data, table_offset, primary_header) {
+        return Ok(keys);
+    }
+    // Tolerate a misreported version before giving up on the outfit.
+    let alternate_header = if primary_header == 2 { 1 } else { 2 };
+    if let Some(keys) = simo_table_keys(data, table_offset, alternate_header) {
+        return Ok(keys);
+    }
+    let legacy = scan_simo_legacy_keys(data);
+    if !legacy.is_empty() {
+        return Ok(legacy);
+    }
+    Err("Truncated SIMO resource table.".to_string())
 }
 
 fn collect_sim_simo_fallback_keys(sim: &DBPF<'_>) -> Result<HashSet<String>, String> {
@@ -4598,10 +4696,17 @@ fn collect_sim_simo_fallback_keys(sim: &DBPF<'_>) -> Result<HashSet<String>, Str
 }
 
 fn collect_type_first_reference_keys(data: &[u8], resource_type: u32) -> HashSet<String> {
+    collect_type_first_reference_keys_for_types(data, &[resource_type])
+}
+
+fn collect_type_first_reference_keys_for_types(
+    data: &[u8],
+    resource_types: &[u32],
+) -> HashSet<String> {
     let mut keys = HashSet::new();
     for window in data.windows(16) {
         let found_type = u32::from_le_bytes(window[0..4].try_into().unwrap());
-        if found_type != resource_type {
+        if !resource_types.contains(&found_type) {
             continue;
         }
         let parts = ResourceKeyParts {
@@ -4863,6 +4968,94 @@ fn with_inferred_household(
     }
 }
 
+#[derive(Default)]
+struct SaveScanStats {
+    travel_db: bool,
+    export_dbs: usize,
+    nhds: usize,
+    simes: usize,
+    simos_readable: usize,
+    simos_failed: usize,
+    simos_referenced: usize,
+    fallback_keys: usize,
+    keys_before_official: usize,
+    official_removed: usize,
+}
+
+impl SaveScanStats {
+    fn from_files(files: &[PathBuf]) -> Self {
+        let mut stats = SaveScanStats::default();
+        for file in files {
+            let name = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if name == "traveldb.package" {
+                stats.travel_db = true;
+            } else if name.ends_with("exportdb.package") {
+                stats.export_dbs += 1;
+            }
+            if matches!(path_extension_lower(file).as_deref(), Some("nhd")) {
+                stats.nhds += 1;
+            }
+        }
+        stats
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "Scan details: TravelDB {}, {} ExportDB, {} world database(s), {} Sim record(s), {} readable outfit(s), {} unreadable outfit(s), {} outfit(s) referenced by TravelDB, {} key(s) in unreferenced outfits, {} key(s) extracted, {} removed as official game resources.",
+            if self.travel_db { "present" } else { "missing" },
+            self.export_dbs,
+            self.nhds,
+            self.simes,
+            self.simos_readable,
+            self.simos_failed,
+            self.simos_referenced,
+            self.fallback_keys,
+            self.keys_before_official,
+            self.official_removed,
+        )
+    }
+}
+
+/// Last-resort key collection for saves whose referenced Sims yield no CC:
+/// outfits (SIMO) and Sim records (SIME) can also live outside the ExportDB
+/// (TravelDB, world databases), especially in cleaned or partial saves.
+fn collect_save_rescue_keys(files: &[PathBuf]) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for file in files {
+        if !matches!(
+            path_extension_lower(file).as_deref(),
+            Some("package") | Some("nhd")
+        ) {
+            continue;
+        }
+        let Ok(bytes) = read_dbpf_bytes(&file.to_string_lossy()) else {
+            continue;
+        };
+        let Ok(package) = DBPF::new(&bytes) else {
+            continue;
+        };
+        for entry in &package.files {
+            match entry.resource_type {
+                TYPE_SIMO => {
+                    if let Ok(simo_keys) = read_simo_resource_keys(entry.data()) {
+                        keys.extend(simo_keys);
+                    }
+                }
+                TYPE_SIME => {
+                    let mut ignored_refs = HashSet::new();
+                    collect_sime_save_references(entry.data(), &mut ignored_refs, &mut keys);
+                }
+                _ => {}
+            }
+        }
+    }
+    keys
+}
+
 impl SaveGameReader {
     fn supports(path: &Path) -> bool {
         if !path.is_dir() {
@@ -4892,6 +5085,7 @@ impl SaveGameReader {
             );
         }
         let files = save_game_child_files(path)?;
+        let mut stats = SaveScanStats::from_files(&files);
         let mut keys = HashSet::new();
         let mut referenced_simos = HashSet::new();
         let mut readable_simo_count = 0usize;
@@ -4910,6 +5104,7 @@ impl SaveGameReader {
                 .iter()
                 .filter(|entry| entry.resource_type == TYPE_SIME)
             {
+                stats.simes += 1;
                 collect_sime_save_references(entry.data(), &mut referenced_simos, &mut keys);
             }
         }
@@ -4932,6 +5127,7 @@ impl SaveGameReader {
                 .filter(|entry| entry.resource_type == TYPE_SIMO)
             {
                 let Ok(simo_keys) = read_simo_resource_keys(entry.data()) else {
+                    stats.simos_failed += 1;
                     continue;
                 };
                 readable_simo_count += 1;
@@ -4945,7 +5141,7 @@ impl SaveGameReader {
         if referenced_simo_count > 0 {
             keys.extend(referenced_simo_keys);
         } else {
-            keys.extend(fallback_simo_keys);
+            keys.extend(fallback_simo_keys.iter().cloned());
         }
 
         for nhd in files
@@ -4957,10 +5153,13 @@ impl SaveGameReader {
                 .map_err(|e| format!("Invalid NHD world database {}: {e:?}", nhd.display()))?;
             for entry in &package.files {
                 match entry.resource_type {
-                    TYPE_REFS | TYPE_INV => {
-                        keys.extend(collect_type_first_reference_keys(entry.data(), TYPE_OBJD))
-                    }
-                    TYPE_OBJD => {
+                    TYPE_REFS | TYPE_INV => keys.extend(
+                        collect_type_first_reference_keys_for_types(
+                            entry.data(),
+                            SAVE_WORLD_SEED_TYPES,
+                        ),
+                    ),
+                    resource_type if is_save_seed_type(resource_type) => {
                         let key = key_string(entry);
                         if !is_null_key_string(&key) {
                             keys.insert(key);
@@ -4971,14 +5170,32 @@ impl SaveGameReader {
             }
         }
 
-        if readable_simo_count == 0 && keys.is_empty() {
-            return Err("The save game contains no readable Sim or object references.".to_string());
-        }
-        remove_official_game_keys(&mut keys)?;
+        stats.simos_readable = readable_simo_count;
+        stats.simos_referenced = referenced_simo_count;
+        stats.fallback_keys = fallback_simo_keys.len();
+        stats.keys_before_official = keys.len();
+        stats.official_removed = remove_official_game_keys(&mut keys)?;
         if keys.is_empty() {
-            return Err(
-                "The save game does not contain referenced custom-content keys.".to_string(),
-            );
+            // The TravelDB may reference only a subset of the town (or the
+            // ExportDB may be missing): rescue keys from unreferenced
+            // outfits and from SIMO/SIME records in the other save files
+            // instead of reporting a save with CC as having none.
+            let mut rescued = fallback_simo_keys.clone();
+            rescued.extend(collect_save_rescue_keys(&files));
+            remove_official_game_keys(&mut rescued)?;
+            keys = rescued;
+        }
+        if keys.is_empty() {
+            if readable_simo_count == 0 {
+                return Err(format!(
+                    "The save game contains no readable Sim or object references. {}",
+                    stats.describe()
+                ));
+            }
+            return Err(format!(
+                "The save game does not contain referenced custom-content keys. {}",
+                stats.describe()
+            ));
         }
         Ok(keys)
     }
@@ -4990,6 +5207,7 @@ impl SaveGameReader {
             );
         }
         let files = save_game_child_files(path)?;
+        let mut stats = SaveScanStats::from_files(&files);
         let mut all_keys = HashSet::new();
         let mut usage = Vec::new();
         let mut referenced_simos: HashMap<(u32, u64), Vec<UsageContext>> = HashMap::new();
@@ -5010,6 +5228,7 @@ impl SaveGameReader {
                 .iter()
                 .filter(|entry| entry.resource_type == TYPE_SIME)
             {
+                stats.simes += 1;
                 let sim_id = entry.instance;
                 known_sim_ids.insert(sim_id);
                 let context = UsageContext::Sim {
@@ -5060,6 +5279,7 @@ impl SaveGameReader {
                 .filter(|entry| entry.resource_type == TYPE_SIMO)
             {
                 let Ok(simo_keys) = read_simo_resource_keys(entry.data()) else {
+                    stats.simos_failed += 1;
                     continue;
                 };
                 readable_simo_count += 1;
@@ -5078,7 +5298,7 @@ impl SaveGameReader {
             }
         }
         if referenced_simo_count == 0 {
-            for key in fallback_simo_keys {
+            for key in fallback_simo_keys.iter().cloned() {
                 all_keys.insert(key.clone());
                 add_usage_reference(&mut usage, key, UsageContext::Unresolved);
             }
@@ -5103,12 +5323,17 @@ impl SaveGameReader {
             for entry in &package.files {
                 let (object_keys, object_context) = match entry.resource_type {
                     TYPE_REFS => (
-                        collect_type_first_reference_keys(entry.data(), TYPE_OBJD),
+                        collect_type_first_reference_keys_for_types(
+                            entry.data(),
+                            SAVE_WORLD_SEED_TYPES,
+                        ),
                         context.clone(),
                     ),
                     TYPE_INV => {
-                        let object_keys =
-                            collect_type_first_reference_keys(entry.data(), TYPE_OBJD);
+                        let object_keys = collect_type_first_reference_keys_for_types(
+                            entry.data(),
+                            SAVE_WORLD_SEED_TYPES,
+                        );
                         let object_context = households_by_id
                             .get(&entry.instance)
                             .map(|household_name| UsageContext::HouseholdObjects {
@@ -5132,7 +5357,7 @@ impl SaveGameReader {
                             .unwrap_or_else(|| context.clone());
                         (object_keys, object_context)
                     }
-                    TYPE_OBJD => {
+                    resource_type if is_save_seed_type(resource_type) => {
                         let key = key_string(entry);
                         let keys = if is_null_key_string(&key) {
                             HashSet::new()
@@ -5150,17 +5375,39 @@ impl SaveGameReader {
             }
         }
 
-        if readable_simo_count == 0 && all_keys.is_empty() {
-            return Err("The save game contains no readable Sim or object references.".to_string());
-        }
+        stats.simos_readable = readable_simo_count;
+        stats.simos_referenced = referenced_simo_count;
+        stats.fallback_keys = fallback_simo_keys.len();
+        stats.keys_before_official = all_keys.len();
         let mut filtered = all_keys.clone();
-        remove_official_game_keys(&mut filtered)?;
+        stats.official_removed = remove_official_game_keys(&mut filtered)?;
+        if filtered.is_empty() {
+            // Same rescue as resource_keys: referenced Sims yielding no CC
+            // must not hide CC sitting in unreferenced outfits or in
+            // SIMO/SIME records outside the ExportDB.
+            let mut rescued = fallback_simo_keys.clone();
+            rescued.extend(collect_save_rescue_keys(&files));
+            remove_official_game_keys(&mut rescued)?;
+            for key in rescued {
+                all_keys.insert(key.clone());
+                add_usage_reference(&mut usage, key, UsageContext::Unresolved);
+            }
+            filtered = all_keys.clone();
+            remove_official_game_keys(&mut filtered)?;
+        }
         let mut data = InputUsageData { all_keys, usage };
         filter_usage_to_keys(&mut data, &filtered);
         if data.all_keys.is_empty() {
-            return Err(
-                "The save game does not contain referenced custom-content keys.".to_string(),
-            );
+            if readable_simo_count == 0 {
+                return Err(format!(
+                    "The save game contains no readable Sim or object references. {}",
+                    stats.describe()
+                ));
+            }
+            return Err(format!(
+                "The save game does not contain referenced custom-content keys. {}",
+                stats.describe()
+            ));
         }
         Ok(data)
     }
@@ -5348,12 +5595,7 @@ fn collect_official_game_resource_keys(root: &Path) -> HashSet<String> {
                 package
                     .files
                     .iter()
-                    .filter(|entry| {
-                        matches!(
-                            entry.resource_type,
-                            TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
-                        )
-                    })
+                    .filter(|entry| is_save_seed_type(entry.resource_type))
                     .map(key_string)
                     .filter(|key| !is_null_key_string(key)),
             );
@@ -5430,12 +5672,7 @@ impl HouseholdReader {
         let mut keys = package
             .files
             .iter()
-            .filter(|entry| {
-                matches!(
-                    entry.resource_type,
-                    TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_OBJD
-                )
-            })
+            .filter(|entry| is_save_seed_type(entry.resource_type))
             .map(key_string)
             .filter(|key| !is_null_key_string(key))
             .collect::<HashSet<_>>();
@@ -5690,14 +5927,13 @@ fn build_logical_items(package: &DBPF<'_>) -> Vec<ResourceItem> {
         package
             .files
             .iter()
-            .filter(|entry| entry.resource_type == TYPE_PATTERN)
-            .map(|entry| build_item(package, entry, &name_map)),
-    );
-    items.extend(
-        package
-            .files
-            .iter()
-            .filter(|entry| entry.resource_type == TYPE_OBJD)
+            .filter(|entry| {
+                is_save_seed_type(entry.resource_type)
+                    && !matches!(
+                        entry.resource_type,
+                        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE
+                    )
+            })
             .map(|entry| build_item(package, entry, &name_map)),
     );
 
@@ -5721,10 +5957,7 @@ fn fallback_items_from_matches(
         .files
         .iter()
         .filter(|entry| {
-            matches!(
-                entry.resource_type,
-                TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN | TYPE_OBJD | TYPE_XML
-            )
+            is_save_seed_type(entry.resource_type) || entry.resource_type == TYPE_XML
         })
         .filter(|entry| find_keys.contains(&key_string(entry)))
         .map(|entry| build_item(package, entry, &name_map))
@@ -5771,10 +6004,7 @@ fn exact_matched_keys(package: &DBPF<'_>, find_keys: &HashSet<String>) -> Vec<St
 }
 
 fn is_safe_logical_identifier(parts: ResourceKeyParts) -> bool {
-    matches!(
-        parts.resource_type,
-        TYPE_CASP | TYPE_FACE | TYPE_SKINTONE | TYPE_PATTERN | TYPE_OBJD
-    )
+    is_save_seed_type(parts.resource_type)
 }
 
 fn logical_identities_for_key(base_key: &str) -> Vec<String> {
@@ -8081,6 +8311,23 @@ mod tests {
         data
     }
 
+    fn simo_fixture_version(version: u32, keys: &[ResourceKeyParts]) -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend(version.to_le_bytes());
+        data.extend(0u32.to_le_bytes());
+        if version >= 0x15 {
+            data.extend((keys.len() as u16).to_le_bytes());
+        } else {
+            data.push(keys.len() as u8);
+        }
+        for key in keys {
+            data.extend(key.instance.to_le_bytes());
+            data.extend(key.resource_group.to_le_bytes());
+            data.extend(key.resource_type.to_le_bytes());
+        }
+        data
+    }
+
     fn famd_fixture(name: &str) -> Vec<u8> {
         let words = name.encode_utf16().collect::<Vec<_>>();
         let mut data = vec![0; 16];
@@ -8407,6 +8654,156 @@ mod tests {
         assert!(keys.contains(&key_string_from_parts(inventory_object)));
         assert!(!keys.contains(&key_string_from_parts(stale_casp)));
         assert_eq!(keys.len(), 5);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+
+    #[test]
+    fn simo_pre_0x15_byte_count_is_read() {
+        // Pre-Island-Paradise outfits store the TGI count as a byte. Reading
+        // it as a word used to inflate the count with the first instance
+        // byte (0xAB here) and the outfit was skipped silently.
+        let casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0xAB,
+        };
+        for version in [0x08, 0x0E, 0x14] {
+            let keys = read_simo_resource_keys(&simo_fixture_version(version, &[casp])).unwrap();
+            assert_eq!(
+                keys,
+                HashSet::from([key_string_from_parts(casp)]),
+                "version {version:#x}"
+            );
+        }
+        let keys = read_simo_resource_keys(&simo_fixture_version(0x15, &[casp])).unwrap();
+        assert_eq!(keys, HashSet::from([key_string_from_parts(casp)]));
+    }
+
+    #[test]
+    fn simo_legacy_inline_keys_are_scanned() {
+        let casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x1234,
+        };
+        let mut data = 0x07u32.to_le_bytes().to_vec();
+        data.extend(type_first_tgi_fixture(&[casp]));
+        let keys = read_simo_resource_keys(&data).unwrap();
+        assert!(keys.contains(&key_string_from_parts(casp)));
+    }
+
+    #[test]
+    fn save_rescues_unreferenced_outfits_when_referenced_yield_no_cc() {
+        let temp = temporary_test_dir("save_rescue_fallback");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let referenced_simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x100,
+        };
+        let cc_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x300,
+        };
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[(TYPE_SIME, 1, &tgi_sime_fixture(&[referenced_simo]))],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[
+                (TYPE_SIMO, referenced_simo.instance, &simo_fixture(&[])),
+                (TYPE_SIMO, 0x999, &simo_fixture(&[cc_casp])),
+            ],
+        );
+        write_test_package(&save.join("Sunset Valley.nhd"), &[(TYPE_REFS, 1, b"")]);
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&key_string_from_parts(cc_casp)));
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        assert!(usage.all_keys.contains(&key_string_from_parts(cc_casp)));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_rescues_outfits_outside_exportdb() {
+        // Cleaned/partial save: no ExportDB at all, outfit lives in TravelDB.
+        let temp = temporary_test_dir("save_rescue_traveldb_simo");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let cc_casp = ResourceKeyParts {
+            resource_type: TYPE_CASP,
+            resource_group: 0,
+            instance: 0x300,
+        };
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[
+                (TYPE_SIME, 1, b""),
+                (TYPE_SIMO, 0x100, &simo_fixture(&[cc_casp])),
+            ],
+        );
+        write_test_package(&save.join("Sunset Valley.nhd"), &[(TYPE_REFS, 1, b"")]);
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&key_string_from_parts(cc_casp)));
+        let usage = SaveGameReader::usage_data(&save).unwrap();
+        assert!(usage.all_keys.contains(&key_string_from_parts(cc_casp)));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_pattern_and_build_catalog_cc_are_seeds() {
+        let temp = temporary_test_dir("save_pattern_build_seeds");
+        let save = temp.join("Sunset Valley.sims3");
+        create_dir_all(&save).unwrap();
+        let pattern = ResourceKeyParts {
+            resource_type: TYPE_PATTERN,
+            resource_group: 0,
+            instance: 0x400,
+        };
+        let wall = ResourceKeyParts {
+            resource_type: TYPE_CWAL,
+            resource_group: 0,
+            instance: 0x500,
+        };
+        let simo = ResourceKeyParts {
+            resource_type: TYPE_SIMO,
+            resource_group: 0,
+            instance: 0x100,
+        };
+        write_test_package(
+            &save.join("TravelDB.package"),
+            &[(TYPE_SIME, 1, &tgi_sime_fixture(&[simo]))],
+        );
+        write_test_package(
+            &save.join("SunsetExportDB.package"),
+            &[(TYPE_SIMO, simo.instance, &simo_fixture(&[pattern]))],
+        );
+        write_test_package(
+            &save.join("Sunset Valley.nhd"),
+            &[(TYPE_REFS, 1, &type_first_tgi_fixture(&[wall]))],
+        );
+
+        let keys = SaveGameReader::resource_keys(&save).unwrap();
+        assert!(keys.contains(&key_string_from_parts(pattern)));
+        assert!(keys.contains(&key_string_from_parts(wall)));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn save_empty_error_carries_scan_diagnostics() {
+        let temp = temporary_test_dir("save_empty_diagnostics");
+        let save = temp.join("Sunset Valley.sims3");
+        write_minimal_save_folder(&save);
+        let error = SaveGameReader::usage_data(&save).unwrap_err();
+        assert!(error.contains("does not contain referenced custom-content keys"));
+        assert!(error.contains("Scan details:"));
+        assert!(error.contains("1 ExportDB"));
+        assert!(error.contains("1 world database(s)"));
         std::fs::remove_dir_all(temp).unwrap();
     }
 
