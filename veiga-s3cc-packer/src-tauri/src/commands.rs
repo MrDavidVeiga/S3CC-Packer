@@ -325,6 +325,10 @@ pub struct FoundPreviewResult {
 struct ProgressPayload {
     progress: u8,
     message: String,
+    // Running package count during a scan (0/0 when not counting), shown like
+    // S3CC Manager ("1,562 / 1,562").
+    processed: usize,
+    total: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -455,6 +459,39 @@ fn scan_files_parallel<F>(
         if let Some(target) = saved_sim_candidates.as_deref_mut() {
             target.extend(saved);
         }
+    }
+}
+
+/// Same parallel scan, but reports a running package count (processed/total)
+/// across sources so the UI can show "X / Y" like S3CC Manager. Emission is
+/// throttled to avoid flooding the event channel from the worker threads.
+fn scan_files_parallel_counted<F>(
+    files: Vec<PathBuf>,
+    results: &mut Vec<DetectedCandidate>,
+    app: &AppHandle,
+    processed: &std::sync::atomic::AtomicUsize,
+    total: usize,
+    message: &str,
+    scan: F,
+) where
+    F: Fn(&Path, &mut Vec<DetectedCandidate>, Option<&mut Vec<SavedSimCandidate>>) + Sync,
+{
+    use rayon::prelude::*;
+    use std::sync::atomic::Ordering;
+    let per_file: Vec<Vec<DetectedCandidate>> = files
+        .par_iter()
+        .map(|path| {
+            let mut found = Vec::new();
+            scan(path, &mut found, None);
+            let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
+            if done % 16 == 0 || done == total {
+                emit_scan_progress(app, done, total, message);
+            }
+            found
+        })
+        .collect();
+    for found in per_file {
+        results.extend(found);
     }
 }
 
@@ -4260,6 +4297,27 @@ fn emit_progress(app: &AppHandle, progress: u8, message: impl Into<String>) {
         ProgressPayload {
             progress,
             message: message.into(),
+            processed: 0,
+            total: 0,
+        },
+    );
+}
+
+/// Progress tied to a running package count, like S3CC Manager. The percentage
+/// is derived from processed/total so the bar advances smoothly.
+fn emit_scan_progress(app: &AppHandle, processed: usize, total: usize, message: impl Into<String>) {
+    let progress = if total == 0 {
+        0
+    } else {
+        ((processed.min(total) as f64 / total as f64) * 100.0).round() as u8
+    };
+    let _ = app.emit(
+        "verify-progress",
+        ProgressPayload {
+            progress,
+            message: message.into(),
+            processed,
+            total,
         },
     );
 }
@@ -7689,81 +7747,134 @@ fn verify_non_sim_ccs_legacy(
     let mut results = Vec::new();
     emit_progress(app, 10, "Reading the selected Sim or Lot...");
 
-    if let Some(mods_folder) = payload.mods_folder.as_deref() {
-        emit_progress(app, 25, "Scanning Mods/Packages...");
-        let files = collect_scan_files(mods_folder, &["package"]);
-        scan_files_parallel(files, &mut results, None, |path, results, saved| {
+    // Collect every file first so the running count has a real total, like the
+    // Manager's "X / Y" package counter.
+    let mods_files = payload
+        .mods_folder
+        .as_deref()
+        .map(|folder| collect_scan_files(folder, &["package"]))
+        .unwrap_or_default();
+    let downloads_files = if source_is_enabled(payload, "downloads") {
+        payload
+            .downloads_folder
+            .as_deref()
+            .filter(|folder| Path::new(folder).is_dir())
+            .map(|folder| collect_scan_files(folder, &["sims3pack"]))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let dcbackup_files = if source_is_enabled(payload, "dcbackup") {
+        payload
+            .dcbackup_folder
+            .as_deref()
+            .filter(|folder| Path::new(folder).is_dir())
+            .map(|folder| collect_scan_files(folder, &["package"]))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let dccache_files = if source_is_enabled(payload, "dccache") {
+        payload
+            .dccache_folder
+            .as_deref()
+            .filter(|folder| Path::new(folder).is_dir())
+            .map(|folder| collect_scan_files(folder, &["dbc", "ebc"]))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
-            let relative_dir = mods_output_relative_dir(Path::new(mods_folder), path);
+    let total_files =
+        mods_files.len() + downloads_files.len() + dcbackup_files.len() + dccache_files.len();
+    let processed = std::sync::atomic::AtomicUsize::new(0);
+    emit_scan_progress(app, 0, total_files, "Analyzing packages...");
 
-            scan_package_container(
-                path,
-                "mods",
-                &relative_dir,
-                false,
-                false,
-                &find_keys,
-                results,
-                saved,
-                &payload.language,
-            );
-        });
+    if let (Some(mods_folder), false) = (payload.mods_folder.as_deref(), mods_files.is_empty()) {
+        scan_files_parallel_counted(
+            mods_files,
+            &mut results,
+            app,
+            &processed,
+            total_files,
+            "Scanning Mods/Packages...",
+            |path, results, saved| {
+                let relative_dir = mods_output_relative_dir(Path::new(mods_folder), path);
+                scan_package_container(
+                    path,
+                    "mods",
+                    &relative_dir,
+                    false,
+                    false,
+                    &find_keys,
+                    results,
+                    saved,
+                    &payload.language,
+                );
+            },
+        );
     }
 
-    if source_is_enabled(payload, "downloads") {
-        if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
-            if Path::new(downloads_folder).is_dir() {
-                emit_progress(app, 55, "Scanning Downloads...");
-                let files = collect_scan_files(downloads_folder, &["sims3pack"]);
-                scan_files_parallel(files, &mut results, None, |path, results, saved| {
-                    scan_downloads_container(path, false, &find_keys, results, saved, &payload.language);
-                });
-            }
-        }
+    if !downloads_files.is_empty() {
+        scan_files_parallel_counted(
+            downloads_files,
+            &mut results,
+            app,
+            &processed,
+            total_files,
+            "Scanning Downloads...",
+            |path, results, saved| {
+                scan_downloads_container(path, false, &find_keys, results, saved, &payload.language);
+            },
+        );
     }
 
-    if source_is_enabled(payload, "dcbackup") {
-        if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
-            if Path::new(dcbackup_folder).is_dir() {
-                emit_progress(app, 72, "Scanning DCBackup...");
-                let files = collect_scan_files(dcbackup_folder, &["package"]);
-                scan_files_parallel(files, &mut results, None, |path, results, saved| {
-                    scan_package_container(
-                        path,
-                        "dcbackup",
-                        "Packages/Packages (DCBackup)",
-                        false,
-                        false,
-                        &find_keys,
-                        results,
-                        saved,
-                        &payload.language,
-                    );
-                });
-            }
-        }
+    if !dcbackup_files.is_empty() {
+        scan_files_parallel_counted(
+            dcbackup_files,
+            &mut results,
+            app,
+            &processed,
+            total_files,
+            "Scanning DCBackup...",
+            |path, results, saved| {
+                scan_package_container(
+                    path,
+                    "dcbackup",
+                    "Packages/Packages (DCBackup)",
+                    false,
+                    false,
+                    &find_keys,
+                    results,
+                    saved,
+                    &payload.language,
+                );
+            },
+        );
     }
 
-    if source_is_enabled(payload, "dccache") {
-        if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
-            if Path::new(dccache_folder).is_dir() {
-                emit_progress(app, 88, "Scanning DCCache...");
-                let files = collect_scan_files(dccache_folder, &["dbc", "ebc"]);
-                scan_files_parallel(files, &mut results, None, |path, results, saved| {
-                    scan_package_container(
-                        path,
-                        "dccache",
-                        "Packages/Packages (DCCache)",
-                        true,
-                        false,
-                        &find_keys,
-                        results,
-                        saved,
-                        &payload.language,
-                    );
-                });
-            }
-        }
+    if !dccache_files.is_empty() {
+        scan_files_parallel_counted(
+            dccache_files,
+            &mut results,
+            app,
+            &processed,
+            total_files,
+            "Scanning DCCache...",
+            |path, results, saved| {
+                scan_package_container(
+                    path,
+                    "dccache",
+                    "Packages/Packages (DCCache)",
+                    true,
+                    false,
+                    &find_keys,
+                    results,
+                    saved,
+                    &payload.language,
+                );
+            },
+        );
     }
 
     let candidate_count = results.len();
@@ -7774,7 +7885,7 @@ fn verify_non_sim_ccs_legacy(
         candidate_count.saturating_sub(items.len()),
         None,
     );
-    emit_progress(app, 100, "Done.");
+    emit_scan_progress(app, total_files, total_files, "Done.");
     Ok(VerifyResult { items, stats })
 }
 

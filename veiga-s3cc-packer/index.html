@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="./src/winui-layout-recovery.css" />
     <link rel="stylesheet" href="./src/splitter-parity.css" />
       <link rel="stylesheet" href="./src/winui3-strict.css" />
+    <link rel="stylesheet" href="./src/manager-parity.css" />
   </head>
   <body class="release-v1">
     <div class="app-shell">
@@ -161,6 +162,7 @@
               <div id="progress-bar" class="progress-fill"></div>
             </div>
             <div id="progress-value" class="progress-value">0%</div>
+            <div id="progress-count" class="progress-count hidden"></div>
           </div>
 
           <div id="results-state" class="panel-state hidden">
@@ -218,10 +220,13 @@
             </div>
 
             <div class="footer-actions">
-              <button id="export-btn" class="primary-btn"></button>
-              <button id="zip-btn" class="primary-btn"></button>
-              <button id="cc-links-btn" class="primary-btn"></button>
-              <button id="clear-btn" class="danger-btn"></button>
+              <div class="footer-actions-buttons">
+                <button id="export-btn" class="primary-btn"></button>
+                <button id="zip-btn" class="primary-btn"></button>
+                <button id="cc-links-btn" class="primary-btn"></button>
+                <button id="clear-btn" class="danger-btn"></button>
+              </div>
+              <div class="footer-actions-spacer" aria-hidden="true"></div>
             </div>
           </div>
         </section>
@@ -238,7 +243,6 @@
             </div>
             <div class="library-tools">
               <input id="library-search" class="text-input library-search" type="text" autocomplete="off" spellcheck="false" />
-              <button id="library-refresh-btn" class="secondary-btn" type="button"></button>
             </div>
           </div>
 
@@ -298,7 +302,6 @@
             <strong id="save-list-title" class="save-toolbar-title">Save Games</strong>
             <div class="library-tools">
               <input id="save-search" class="text-input library-search" type="text" autocomplete="off" spellcheck="false" />
-              <button id="save-refresh-btn" class="secondary-btn" type="button"></button>
             </div>
           </div>
           <footer class="social-footer winui-social-footer">

@@ -10,7 +10,10 @@ test("WinUI 3 geometry stylesheet loads after every previous CSS layer", () => {
   const head = html.slice(0, html.indexOf("</head>"));
   const cssLinks = [...head.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map(x => x[1]);
   assert.ok(cssLinks.length, "No stylesheets in HTML");
-  assert.equal(cssLinks.at(-1), "./src/winui3-strict.css");
+  // winui3-strict.css loads after every earlier layer; only manager-parity.css
+  // (the Manager "Recursos"/social parity overrides) is allowed to follow it.
+  assert.equal(cssLinks.at(-1), "./src/manager-parity.css");
+  assert.equal(cssLinks.at(-2), "./src/winui3-strict.css");
 });
 
 test("Microsoft ControlCornerRadius 4px, OverlayCornerRadius 8px, joined edges 0px", () => {

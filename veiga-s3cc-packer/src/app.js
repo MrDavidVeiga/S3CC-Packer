@@ -589,6 +589,8 @@ const state = {
   isVerifying: false,
   verifyProgress: 0,
   verifyMessage: "",
+  verifyProcessed: 0,
+  verifyTotal: 0,
   isZipping: false,
   zipProgress: 0,
   zipMessage: "",
@@ -692,6 +694,7 @@ const el = {
   progressMessage: document.querySelector("#progress-message"),
   progressBar: document.querySelector("#progress-bar"),
   progressValue: document.querySelector("#progress-value"),
+  progressCount: document.querySelector("#progress-count"),
   operationProgress: document.querySelector("#operation-progress"),
   operationProgressTitle: document.querySelector("#operation-progress-title"),
   operationProgressText: document.querySelector("#operation-progress-text"),
@@ -715,7 +718,6 @@ const el = {
   previewCard: document.querySelector("#preview-card"),
   libraryTabs: document.querySelectorAll("[data-library-kind]"),
   librarySearch: document.querySelector("#library-search"),
-  libraryRefreshBtn: document.querySelector("#library-refresh-btn"),
   libraryGrid: document.querySelector("#library-grid"),
   libraryPreview: document.querySelector("#library-preview"),
   libraryPreviewThumb: document.querySelector("#library-preview-thumb"),
@@ -725,7 +727,6 @@ const el = {
   libraryPreviewMeta: document.querySelector("#library-preview-meta"),
   libraryAnalyzeBtn: document.querySelector("#library-analyze-btn"),
   saveListTitle: document.querySelector("#save-list-title"),
-  saveRefreshBtn: document.querySelector("#save-refresh-btn"),
   saveSearch: document.querySelector("#save-search"),
   saveList: document.querySelector("#save-list"),
   saveDetail: document.querySelector("#save-detail"),
@@ -1081,6 +1082,7 @@ function render() {
   const currentProgress = state.isZipping ? state.zipProgress : state.verifyProgress;
   el.progressBar.style.width = `${currentProgress}%`;
   el.progressValue.textContent = `${currentProgress}%`;
+  renderScanCount();
 
   const visibleItems = getVisibleFoundItems();
   const visibleCountLabel = visibleItems.length === state.foundItems.length
@@ -1163,17 +1165,23 @@ function renderList() {
     button.className = "package-main";
     button.title = item.path;
     const category = primaryContentCategory(item);
-    const meta = [category ? filterLabel(category) : "", item.sourceType || ""].filter(Boolean).join(" · ");
+    const categoryLabel = category ? filterLabel(category) : "";
     const usageLabel = String(item.usageLabel || "").trim();
-    button.innerHTML = '<div class="package-name"></div><div class="package-meta"></div><div class="package-usage"></div>';
+    button.innerHTML = '<div class="package-name"></div><div class="package-usage"></div>';
     button.querySelector(".package-name").textContent = item.name;
-    button.querySelector(".package-meta").textContent = meta;
     const usageNode = button.querySelector(".package-usage");
     usageNode.textContent = usageLabel;
     usageNode.classList.toggle("hidden", !usageLabel);
     button.addEventListener("click", () => loadPreview(item));
 
-    row.append(checkboxWrap, button);
+    // The CC type goes in the right-hand "Category" column (not the source
+    // folder); nothing about the containing folder is shown.
+    const categoryNode = document.createElement("span");
+    categoryNode.className = "package-category";
+    categoryNode.textContent = categoryLabel;
+    categoryNode.title = categoryLabel;
+
+    row.append(checkboxWrap, button, categoryNode);
     el.packageList.appendChild(row);
   }
 }
@@ -1896,11 +1904,34 @@ function renderPreservingAnalysisScroll(owner = state.analysisOwner) {
   if (scrollNode && scrollTop !== null) scrollNode.scrollTop = scrollTop;
 }
 
+function scanCountLocale() {
+  const code = (document.getElementById("lang-current-code")?.textContent || "en")
+    .trim()
+    .toLowerCase();
+  return code === "pt" ? "pt-BR" : code === "es" ? "es-ES" : "en-US";
+}
+
+// Running "X / Y" package count during a scan, like S3CC Manager.
+function renderScanCount() {
+  if (!el.progressCount) return;
+  const total = state.isZipping ? 0 : Number(state.verifyTotal || 0);
+  const processed = Math.min(Number(state.verifyProcessed || 0), total || Number.MAX_SAFE_INTEGER);
+  if (total > 0) {
+    const locale = scanCountLocale();
+    el.progressCount.textContent = `${processed.toLocaleString(locale)} / ${total.toLocaleString(locale)}`;
+    el.progressCount.classList.remove("hidden");
+  } else {
+    el.progressCount.textContent = "";
+    el.progressCount.classList.add("hidden");
+  }
+}
+
 function updateProgressUi(progress, message) {
   const value = Math.max(0, Math.min(100, Number(progress) || 0));
   el.progressBar.style.width = `${value}%`;
   el.progressValue.textContent = `${value}%`;
   if (message) el.progressMessage.textContent = message;
+  renderScanCount();
   syncOperationProgress();
 }
 
@@ -2041,6 +2072,8 @@ async function verify(options = {}) {
   state.isVerifying = true;
   state.verifyProgress = 0;
   state.verifyMessage = "";
+  state.verifyProcessed = 0;
+  state.verifyTotal = 0;
   state.isZipping = false;
   state.zipProgress = 0;
   state.zipMessage = "";
@@ -2526,7 +2559,6 @@ function renderLibrary() {
     button.textContent = t(key);
     button.classList.toggle("active", kind === state.library.kind);
   });
-  el.libraryRefreshBtn.textContent = t("refresh");
   el.librarySearch.placeholder = t("librarySearch");
   if (document.activeElement !== el.librarySearch) el.librarySearch.value = state.library.search;
   el.libraryGrid.setAttribute("aria-busy", String(state.library.loading));
@@ -2610,7 +2642,6 @@ function currentSaveItems() {
 function renderSaves() {
   if (!el.saveList) return;
   if (el.saveListTitle) el.saveListTitle.textContent = t("saveGames");
-  el.saveRefreshBtn.textContent = t("refresh");
   if (el.saveSearch) {
     el.saveSearch.placeholder = t("saveSearch");
     if (document.activeElement !== el.saveSearch) el.saveSearch.value = state.saves.search;
@@ -2693,6 +2724,8 @@ async function setupProgressListener() {
   await listen("verify-progress", (event) => {
     state.verifyProgress = Number(event.payload.progress || 0);
     if (event.payload.message) state.verifyMessage = event.payload.message;
+    state.verifyProcessed = Number(event.payload.processed || 0);
+    state.verifyTotal = Number(event.payload.total || 0);
     updateProgressUi(state.verifyProgress, state.verifyMessage || t("scanning"));
   });
 }
@@ -2852,7 +2885,6 @@ function setupEvents() {
     if (!visible.some((item) => item.id === state.library.selectedId)) state.library.selectedId = visible[0]?.id || "";
     renderLibrary();
   });
-  el.libraryRefreshBtn?.addEventListener("click", scanLibrary);
   el.libraryAnalyzeBtn?.addEventListener("click", analyzeLibrarySelection);
   el.analysisResultsClose?.addEventListener("click", closeAnalysisResultsModal);
   document.addEventListener("keydown", (event) => {
@@ -2871,7 +2903,6 @@ function setupEvents() {
   el.analysisResultsOverlay?.addEventListener("click", (event) => {
     if (event.target === el.analysisResultsOverlay) closeAnalysisResultsModal();
   });
-  el.saveRefreshBtn?.addEventListener("click", scanSaveGames);
   el.saveSearch?.addEventListener("input", (event) => {
     state.saves.search = event.currentTarget.value;
     const visible = currentSaveItems();

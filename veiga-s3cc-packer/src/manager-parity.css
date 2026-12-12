@@ -1,0 +1,123 @@
+/* Manager parity for the Standard tab "Recursos" results box.
+ * Loaded last so it wins over winui3-strict.css at equal specificity.
+ * Mirrors S3CC Manager's "Analyze before organizing" list box and footer. */
+
+/* #1 — Action buttons sit below the CC list box only (list column),
+ * with a spacer under the preview column, like the Manager plan footer. */
+body.release-v1 #results-state .footer-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(185px, 24vw, 360px);
+  gap: clamp(8px, 1.1vw, 16px);
+  margin-top: 10px;
+}
+body.release-v1 #results-state .footer-actions-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+body.release-v1 #results-state .footer-actions-spacer {
+  min-width: 0;
+}
+@media (max-width: 980px) {
+  body.release-v1 #results-state .footer-actions {
+    grid-template-columns: minmax(0, 1fr) clamp(185px, 24vw, 260px);
+  }
+}
+
+/* #3 — Text size, padding, radius and scroll of the box match the Manager's
+ * "Analyze before organizing" list (16px base; the Packer's global 14px does
+ * not apply inside this box). */
+html[data-theme-choice] body.release-v1 #results-state .results-grid {
+  font-size: 16px;
+}
+html[data-theme-choice] body.release-v1 #results-state .list-card,
+html[data-theme-choice] body.release-v1 #results-state .preview-card {
+  border-radius: 4px;
+}
+html[data-theme-choice] body.release-v1 #results-state .list-header {
+  padding: 14px 14px 10px;
+  font-size: .78rem;
+}
+html[data-theme-choice] body.release-v1 #results-state .package-list {
+  gap: 10px;
+  padding: 8px;
+}
+html[data-theme-choice] body.release-v1 #results-state .package-row {
+  padding: 10px 9px;
+  font-size: 16px;
+}
+html[data-theme-choice] body.release-v1 #results-state .package-row .package-name {
+  font-size: 1rem;
+}
+html[data-theme-choice] body.release-v1 #results-state .package-row .package-meta {
+  font-size: .78rem;
+}
+
+/* #6 — Running package count during a scan, styled like the Manager's
+ * "1,562 / 1,562" counter. */
+body.release-v1 #progress-state .progress-count {
+  padding: 5px 0 2px;
+  text-align: center;
+  color: var(--text);
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+body.release-v1 #progress-state .progress-count.hidden {
+  display: none;
+}
+
+/* #7 + #8 — CC type in the right "Category" column (never the source folder),
+ * and the "Package" header starts exactly where the CC title starts. The row
+ * and the header share the same column grid, gap and side padding, so the two
+ * columns line up. */
+html[data-theme-choice] body.release-v1 #results-state .package-row {
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 9px;
+}
+html[data-theme-choice] body.release-v1 #results-state .list-header {
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 14px 9px 10px;
+  align-items: end;
+}
+html[data-theme-choice] body.release-v1 #results-state .list-header-category {
+  justify-self: end;
+  text-align: right;
+}
+html[data-theme-choice] body.release-v1 #results-state .package-category {
+  justify-self: end;
+  align-self: center;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+  font-size: .78rem;
+}
+/* Zero the button's own padding so the CC title starts exactly at the grid
+ * column edge, lining up with the "Package" header (#8). */
+html[data-theme-choice] body.release-v1 #results-state .package-row .package-main {
+  padding: 0;
+}
+
+/* #5 — Social icons match S3CC Manager exactly: secondary color at rest and
+ * the theme-accent hover with a -2px lift. This overrides two conflicting
+ * rules that made the Packer differ — winui-layout-recovery's
+ * `li a:not(:hover):not(:focus-visible) { color: primary !important }` (which
+ * darkened the resting icons) and winui3-strict's `a { transform: none
+ * !important }` (which cancelled the hover lift). */
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:not(:hover):not(:focus-visible) {
+  color: var(--winui-text-secondary) !important;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:hover,
+html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list li a:focus-visible {
+  color: var(--theme-icon-hover) !important;
+  background: var(--accent-low) !important;
+  border-color: var(--accent-outline) !important;
+  transform: translateY(-2px) !important;
+}
