@@ -188,3 +188,16 @@ html[data-theme-choice] body.release-v1 :is(
     box-shadow: none !important;
   }
 }
+
+/* Fluent disabled buttons: a flat neutral fill + faded text, theme-aware
+ * (derived from the primary text color so it flips with light/dark), instead
+ * of the old dimmed-accent look. */
+html[data-theme-choice] body.release-v1 :is(.primary-btn, .secondary-btn, .danger-btn, .mode-btn):disabled,
+html[data-theme-choice] body.release-v1 :is(.primary-btn, .secondary-btn, .danger-btn, .mode-btn)[disabled],
+html[data-theme-choice] body.release-v1 :is(.primary-btn, .secondary-btn, .danger-btn, .mode-btn)[aria-disabled="true"] {
+  background: color-mix(in srgb, var(--winui-text-primary) 6%, transparent) !important;
+  color: color-mix(in srgb, var(--winui-text-primary) 36%, transparent) !important;
+  border-color: color-mix(in srgb, var(--winui-text-primary) 10%, transparent) !important;
+  opacity: 1 !important;
+  box-shadow: none !important;
+}
