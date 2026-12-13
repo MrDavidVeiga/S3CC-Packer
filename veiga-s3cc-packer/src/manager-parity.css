@@ -141,3 +141,50 @@ html[data-theme-choice] body.release-v1 .cc-links-list-header {
 html[data-theme-choice] body.release-v1 #results-state .list-header {
   padding: 10px 9px 8px !important;
 }
+
+/* ===== WinUI 3 / Fluent 2 focus fidelity =====
+ * Replaces the old hardcoded black outline + white halo with the proper
+ * Fluent focus visuals: a theme-aware high-contrast double ring on controls,
+ * and the 2px accent underline on text fields. */
+
+/* Controls (buttons, dropdowns, checkboxes, links, tabbable items): Fluent
+ * double ring = 1px inner surface gap + 2px outer ring in the primary text
+ * color (near-black in light, near-white in dark). */
+html[data-theme-choice] body.release-v1 :is(
+  button, select, a, summary,
+  [role="button"], [role="option"], [role="menuitemradio"], [role="tab"],
+  input[type="checkbox"], input[type="radio"],
+  [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: 2px solid transparent !important;
+  outline-offset: 1px !important;
+  box-shadow: 0 0 0 1px var(--bg, Canvas), 0 0 0 3px var(--winui-text-primary, CanvasText) !important;
+}
+
+/* Text fields: Fluent focus is the 2px accent underline (not a ring). The
+ * existing border-bottom rule was dead (it used an undefined token), so the
+ * fields had no visible focus; we draw the underline with an inset shadow
+ * (no layout shift) and remove the old black outline + white halo. */
+html[data-theme-choice] body.release-v1 :is(
+  input[type="text"], input[type="search"], input[type="url"],
+  input[type="email"], input[type="number"], input[type="password"],
+  textarea, .text-input
+):focus-visible,
+html[data-theme-choice] body.release-v1 :is(
+  input[type="text"], input[type="search"], input[type="url"],
+  input[type="email"], input[type="number"], input[type="password"],
+  textarea, .text-input
+):focus {
+  outline: 2px solid transparent !important;
+  outline-offset: 0 !important;
+  box-shadow: inset 0 -2px 0 0 var(--accent) !important;
+}
+
+/* High-contrast / forced-colors: use system colors, no shadows. */
+@media (forced-colors: active) {
+  html[data-theme-choice] body.release-v1 :is(button, select, a, summary, input, textarea, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px !important;
+    box-shadow: none !important;
+  }
+}
