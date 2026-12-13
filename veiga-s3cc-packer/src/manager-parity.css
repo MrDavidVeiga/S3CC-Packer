@@ -25,15 +25,14 @@ body.release-v1 #results-state .footer-actions-spacer {
   }
 }
 
-/* #3 — Text size, padding, radius and scroll of the box match the Manager's
- * "Analyze before organizing" list (16px base; the Packer's global 14px does
- * not apply inside this box). */
+/* #3 — Text size, padding and scroll of the box; WinUI 3 Body (14px) and the
+ * 8px overlay corner radius, matched across the S3CC tools. */
 html[data-theme-choice] body.release-v1 #results-state .results-grid {
-  font-size: 16px;
+  font-size: 14px;
 }
 html[data-theme-choice] body.release-v1 #results-state .list-card,
 html[data-theme-choice] body.release-v1 #results-state .preview-card {
-  border-radius: 4px;
+  border-radius: 8px;
 }
 html[data-theme-choice] body.release-v1 #results-state .list-header {
   padding: 14px 14px 10px;
@@ -45,7 +44,7 @@ html[data-theme-choice] body.release-v1 #results-state .package-list {
 }
 html[data-theme-choice] body.release-v1 #results-state .package-row {
   padding: 10px 9px;
-  font-size: 16px;
+  font-size: 14px;
 }
 html[data-theme-choice] body.release-v1 #results-state .package-row .package-name {
   font-size: 1rem;
@@ -147,18 +146,19 @@ html[data-theme-choice] body.release-v1 #results-state .list-header {
  * Fluent focus visuals: a theme-aware high-contrast double ring on controls,
  * and the 2px accent underline on text fields. */
 
-/* Controls (buttons, dropdowns, checkboxes, links, tabbable items): Fluent
- * double ring = 1px inner surface gap + 2px outer ring in the primary text
- * color (near-black in light, near-white in dark). */
+/* Controls (buttons, dropdowns, checkboxes, links, tabbable items): a
+ * high-contrast focus ring — 2px stroke in the primary text color, offset 1px
+ * so a surface-colored gap shows. An outline (not a box-shadow double ring) so
+ * it is identical to the Splitter/Manager and survives any box-shadow:none. */
 html[data-theme-choice] body.release-v1 :is(
   button, select, a, summary,
   [role="button"], [role="option"], [role="menuitemradio"], [role="tab"],
   input[type="checkbox"], input[type="radio"],
   [tabindex]:not([tabindex="-1"])
 ):focus-visible {
-  outline: 2px solid transparent !important;
+  outline: 2px solid var(--winui-text-primary, CanvasText) !important;
   outline-offset: 1px !important;
-  box-shadow: 0 0 0 1px var(--bg, Canvas), 0 0 0 3px var(--winui-text-primary, CanvasText) !important;
+  box-shadow: none !important;
 }
 
 /* Text fields: Fluent focus is the 2px accent underline (not a ring). The
