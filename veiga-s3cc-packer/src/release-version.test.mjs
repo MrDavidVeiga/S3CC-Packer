@@ -11,6 +11,7 @@ const html = read("../index.html");
 const portable = read("../../.github/workflows/portable.yml");
 const publish = read("../../.github/workflows/publish.yml");
 const TITLE = "Veiga's S3CC Packer V3.1.1";
+const APP_NAME = "Veiga's S3CC Packer";
 
 test("V3.1.1 is the application and Rust package version", () => {
   assert.equal(pkg.version, "3.1.1");
@@ -30,10 +31,12 @@ test("V3.1.1 is the application and Rust package version", () => {
   }
 });
 
-test("window title, HTML title and caption show V3.1.1 without a Beta label", () => {
+test("OS title keeps V3.1.1; the in-app title bar omits the version and no Beta label appears", () => {
   assert.equal(tauri.app.windows[0].title, TITLE);
   assert.ok(html.includes("<title>" + TITLE + "</title>"));
-  assert.ok(html.includes("data-tauri-drag-region>" + TITLE + "</span>"));
+  // The visible in-app title bar shows the app name only; the version lives in the footer.
+  assert.ok(html.includes("data-tauri-drag-region>" + APP_NAME + "</span>"));
+  assert.ok(!html.includes("data-tauri-drag-region>" + TITLE + "</span>"));
   assert.equal((html.match(/<span class="build-id"[^>]*>V3\.1\.1<\/span>/g) || []).length, 3);
   assert.doesNotMatch(html, /\bBeta\b/i);
   assert.doesNotMatch(tauri.app.windows[0].title, /\bBeta\b/i);
