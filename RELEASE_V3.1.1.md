@@ -6,7 +6,7 @@
 - **Save Game:** análise de saves, Sims e lotes, contexto de utilização de CC e fontes de recursos.
 - **CC Links:** correspondência de catálogos de criadores e links, exportações Standard e Compact em vários formatos, relatórios de links ausentes.
 - **Compatibilidade de recursos:** leitura de CASP, FACE/BGEO/FBLN, SkinTone/TONE, Pattern, objetos e cadeias VPXY/MODL/MLOD/GEOM/TXTC em packages mesclados.
-- **Interface:** identidade Fluent/WinUI 3 no Tauri, multilíngue, com o mesmo visual do Veiga's S3CC Splitter V2.0.0.
+- **Interface:** identidade Fluent/WinUI 3 no Tauri, multilíngue, com paridade de tipografia, botões, cabeçalhos, foco e estados com o Veiga's S3CC Splitter e o Veiga's S3CC Manager.
 
 ## Downloads
 Windows x64, x86 e ARM64; Linux x64, x86 e ARM64; macOS Intel e Apple Silicon. Cada pacote traz o executável portátil, e `SHA256SUMS.txt` lista os checksums.

@@ -277,5 +277,5 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "Veiga's S3CC Packer V3.1.1" \
               --prerelease \
-              --notes "V3.1.1 — WinUI 3 parity build."
+              --notes-file RELEASE_V3.1.1.md
           fi
