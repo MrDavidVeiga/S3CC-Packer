@@ -201,3 +201,20 @@ html[data-theme-choice] body.release-v1 :is(.primary-btn, .secondary-btn, .dange
   opacity: 1 !important;
   box-shadow: none !important;
 }
+
+/* Version label moves above the social divider: it shows first, a hairline
+ * divider sits between it and the icons, and the footer's own top divider is
+ * dropped. (The window title bar no longer carries the version.) */
+html[data-theme-choice] body.release-v1 .winui-social-footer {
+  flex-wrap: wrap !important;
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+html[data-theme-choice] body.release-v1 .winui-social-footer .build-id {
+  order: -1 !important;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  margin: 0 0 10px !important;
+  padding: 0 0 10px !important;
+  border-bottom: 1px solid var(--winui-divider) !important;
+}
