@@ -88,17 +88,6 @@ function applyAccent(ramp) {
   root.style.setProperty("--accent-low",alpha(ramp.base,ramp.mode==="dark"?.12:.09));
   root.style.setProperty("--accent-outline",alpha(ramp.base,ramp.mode==="dark"?.44:.34));
 }
-function accentForeground(color) {
-  const rgb = parseRgb(color);
-  if (!rgb) return "#ffffff";
-  const linear = rgb.map(v => {
-    const c = v / 255;
-    return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
-  });
-  const luminance = .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
-  // Contrast against black/white: required for pale system accent colors.
-  return (luminance + .05) / .05 >= 1.05 / (luminance + .05) ? "#000000" : "#ffffff";
-}
 // Manager reference dfc0dbe: show accent and actual theme surface in each sample.
 function applyThemeSwatches() {
   const surfaceFor = (choice, mode) => {
@@ -136,12 +125,10 @@ function applyTheme(choice,{persist=true}={}) {
   root.dataset.resolvedMode=resolved.mode;
   applyAccent(resolved);
   applyThemeSwatches();
-  if (["system", "winui-light", "winui-dark"].includes(choice)) {
-    root.style.setProperty("--fluent-accent-foreground", accentForeground(resolved.base));
-  } else {
-    // Return control of theme-specific accent foreground to Fluent tokens.
-    root.style.removeProperty("--fluent-accent-foreground");
-  }
+  // Theme-specific button foreground comes from the shared Fluent tokens, not a
+  // native-accent luminance heuristic (which turned button text black when the
+  // Windows accent colour was pale). Matches the Splitter / Manager behaviour.
+  root.style.removeProperty("--fluent-accent-foreground");
   document.querySelectorAll(".theme-option").forEach(option=>option.setAttribute("aria-checked",String(option.dataset.theme===choice)));
   if (persist) try { localStorage.setItem(THEME_KEY,choice); } catch {}
 }
