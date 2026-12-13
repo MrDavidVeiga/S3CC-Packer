@@ -121,3 +121,18 @@ html[data-theme-choice] body.release-v1 .winui-social-footer .social-icons-list 
   border-color: var(--accent-outline) !important;
   transform: translateY(-2px) !important;
 }
+
+/* WinUI 3 list header (Fluent column header): Body size (14/20), SemiBold,
+ * sentence case, no letter-spacing, secondary text color — replacing the
+ * earlier ALL-CAPS 11-12px tracked label. Side padding matches the rows so
+ * "Package" starts exactly at the CC title (#8). */
+html[data-theme-choice] body.release-v1 #results-state .list-header {
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  font-size: 14px !important;
+  line-height: 20px !important;
+  font-weight: 600 !important;
+  color: var(--winui-text-secondary) !important;
+  padding: 10px 9px 8px !important;
+  border-bottom: 1px solid var(--winui-divider) !important;
+}
