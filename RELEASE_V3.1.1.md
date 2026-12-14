@@ -8,6 +8,11 @@
 - **Compatibilidade de recursos:** leitura de CASP, FACE/BGEO/FBLN, SkinTone/TONE, Pattern, objetos e cadeias VPXY/MODL/MLOD/GEOM/TXTC em packages mesclados.
 - **Interface:** identidade Fluent/WinUI 3 no Tauri, multilíngue, com paridade de tipografia, botões, cabeçalhos, foco e estados com o Veiga's S3CC Splitter e o Veiga's S3CC Manager.
 
+## Correções desta versão
+- Popup de progresso com contador e botão **Cancelar** que para a verificação/exportação de verdade e remove zip parcial.
+- Categoria pelo **ClothingType do CASP**, nunca pelo nome do arquivo: cabelo/maquiagem com "eye" no título não caem mais em Olhos.
+- Geometria padronizada com Manager/Splitter: header, dropdown à esquerda, lupa e texto de busca, espaçamentos e botões de janela.
+
 ## Downloads
 Windows x64, x86 e ARM64; Linux x64, x86 e ARM64; macOS Intel e Apple Silicon. Cada pacote traz o executável portátil, e `SHA256SUMS.txt` lista os checksums.
 
