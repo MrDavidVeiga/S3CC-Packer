@@ -22,7 +22,8 @@ A UI-consistency pass that aligns the Packer with the Splitter and the Manager, 
 - Selected-row fill, row inset, and focus/disabled/hover states aligned with the Splitter.
 - **Standard geometry** aligned with the Manager/Splitter: header height, dropdown position, search field (magnifier and placeholder) and general spacing.
 - **Standard list chrome:** same filter, header, checkbox column and header "select visible" control as the Manager and Splitter.
-- Pill-style scrollbar; progress popup with a counter and a Cancel button; category derived from the CASP ClothingType.
+- Pill-style scrollbar; progress popup with a counter and a Cancel button that actually stops the backend work (verify/export/zip) and removes any partial zip, with no error dialog on a user cancel.
+- Category is derived only from the CASP ClothingType (s3pi BodyTypes), never from the file name: hair/makeup/clothing with "eye" in the title no longer land in Eyes, and previously unmapped types (Scalp, Face, Shoes, FirstAccessory, EyeColor, pet parts/coats/accessories) classify correctly. Export folders follow the same corrected mapping.
 - Caption (window) buttons locked to the shared standard.
 
 ## [3.1.0] — Final release V3.1.0 (2026-12-07)
