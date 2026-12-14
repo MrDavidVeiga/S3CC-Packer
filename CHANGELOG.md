@@ -1,5 +1,26 @@
 # Changelog — Veiga's S3CC Packer
 
+## [3.1.1] — Maintenance release V3.1.1 (2026-12-14)
+
+### Summary — changes since V3.1.0
+
+A UI-consistency pass that aligns the Packer with the Splitter and the Manager, plus a system-theme fix.
+
+### Fixed
+
+- **System theme no longer forces black button text.** The accent foreground was derived from the Windows accent colour's luminance, which turned button text black when that accent was pale. Button foreground now always follows the shared Fluent tokens (white on dark), matching the Splitter and the Manager.
+
+### Changed
+
+- **Version label moved above the social divider** in the footer, and **removed from the title bar** — the title bar shows the app name only; the version stays in the OS window/taskbar title.
+- Disabled buttons are shown in grey.
+- Focus indication unified to a single Fluent outline, replacing the previous double box-shadow ring.
+- "Recursos" box: body text at 14px and an 8px corner radius (WinUI).
+
+### Interface parity
+
+- Selected-row fill, row inset, and focus/disabled/hover states aligned with the Splitter.
+
 ## [3.1.0] — Final release V3.1.0 (2026-12-07)
 
 ### Summary — changes since the public V3.0.1
