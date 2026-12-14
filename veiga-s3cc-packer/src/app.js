@@ -672,6 +672,7 @@ const el = {
   clearBtn: document.querySelector("#clear-btn"),
   selectAllBtn: document.querySelector("#select-all-btn"),
   selectNoneBtn: document.querySelector("#select-none-btn"),
+    selectVisible: document.querySelector("#select-visible"),
   searchInput: document.querySelector("#results-search-input"),
   contentFilter: document.querySelector("#content-filter"),
   contentFilterLabel: document.querySelector("#content-filter-label"),
@@ -1002,6 +1003,13 @@ async function cancelCurrentOperation() {
 }
 
 function render() {
+  if (el.selectVisible) {
+    const visible = getVisibleFoundItems();
+    const selectedVisible = visible.filter((item) => state.selectedItems.includes(item.id)).length;
+    el.selectVisible.checked = visible.length > 0 && selectedVisible === visible.length;
+    el.selectVisible.indeterminate = selectedVisible > 0 && selectedVisible < visible.length;
+    el.selectVisible.disabled = visible.length === 0;
+  }
   // Rebuilding a list resets its scroll position. Preserve every scrollable
   // list across renders so selecting an item never makes the view jump up.
   const scrollPositions = [el.packageList, el.libraryGrid, el.saveList, el.ccLinksList]
@@ -2898,6 +2906,16 @@ function setupEvents() {
     el.selectAllBtn.addEventListener("click", () => {
       closeMenus();
       state.selectedItems = selectAllVisible(state.selectedItems, getVisibleFoundItems());
+      state.selectionAnchorId = null;
+      render();
+    });
+  }
+
+  if (el.selectVisible) {
+    el.selectVisible.addEventListener("change", () => {
+      state.selectedItems = el.selectVisible.checked
+        ? selectAllVisible(state.selectedItems, getVisibleFoundItems())
+        : selectNoneVisible(state.selectedItems, getVisibleFoundItems());
       state.selectionAnchorId = null;
       render();
     });
