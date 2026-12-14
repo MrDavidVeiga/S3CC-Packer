@@ -6,6 +6,7 @@ use std::fs::{create_dir_all, File, OpenOptions};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -344,6 +345,31 @@ pub struct Sims3SourcesResult {
     pub message: Option<String>,
 }
 
+/// Set by the progress popup's "Cancel operation" button (same pattern as
+/// the Splitter's cancel_package_operation). Long operations poll it and
+/// bail out with OPERATION_CANCELLED, which the UI treats as a user
+/// cancellation rather than an error.
+static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+const OPERATION_CANCELLED: &str = "OPERATION_CANCELLED";
+
+fn check_cancelled() -> Result<(), String> {
+    if CANCEL_REQUESTED.load(Ordering::Acquire) {
+        Err(OPERATION_CANCELLED.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn reset_cancel_requested() {
+    CANCEL_REQUESTED.store(false, Ordering::Release);
+}
+
+#[tauri::command]
+pub fn cancel_operation() -> Result<(), String> {
+    CANCEL_REQUESTED.store(true, Ordering::Release);
+    Ok(())
+}
+
 fn open_package(path: &str) -> Result<Mmap, String> {
     let file = File::open(path).map_err(|e| format!("Não foi possível abrir o arquivo: {e}"))?;
     let length = file
@@ -450,7 +476,9 @@ fn scan_files_parallel<F>(
         .map(|path| {
             let mut found = Vec::new();
             let mut saved = Vec::new();
-            scan(path, &mut found, if want_saved { Some(&mut saved) } else { None });
+            if check_cancelled().is_ok() {
+                scan(path, &mut found, if want_saved { Some(&mut saved) } else { None });
+            }
             (found, saved)
         })
         .collect();
@@ -482,6 +510,9 @@ fn scan_files_parallel_counted<F>(
         .par_iter()
         .map(|path| {
             let mut found = Vec::new();
+            if check_cancelled().is_err() {
+                return found;
+            }
             scan(path, &mut found, None);
             let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
             if done % 16 == 0 || done == total {
@@ -669,22 +700,12 @@ fn normalized_tone_name(name: &str) -> String {
     re.replace(name.trim(), "").to_string()
 }
 
-fn is_bodyhair_label(name: &str) -> bool {
-    let lower = name.trim().to_lowercase();
-    lower.starts_with("bhair")
-        || lower.contains("bodyhair")
-        || lower.contains("armhair")
-        || lower.contains("bellyhair")
-        || lower.contains("chestbellyhair")
-        || lower.contains("chesthair")
-        || lower.contains("leghair")
-        || lower.contains("lowerback")
-        || lower.contains("upperback")
-        || lower.contains("fullback")
-        || lower.contains("legs-calves_hair")
-        || lower.contains("arms_hair")
-        || lower.contains("belly_hair")
-        || lower.contains("chest_hair")
+/// Body hair is recognised by the CASP ClothingType (0x27..=0x2E, the
+/// s3pi BodyTypes), never by words in the file name.
+fn is_bodyhair_casp(entry: &DBPFEntry<'_>) -> bool {
+    casp_parse_core_fields(entry.data())
+        .map(|(clothing, _, _)| matches!(clothing, 0x00000027..=0x0000002E))
+        .unwrap_or(false)
 }
 
 fn normalized_bodyhair_name(name: &str) -> String {
@@ -724,7 +745,7 @@ fn build_casp_group_items(
         .filter(|entry| entry.resource_type == TYPE_CASP)
     {
         let label = object_display_label(package, entry, name_map);
-        if is_bodyhair_label(&label) {
+        if is_bodyhair_casp(entry) {
             let base = normalized_bodyhair_name(&label);
             bodyhair_groups.entry(base).or_default().push(entry);
         } else {
@@ -911,14 +932,13 @@ fn casp_accessories_subcategory(clothing: u32) -> Option<&'static str> {
 
 fn casp_folder_info(
     entry: &DBPFEntry<'_>,
-    name_map: &BTreeMap<u64, String>,
+    _name_map: &BTreeMap<u64, String>,
 ) -> Option<CaspFolderInfo> {
     if entry.resource_type != TYPE_CASP {
         return None;
     }
     let (clothing, data_type, age_gender) = casp_parse_core_fields(entry.data())?;
-    let label = name_map.get(&entry.instance).cloned().unwrap_or_default();
-    let is_body_hair = matches!(clothing, 0x00000027..=0x0000002E) || is_bodyhair_label(&label);
+    let is_body_hair = matches!(clothing, 0x00000027..=0x0000002E);
     if is_body_hair {
         return Some(CaspFolderInfo {
             main_category: "Hair".to_string(),
@@ -940,8 +960,12 @@ fn casp_folder_info(
             ("Accessories".to_string(), Some(sub.to_string()), true, true)
         } else {
             match clothing {
-                0x00000001 => ("Hair".to_string(), Some("Hair".to_string()), true, true),
-                0x00000003 => ("Hair".to_string(), Some("Hair".to_string()), true, true),
+                // s3pi CASPart ClothingType (BodyTypes): the category comes
+                // from this field alone, never from the file name.
+                0x00000001 | 0x00000002 => {
+                    ("Hair".to_string(), Some("Hair".to_string()), true, true)
+                }
+                0x00000003 => ("Face Parts".to_string(), None, true, true),
                 0x00000010 => ("Hair".to_string(), Some("Beard".to_string()), false, false),
                 0x00000016 => (
                     "Hair".to_string(),
@@ -949,9 +973,41 @@ fn casp_folder_info(
                     true,
                     false,
                 ),
-                0x00000004 | 0x00000005 | 0x00000006 | 0x00000007 => {
+                0x00000004 | 0x00000005 | 0x00000006 => {
                     ("Clothing".to_string(), None, true, true)
                 }
+                0x00000007 => (
+                    "Clothing".to_string(),
+                    Some("Shoes".to_string()),
+                    true,
+                    true,
+                ),
+                0x00000008 => (
+                    "Accessories".to_string(),
+                    Some("Accessories".to_string()),
+                    true,
+                    true,
+                ),
+                0x00000017 => ("Eyes".to_string(), None, true, true),
+                0x0000002F | 0x00000030 | 0x00000031 | 0x00000032 | 0x0000003B => (
+                    "Pet Parts".to_string(),
+                    Some("Pet Parts".to_string()),
+                    false,
+                    false,
+                ),
+                0x00000035 | 0x00000036 => (
+                    "Pet Parts".to_string(),
+                    Some("Pet Coats".to_string()),
+                    false,
+                    false,
+                ),
+                0x00000033 | 0x00000034 | 0x00000037 | 0x00000038 | 0x00000039
+                | 0x0000003A => (
+                    "Pet Parts".to_string(),
+                    Some("Pet Accessories".to_string()),
+                    false,
+                    false,
+                ),
                 _ => {
                     if (data_type & 0x00000010) != 0 {
                         (
@@ -987,28 +1043,10 @@ fn push_unique_category(categories: &mut Vec<String>, category: &str) {
     }
 }
 
-fn casp_content_category(info: Option<CaspFolderInfo>, label: &str) -> &'static str {
-    let lowered = label.to_ascii_lowercase();
-
-    if lowered.contains("shoe") || lowered.contains("boot") || lowered.contains("sandal") {
-        return "Shoes";
-    }
-    if lowered.contains("eye") && !lowered.contains("eyebrow") {
-        return "Eyes";
-    }
-    if lowered.contains("face") {
-        return "Face Parts";
-    }
-    if lowered.contains("pet") && lowered.contains("coat") {
-        return "Pet Coats";
-    }
-    if lowered.contains("pet") && lowered.contains("accessor") {
-        return "Pet Accessories";
-    }
-    if lowered.contains("pet") {
-        return "Pet Parts";
-    }
-
+fn casp_content_category(info: Option<CaspFolderInfo>) -> &'static str {
+    // Category comes only from the CASP ClothingType parsed into
+    // CaspFolderInfo (the s3pi BodyTypes). Words in the file name must
+    // never decide it: a hair or makeup named "...Eye..." is not Eyes.
     let Some(info) = info else {
         return "Other CASP";
     };
@@ -1018,12 +1056,18 @@ fn casp_content_category(info: Option<CaspFolderInfo>, label: &str) -> &'static 
         ("Hair", Some("Beard")) => "Facial Hair",
         ("Hair", Some("Eyebrows")) => "Eyebrows",
         ("Hair", _) => "Hair",
+        ("Clothing", Some("Shoes")) => "Shoes",
         ("Clothing", _) => "Clothes",
         ("Accessories", _) => "Accessories",
         ("Makeup", Some("Moles" | "Freckles" | "Weathering" | "BirthMark")) => "Skin Details",
         ("Makeup", Some("Tattoo" | "TattooTemplate")) => "Tattoos",
         ("Makeup", Some("Dental")) => "Teeth",
         ("Makeup", _) => "Makeup",
+        ("Face Parts", _) => "Face Parts",
+        ("Eyes", _) => "Eyes",
+        ("Pet Parts", Some("Pet Coats")) => "Pet Coats",
+        ("Pet Parts", Some("Pet Accessories")) => "Pet Accessories",
+        ("Pet Parts", _) => "Pet Parts",
         _ => "Other CASP",
     }
 }
@@ -1127,10 +1171,9 @@ fn content_categories_for_key(
                     && entry.instance == parts.instance
             });
             if let Some(entry) = entry {
-                let label = object_display_label(package, entry, name_map);
                 push_unique_category(
                     &mut categories,
-                    casp_content_category(casp_folder_info(entry, name_map), &label),
+                    casp_content_category(casp_folder_info(entry, name_map)),
                 );
             } else {
                 push_unique_category(&mut categories, "Other CASP");
@@ -4061,7 +4104,7 @@ fn selection_output_stem(package: &DBPF<'_>, base_key: &str) -> String {
                         && entry.instance == first.instance
                 }) {
                     let label = object_display_label(package, entry, &name_map);
-                    if is_bodyhair_label(&label) {
+                    if is_bodyhair_casp(entry) {
                         return sanitize_file_name(&format!(
                             "{}-BodyHair",
                             normalized_bodyhair_name(&label)
@@ -7384,6 +7427,7 @@ fn prepare_output_tree(
     let mut planned = Vec::with_capacity(items.len());
 
     for item in items {
+        check_cancelled()?;
         let desired = root.join(&item.output_rel_dir).join(&item.output_file_name);
         let target = reserve_unique_path(&desired, &mut reserved_paths);
         if let Some(parent) = target.parent() {
@@ -7401,6 +7445,7 @@ fn prepare_output_tree(
     let mut clone_groups: BTreeMap<String, Vec<(&FoundPackage, PathBuf)>> = BTreeMap::new();
 
     for (item, target) in planned {
+        check_cancelled()?;
         let is_sims3pack = item.source_type == "downloads"
             && matches!(
                 path_extension_lower(Path::new(&item.container_path)).as_deref(),
@@ -7434,6 +7479,7 @@ fn prepare_output_tree(
         let mut source_file = File::open(&first.container_path).map_err(|e| e.to_string())?;
 
         for (item, target) in group {
+            check_cancelled()?;
             create_clone_package_from_loaded(
                 &package,
                 &source_package,
@@ -7605,6 +7651,7 @@ fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
         .into_iter()
         .filter_map(|entry| entry.ok())
     {
+        check_cancelled()?;
         if !entry.path().is_file() {
             continue;
         }
@@ -7619,6 +7666,7 @@ fn zip_tree(root: &Path, zip_path: &Path) -> Result<(), String> {
         zip.write_all(&bytes).map_err(|e| e.to_string())?;
     }
 
+    check_cancelled()?;
     zip.finish().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -7788,6 +7836,7 @@ fn verify_non_sim_ccs_legacy(
     let total_files =
         mods_files.len() + downloads_files.len() + dcbackup_files.len() + dccache_files.len();
     let processed = std::sync::atomic::AtomicUsize::new(0);
+    check_cancelled()?;
     emit_scan_progress(app, 0, total_files, "Analyzing packages...");
 
     if let (Some(mods_folder), false) = (payload.mods_folder.as_deref(), mods_files.is_empty()) {
@@ -7815,6 +7864,7 @@ fn verify_non_sim_ccs_legacy(
         );
     }
 
+    check_cancelled()?;
     if !downloads_files.is_empty() {
         scan_files_parallel_counted(
             downloads_files,
@@ -7829,6 +7879,7 @@ fn verify_non_sim_ccs_legacy(
         );
     }
 
+    check_cancelled()?;
     if !dcbackup_files.is_empty() {
         scan_files_parallel_counted(
             dcbackup_files,
@@ -7853,6 +7904,7 @@ fn verify_non_sim_ccs_legacy(
         );
     }
 
+    check_cancelled()?;
     if !dccache_files.is_empty() {
         scan_files_parallel_counted(
             dccache_files,
@@ -7877,6 +7929,7 @@ fn verify_non_sim_ccs_legacy(
         );
     }
 
+    check_cancelled()?;
     let candidate_count = results.len();
     let items = deduplicate_detected_candidates(results);
     let stats = verify_stats_for_items(
@@ -7932,7 +7985,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
     if source_is_enabled(payload, "downloads") {
         if let Some(downloads_folder) = payload.downloads_folder.as_deref() {
             if Path::new(downloads_folder).is_dir() {
-                emit_progress(app, 55, "Scanning Downloads...");
+                check_cancelled()?;
+        emit_progress(app, 55, "Scanning Downloads...");
                 let files = collect_scan_files(downloads_folder, &["sims3pack"]);
                 scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
                     scan_downloads_container(
@@ -7951,7 +8005,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
     if source_is_enabled(payload, "dcbackup") {
         if let Some(dcbackup_folder) = payload.dcbackup_folder.as_deref() {
             if Path::new(dcbackup_folder).is_dir() {
-                emit_progress(app, 72, "Scanning DCBackup...");
+                check_cancelled()?;
+        emit_progress(app, 72, "Scanning DCBackup...");
                 let files = collect_scan_files(dcbackup_folder, &["package"]);
                 scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
                     scan_package_container(
@@ -7973,7 +8028,8 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
     if source_is_enabled(payload, "dccache") {
         if let Some(dccache_folder) = payload.dccache_folder.as_deref() {
             if Path::new(dccache_folder).is_dir() {
-                emit_progress(app, 88, "Scanning DCCache...");
+                check_cancelled()?;
+        emit_progress(app, 88, "Scanning DCCache...");
                 let files = collect_scan_files(dccache_folder, &["dbc", "ebc"]);
                 scan_files_parallel(files, &mut results, Some(&mut saved_sim_candidates), |path, results, saved| {
                     scan_package_container(
@@ -7992,6 +8048,7 @@ fn verify_saved_sim_ccs(app: &AppHandle, payload: &VerifyPayload) -> Result<Veri
         }
     }
 
+    check_cancelled()?;
     let candidate_count_before_suppression = results.len() + saved_sim_candidates.len();
     for candidate in suppress_saved_sim_merged_candidates(saved_sim_candidates) {
         let logical_identities = logical_identities_from_keys(&candidate.found.selected_keys);
@@ -8075,6 +8132,7 @@ fn verify_route(payload: &VerifyPayload) -> VerifyRoute {
 
 #[tauri::command]
 pub async fn verify_ccs(app: AppHandle, payload: VerifyPayload) -> Result<VerifyResult, String> {
+    reset_cancel_requested();
     tauri::async_runtime::spawn_blocking(move || match verify_route(&payload) {
         VerifyRoute::Usage => verify_ccs_by_usage(&app, &payload),
         VerifyRoute::SavedSim => verify_saved_sim_ccs(&app, &payload),
@@ -8086,6 +8144,7 @@ pub async fn verify_ccs(app: AppHandle, payload: VerifyPayload) -> Result<Verify
 
 #[tauri::command]
 pub async fn export_ccs(payload: ExportPayload) -> Result<String, String> {
+    reset_cancel_requested();
     tauri::async_runtime::spawn_blocking(move || export_ccs_inner(payload))
         .await
         .map_err(|e| format!("Export task failed: {e}"))?
@@ -8106,6 +8165,7 @@ fn export_ccs_inner(payload: ExportPayload) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn zip_ccs(payload: ExportPayload) -> Result<String, String> {
+    reset_cancel_requested();
     tauri::async_runtime::spawn_blocking(move || zip_ccs_inner(payload))
         .await
         .map_err(|e| format!("Zip task failed: {e}"))?
@@ -8119,13 +8179,24 @@ fn zip_ccs_inner(payload: ExportPayload) -> Result<String, String> {
     let zip_path = output_zip_path(&payload.dest_folder, &payload.input_file);
     let temp_root = temporary_output_root()?;
     let staged_root = temp_root.join(&base_name);
-    let input_keys = input_match_keys(&payload.input_file)?;
-    prepare_output_tree(&staged_root, &payload.selected_items, Some(&input_keys))?;
-    if payload.include_input_file {
-        copy_library_input_file(&staged_root, &payload.input_file)?;
-    }
-    zip_tree(&staged_root, &zip_path)?;
+    let result = (|| -> Result<(), String> {
+        check_cancelled()?;
+        let input_keys = input_match_keys(&payload.input_file)?;
+        prepare_output_tree(&staged_root, &payload.selected_items, Some(&input_keys))?;
+        check_cancelled()?;
+        if payload.include_input_file {
+            copy_library_input_file(&staged_root, &payload.input_file)?;
+        }
+        check_cancelled()?;
+        zip_tree(&staged_root, &zip_path)
+    })();
     let _ = std::fs::remove_dir_all(&temp_root);
+    if let Err(error) = result {
+        if error == OPERATION_CANCELLED {
+            let _ = std::fs::remove_file(&zip_path);
+        }
+        return Err(error);
+    }
     Ok(zip_path.display().to_string())
 }
 

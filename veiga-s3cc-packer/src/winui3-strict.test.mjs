@@ -93,3 +93,28 @@ test("audit divergences match Manager computed values", () => {
   assert.ok(html.includes('id="package-list-header-package"'));
   assert.ok(html.includes('id="package-list-header-category"'));
 });
+
+test("scrollbar and analysis popup match the Splitter (David, 2026-12-13)", () => {
+  const app = read("./app.js");
+  const parity = read("./manager-parity.css");
+  const commands = read("../src-tauri/src/commands.rs");
+  const lib = read("../src-tauri/src/lib.rs");
+  // Splitter scrollbar: 12px channel, 99px pill thumb, 4/2/1px borders.
+  assert.match(parity, /#package-list[^{]*::-webkit-scrollbar \{\s*width: 12px;/s);
+  assert.match(parity, /::-webkit-scrollbar-thumb \{[^}]*border-radius: 99px !important;[^}]*border: 4px solid transparent;[^}]*background: var\(--fluent-scrollbar-thumb\);/s);
+  assert.match(parity, /::-webkit-scrollbar-thumb:hover \{[^}]*border-width: 2px;[^}]*background: var\(--fluent-scrollbar-thumb-hover\);/s);
+  assert.match(parity, /::-webkit-scrollbar-thumb:active \{[^}]*border-width: 1px;[^}]*background: var\(--fluent-scrollbar-thumb-pressed\);/s);
+  // Splitter popup structure: counter line + Cancel operation button.
+  assert.ok(html.includes('id="operation-progress-count"'));
+  assert.ok(html.includes('id="cancel-operation-btn"'));
+  assert.match(parity, /\.operation-progress-count \{[^}]*font-size: 1\.2rem;[^}]*font-weight: 800;/s);
+  assert.match(parity, /\.operation-cancel \{[^}]*justify-self: center;[^}]*min-width: 120px;/s);
+  for (const label of ['cancelOperation: "Cancel"', 'cancelOperation: "Cancelar"', 'cancelOperation: "Cancelar"'])
+    assert.ok(app.includes(label), label);
+  assert.match(app, /invoke\("cancel_operation"\)/);
+  assert.match(app, /cancelOperationBtn\?\.addEventListener\("click", cancelCurrentOperation\)/);
+  // Backend really cancels: command registered and polled in the scans.
+  assert.ok(lib.includes("commands::cancel_operation"));
+  assert.match(commands, /pub fn cancel_operation\(\)/);
+  assert.ok((commands.match(/check_cancelled\(\)\?/g) || []).length >= 8);
+});

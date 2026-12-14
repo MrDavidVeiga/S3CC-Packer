@@ -107,6 +107,7 @@ const I18N = {
     dropHint: "Select or drag here",
     scanning: "Scanning packages and matching compatible resources...",
     zipPreparing: "Preparing files...",
+    cancelOperation: "Cancel",
     selectAll: "Select All",
     selectNone: "Select None",
     contentFilter: "Filter",
@@ -261,6 +262,7 @@ const I18N = {
     dropHint: "Selecciona o arrastra aquí",
     scanning: "Analizando packages y cruzando recursos compatibles...",
     zipPreparing: "Preparando archivos...",
+    cancelOperation: "Cancelar",
     selectAll: "Seleccionar Todo",
     selectNone: "Deseleccionar Todo",
     contentFilter: "Filtro",
@@ -415,6 +417,7 @@ const I18N = {
     dropHint: "Selecione ou arraste aqui",
     scanning: "Analisando packages e cruzando recursos compatíveis...",
     zipPreparing: "Preparando arquivos...",
+    cancelOperation: "Cancelar",
     selectAll: "Selecionar Tudo",
     selectNone: "Selecionar Nenhum",
     contentFilter: "Filtro",
@@ -594,6 +597,7 @@ const state = {
   isZipping: false,
   zipProgress: 0,
   zipMessage: "",
+  operationCancelRequested: false,
   foundItems: [],
   selectedItems: initialSelectedItems(),
   search: "",
@@ -701,6 +705,8 @@ const el = {
   operationProgressPercent: document.querySelector("#operation-progress-percent"),
   operationProgressTrack: document.querySelector("#operation-progress-track"),
   operationProgressBar: document.querySelector("#operation-progress-bar"),
+  operationProgressCount: document.querySelector("#operation-progress-count"),
+  cancelOperationBtn: document.querySelector("#cancel-operation-btn"),
   resultsTitle: document.querySelector("#results-title"),
   resultsSummary: document.querySelector("#results-summary"),
   missingKeysDetails: document.querySelector("#missing-keys-details"),
@@ -965,8 +971,34 @@ function syncOperationProgress(busy = state.isVerifying || state.isZipping) {
   el.operationProgressPercent.textContent = `${value}%`;
   el.operationProgressBar.style.width = `${value}%`;
   el.operationProgressTrack.setAttribute("aria-valuenow", String(value));
+  if (el.operationProgressCount) {
+    const total = state.isZipping ? 0 : Number(state.verifyTotal || 0);
+    const processed = Math.min(Number(state.verifyProcessed || 0), total);
+    const locale = scanCountLocale();
+    el.operationProgressCount.textContent =
+      `${processed.toLocaleString(locale)} / ${total.toLocaleString(locale)}`;
+  }
+  if (el.cancelOperationBtn) {
+    el.cancelOperationBtn.disabled = state.operationCancelRequested;
+    el.cancelOperationBtn.textContent = t("cancelOperation");
+  }
   el.operationProgress.classList.toggle("hidden", !busy);
   el.operationProgress.setAttribute("aria-hidden", String(!busy));
+}
+
+async function cancelCurrentOperation() {
+  if ((!state.isVerifying && !state.isZipping) || state.operationCancelRequested) return;
+  state.operationCancelRequested = true;
+  if (el.cancelOperationBtn) {
+    el.cancelOperationBtn.disabled = true;
+    el.cancelOperationBtn.textContent = t("cancelOperation");
+  }
+  syncOperationProgress();
+  try {
+    await invoke("cancel_operation");
+  } catch (error) {
+    console.error("Could not request operation cancellation:", error);
+  }
 }
 
 function render() {
@@ -2070,6 +2102,7 @@ async function verify(options = {}) {
 
   state.selectedFile = inputFile;
   state.isVerifying = true;
+  state.operationCancelRequested = false;
   state.verifyProgress = 0;
   state.verifyMessage = "";
   state.verifyProcessed = 0;
@@ -2118,12 +2151,14 @@ async function verify(options = {}) {
       await loadPreview(state.foundItems[0]);
     }
   } catch (error) {
-    console.error(error);
     state.isVerifying = false;
-    renderPreservingAnalysisScroll(owner);
-    await showError(`${t("verify")}\n${String(error)}`);
     if (owner === "library") state.libraryResultsModalOpen = false;
     if (owner === "save") state.saveResultsModalOpen = false;
+    renderPreservingAnalysisScroll(owner);
+    if (!state.operationCancelRequested) {
+      console.error(error);
+      await showError(`${t("verify")}\n${String(error)}`);
+    }
   } finally {
     state.isVerifying = false;
     state.verifyProgress = 100;
@@ -2259,6 +2294,7 @@ async function zipSelected() {
   if (typeof destinationFolder !== "string") return;
 
   state.isZipping = true;
+  state.operationCancelRequested = false;
   state.zipProgress = 0;
   state.zipMessage = t("zipPreparing");
   renderPreservingAnalysisScroll(state.analysisOwner);
@@ -2275,10 +2311,12 @@ async function zipSelected() {
     });
     rememberExportFolder(destinationFolder);
   } catch (error) {
-    console.error(error);
     state.isZipping = false;
     renderPreservingAnalysisScroll(state.analysisOwner);
-    await showError(`${t("zip")}\n${String(error)}`);
+    if (!state.operationCancelRequested) {
+      console.error(error);
+      await showError(`${t("zip")}\n${String(error)}`);
+    }
     return;
   } finally {
     state.isZipping = false;
@@ -2819,6 +2857,7 @@ function setupEvents() {
   el.pickFileBtn.addEventListener("click", pickInputFile);
   el.pickModsBtn.addEventListener("click", pickModsFolder);
   el.verifyBtn.addEventListener("click", verify);
+  el.cancelOperationBtn?.addEventListener("click", cancelCurrentOperation);
   el.exportBtn.addEventListener("click", exportSelected);
   el.zipBtn.addEventListener("click", zipSelected);
   el.ccLinksBtn.addEventListener("click", openCcLinksPage);

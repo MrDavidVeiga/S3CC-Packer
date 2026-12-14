@@ -14,6 +14,7 @@ pub fn run() {
             system_appearance::get_system_appearance,
             commands::detect_sims3_sources,
             commands::verify_ccs,
+            commands::cancel_operation,
             commands::export_ccs,
             commands::zip_ccs,
             commands::get_package_preview,

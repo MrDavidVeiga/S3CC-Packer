@@ -218,3 +218,107 @@ html[data-theme-choice] body.release-v1 .winui-social-footer .build-id {
   padding: 0 0 10px !important;
   border-bottom: 1px solid var(--winui-divider) !important;
 }
+
+/* Scrollbar = Splitter exactly (David, 2026-12-13): the Splitter's
+ * manager-layout-parity block — 12px channel, pill thumb (99px radius)
+ * with a 4px transparent border at rest, 2px on hover, 1px pressed,
+ * Fluent thumb colours. Loaded last, with ID specificity, so it wins
+ * over winui3-strict's square 4px-radius thumb and its later 10px
+ * universal rule, which made the Packer scroll look thinner/darker. */
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+  overscroll-behavior: contain;
+}
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+)::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+)::-webkit-scrollbar-track {
+  background: var(--fluent-scrollbar-track);
+}
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+)::-webkit-scrollbar-thumb {
+  min-height: 28px;
+  min-width: 28px;
+  border-radius: 99px !important;
+  border: 4px solid transparent;
+  background: var(--fluent-scrollbar-thumb);
+  background-clip: padding-box;
+}
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+):hover::-webkit-scrollbar-thumb,
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+)::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background: var(--fluent-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+html[data-theme-choice] body.release-v1 :is(
+  #package-list, #aux-package-list, #library-grid, #save-list,
+  #cc-links-list, #content-filter-menu, .preview-card, .library-preview
+)::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
+  background: var(--fluent-scrollbar-thumb-pressed);
+  background-clip: padding-box;
+}
+
+/* Analysis progress popup = Splitter exactly (David, 2026-12-13):
+ * same inner card, topline sizes, track, counter line and the
+ * "Cancelar" button centred under the counter. Values are
+ * the Splitter's #busy-state rules in its winui3-strict.css. */
+html[data-theme-choice] body.release-v1 #operation-progress .operation-progress-card {
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, .14);
+}
+html[data-theme-choice] body.release-v1 #operation-progress .operation-progress-text {
+  margin: 0;
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: normal;
+}
+html[data-theme-choice] body.release-v1 #operation-progress .operation-progress-percent {
+  font-size: .78rem;
+  line-height: normal;
+}
+html[data-theme-choice] body.release-v1 #operation-progress .operation-progress-track {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  background: rgba(255, 255, 255, .08);
+}
+html[data-theme-choice] body.release-v1 #operation-progress .operation-progress-count {
+  padding: 5px 0 2px;
+  text-align: center;
+  color: var(--winui-text-primary);
+  font-size: 1.2rem;
+  line-height: 20px;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+html[data-theme-choice] body.release-v1 #operation-progress .operation-cancel {
+  justify-self: center;
+  width: auto;
+  min-width: 120px;
+  margin: 0;
+  padding: 7px 14px;
+  white-space: nowrap;
+}
