@@ -1,6 +1,6 @@
 name: Portable Builds
 
-run-name: V3.1.0 portable build by @${{ github.actor }}
+run-name: V3.1.1 portable build by @${{ github.actor }}
 
 on:
   push:
@@ -20,49 +20,49 @@ jobs:
             target: ""
             build_args: --no-bundle
             binary_name: Veiga's S3CC Packer.exe
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_Windows_x64
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_Windows_x64
 
           - platform: windows-2022
             target: i686-pc-windows-msvc
             build_args: --target i686-pc-windows-msvc --no-bundle
             binary_name: Veiga's S3CC Packer.exe
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_Windows_x86
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_Windows_x86
 
           - platform: windows-11-arm
             target: aarch64-pc-windows-msvc
             build_args: --target aarch64-pc-windows-msvc --no-bundle
             binary_name: Veiga's S3CC Packer.exe
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_Windows_ARM64
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_Windows_ARM64
 
           - platform: ubuntu-22.04
             target: ""
             build_args: --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_Linux_x64
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_Linux_x64
 
           - platform: ubuntu-22.04
             target: i686-unknown-linux-gnu
             build_args: --target i686-unknown-linux-gnu --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_Linux_x86
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_Linux_x86
 
           - platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             build_args: --target aarch64-unknown-linux-gnu --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_Linux_ARM64
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_Linux_ARM64
 
           - platform: macos-15-intel
             target: x86_64-apple-darwin
             build_args: --target x86_64-apple-darwin --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_macOS_Intel
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_macOS_Intel
 
           - platform: macos-15
             target: aarch64-apple-darwin
             build_args: --target aarch64-apple-darwin --no-bundle
             binary_name: veiga-s3cc-packer
-            artifact_name: Veigas_S3CC_Packer_V3.1.0_macOS_Apple_Silicon
+            artifact_name: Veigas_S3CC_Packer_V3.1.1_macOS_Apple_Silicon
 
     runs-on: ${{ matrix.platform }}
 
@@ -230,7 +230,7 @@ jobs:
 
 
   publish-release:
-    name: Publish V3.1.0 release only after all eight targets succeed
+    name: Publish V3.1.1 release only after all eight targets succeed
     needs: build-portable
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
@@ -243,7 +243,7 @@ jobs:
       - name: Download all eight build artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: Veigas_S3CC_Packer_V3.1.0_*
+          pattern: Veigas_S3CC_Packer_V3.1.1_*
           path: release_artifacts
           merge-multiple: false
 
@@ -253,7 +253,7 @@ jobs:
           set -euo pipefail
           mkdir -p release_assets
           count=0
-          for dir in release_artifacts/Veigas_S3CC_Packer_V3.1.0_*; do
+          for dir in release_artifacts/Veigas_S3CC_Packer_V3.1.1_*; do
             test -d "$dir"
             test "$(find "$dir" -maxdepth 1 -type f | wc -l)" -ge 1
             name="$(basename "$dir")"
