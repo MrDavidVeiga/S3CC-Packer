@@ -12,6 +12,7 @@
 - Popup de progresso com contador e botão **Cancelar** que para a verificação/exportação de verdade e remove zip parcial.
 - Categoria pelo **ClothingType do CASP**, nunca pelo nome do arquivo: cabelo/maquiagem com "eye" no título não caem mais em Olhos.
 - Geometria padronizada com Manager/Splitter: header, dropdown à esquerda, lupa e texto de busca, espaçamentos e botões de janela.
+- Sidebar de pré-visualização sem a linha **Instance** repetida — o TGI já a contém.
 
 ## Downloads
 Windows x64, x86 e ARM64; Linux x64, x86 e ARM64; macOS Intel e Apple Silicon. Cada pacote traz o executável portátil, e `SHA256SUMS.txt` lista os checksums.

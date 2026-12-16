@@ -116,7 +116,6 @@ const I18N = {
     categoryLabel: "Category",
     packageHeader: "Package",
     sourceLabel: "Source",
-    instanceLabel: "Instance",
     tgiLabel: "TGI",
     selected: "selected",
     selectedOne: "selected",
@@ -271,7 +270,6 @@ const I18N = {
     categoryLabel: "Categoría",
     packageHeader: "Paquete",
     sourceLabel: "Fuente",
-    instanceLabel: "Instance",
     tgiLabel: "TGI",
     selected: "seleccionados",
     selectedOne: "seleccionado",
@@ -426,7 +424,6 @@ const I18N = {
     categoryLabel: "Categoria",
     packageHeader: "Package",
     sourceLabel: "Fonte",
-    instanceLabel: "Instance",
     tgiLabel: "TGI",
     selected: "selecionados",
     selectedOne: "selecionado",
@@ -1258,14 +1255,12 @@ function renderPreview() {
   el.previewName.textContent = state.previewItem.name;
   const sourceItem = state.foundItems.find((item) => item.id === state.previewItem.id);
   const firstKey = String(sourceItem?.selectedKeys?.[0] || "").split("||")[0];
-  const keyParts = firstKey.split("-");
-  const instance = keyParts.length >= 3 ? keyParts[2] : "";
   const category = sourceItem ? primaryContentCategory(sourceItem) : null;
   const meta = [];
   if (category) meta.push(`${t("categoryLabel")}: ${filterLabel(category)}`);
   if (sourceItem?.sourceType) meta.push(`${t("sourceLabel")}: ${sourceItem.sourceType}`);
   if (sourceItem?.usageLabel) meta.push(sourceItem.usageLabel);
-  if (instance) meta.push(`${t("instanceLabel")}: ${instance}`);
+  // No separate Instance line (David, 2026-12-15): the TGI already has it.
   if (firstKey) meta.push(`${t("tgiLabel")}: ${firstKey}`);
   if (el.previewMeta) el.previewMeta.textContent = meta.join("\n");
   el.previewPath.textContent = sourceItem?.containerPath || state.previewItem.path;
